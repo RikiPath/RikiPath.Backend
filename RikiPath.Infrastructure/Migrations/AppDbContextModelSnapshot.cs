@@ -35,6 +35,188 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("SubscriptionPlansId");
 
                     b.ToTable("FeatureSubscriptionPlan");
+
+                    b.HasData(
+                        new
+                        {
+                            FeaturesId = 1,
+                            SubscriptionPlansId = 1
+                        },
+                        new
+                        {
+                            FeaturesId = 2,
+                            SubscriptionPlansId = 1
+                        },
+                        new
+                        {
+                            FeaturesId = 3,
+                            SubscriptionPlansId = 1
+                        },
+                        new
+                        {
+                            FeaturesId = 4,
+                            SubscriptionPlansId = 1
+                        },
+                        new
+                        {
+                            FeaturesId = 5,
+                            SubscriptionPlansId = 1
+                        },
+                        new
+                        {
+                            FeaturesId = 6,
+                            SubscriptionPlansId = 1
+                        },
+                        new
+                        {
+                            FeaturesId = 1,
+                            SubscriptionPlansId = 2
+                        },
+                        new
+                        {
+                            FeaturesId = 2,
+                            SubscriptionPlansId = 2
+                        },
+                        new
+                        {
+                            FeaturesId = 3,
+                            SubscriptionPlansId = 2
+                        },
+                        new
+                        {
+                            FeaturesId = 4,
+                            SubscriptionPlansId = 2
+                        },
+                        new
+                        {
+                            FeaturesId = 5,
+                            SubscriptionPlansId = 2
+                        },
+                        new
+                        {
+                            FeaturesId = 6,
+                            SubscriptionPlansId = 2
+                        },
+                        new
+                        {
+                            FeaturesId = 1,
+                            SubscriptionPlansId = 3
+                        },
+                        new
+                        {
+                            FeaturesId = 2,
+                            SubscriptionPlansId = 3
+                        },
+                        new
+                        {
+                            FeaturesId = 3,
+                            SubscriptionPlansId = 3
+                        },
+                        new
+                        {
+                            FeaturesId = 4,
+                            SubscriptionPlansId = 3
+                        },
+                        new
+                        {
+                            FeaturesId = 5,
+                            SubscriptionPlansId = 3
+                        },
+                        new
+                        {
+                            FeaturesId = 6,
+                            SubscriptionPlansId = 3
+                        },
+                        new
+                        {
+                            FeaturesId = 1,
+                            SubscriptionPlansId = 4
+                        },
+                        new
+                        {
+                            FeaturesId = 2,
+                            SubscriptionPlansId = 4
+                        },
+                        new
+                        {
+                            FeaturesId = 3,
+                            SubscriptionPlansId = 4
+                        },
+                        new
+                        {
+                            FeaturesId = 4,
+                            SubscriptionPlansId = 4
+                        },
+                        new
+                        {
+                            FeaturesId = 5,
+                            SubscriptionPlansId = 4
+                        },
+                        new
+                        {
+                            FeaturesId = 6,
+                            SubscriptionPlansId = 4
+                        },
+                        new
+                        {
+                            FeaturesId = 1,
+                            SubscriptionPlansId = 5
+                        },
+                        new
+                        {
+                            FeaturesId = 2,
+                            SubscriptionPlansId = 5
+                        },
+                        new
+                        {
+                            FeaturesId = 3,
+                            SubscriptionPlansId = 5
+                        },
+                        new
+                        {
+                            FeaturesId = 4,
+                            SubscriptionPlansId = 5
+                        },
+                        new
+                        {
+                            FeaturesId = 5,
+                            SubscriptionPlansId = 5
+                        },
+                        new
+                        {
+                            FeaturesId = 6,
+                            SubscriptionPlansId = 5
+                        },
+                        new
+                        {
+                            FeaturesId = 1,
+                            SubscriptionPlansId = 6
+                        },
+                        new
+                        {
+                            FeaturesId = 2,
+                            SubscriptionPlansId = 6
+                        },
+                        new
+                        {
+                            FeaturesId = 3,
+                            SubscriptionPlansId = 6
+                        },
+                        new
+                        {
+                            FeaturesId = 4,
+                            SubscriptionPlansId = 6
+                        },
+                        new
+                        {
+                            FeaturesId = 5,
+                            SubscriptionPlansId = 6
+                        },
+                        new
+                        {
+                            FeaturesId = 6,
+                            SubscriptionPlansId = 6
+                        });
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.AiCreditTopUp", b =>
@@ -326,6 +508,72 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Features");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Truy cập lesson, từ vựng, ngữ pháp và kanji theo các chứng chỉ tiếng Nhật được cấu hình trong hệ thống.",
+                            IsDeleted = false,
+                            Name = "Thư viện học tiếng Nhật"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Luyện viết hiragana, katakana và kanji theo thứ tự nét, xem lại lỗi và tiến độ luyện tập.",
+                            IsDeleted = false,
+                            Name = "Luyện viết Kana và Kanji"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Làm bài luyện tập theo kỹ năng và cấp độ chứng chỉ tiếng Nhật.",
+                            IsDeleted = false,
+                            Name = "Bài luyện tập theo kỹ năng"
+                        },
+                        new
+                        {
+                            Id = 4,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Luyện đề thi thử và theo dõi kết quả theo chứng chỉ tiếng Nhật có trong hệ thống.",
+                            IsDeleted = false,
+                            Name = "Đề thi thử chứng chỉ"
+                        },
+                        new
+                        {
+                            Id = 5,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Xem tiến độ học lesson, kết quả luyện tập và lịch sử làm đề.",
+                            IsDeleted = false,
+                            Name = "Theo dõi tiến độ học"
+                        },
+                        new
+                        {
+                            Id = 6,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Sử dụng các chức năng AI hiện có để nhận gợi ý lộ trình và phản hồi bài làm tiếng Nhật.",
+                            IsDeleted = false,
+                            Name = "Hỗ trợ học tập bằng AI"
+                        },
+                        new
+                        {
+                            Id = 7,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Gói bao gồm 12 buổi ôn luyện trực tiếp 1-1 với Mentor.",
+                            IsDeleted = false,
+                            Name = "12 buổi meeting 1-1 với Mentor"
+                        },
+                        new
+                        {
+                            Id = 8,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chọn lịch trống của Mentor; mỗi buổi đã đặt có phòng học trực tuyến realtime.",
+                            IsDeleted = false,
+                            Name = "Đặt lịch và phòng học trực tuyến"
+                        });
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.GradingResult", b =>
@@ -1254,6 +1502,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AdminName")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
@@ -1262,6 +1513,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Property<DateTime>("EndTime")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<bool>("IsApproved")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsBooked")
                         .HasColumnType("boolean");
@@ -1277,6 +1531,12 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Property<DateTime?>("ModifiedDate")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("RejectedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("RejectionReason")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("StartTime")
                         .HasColumnType("timestamp without time zone");
@@ -1324,6 +1584,9 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("Question")
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("RoomId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime?>("ScheduledAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -1339,6 +1602,10 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("MentorAvailabilityId")
                         .IsUnique();
+
+                    b.HasIndex("RoomId")
+                        .IsUnique()
+                        .HasFilter("\"RoomId\" IS NOT NULL");
 
                     b.HasIndex("UserSubscriptionId", "Status");
 
@@ -2273,6 +2540,11 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsTrial")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("MeetingSessionCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<Guid?>("ModifiedBy")
                         .HasColumnType("uuid");
 
@@ -2293,6 +2565,104 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("SubscriptionPlans");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AiGradingQuota = 0,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Truy cập nội dung ôn luyện các chứng chỉ tiếng Nhật trong 1 tuần.",
+                            DurationDays = 7,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Tự học tiếng Nhật - 1 tuần",
+                            Price = 79000m,
+                            SortOrder = 6
+                        },
+                        new
+                        {
+                            Id = 2,
+                            AiGradingQuota = 0,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Truy cập nội dung ôn luyện các chứng chỉ tiếng Nhật trong 2 tuần.",
+                            DurationDays = 14,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Tự học tiếng Nhật - 2 tuần",
+                            Price = 119000m,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 3,
+                            AiGradingQuota = 0,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Truy cập nội dung ôn luyện các chứng chỉ tiếng Nhật trong 3 tuần.",
+                            DurationDays = 21,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Tự học tiếng Nhật - 3 tuần",
+                            Price = 159000m,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 4,
+                            AiGradingQuota = 0,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Truy cập nội dung ôn luyện các chứng chỉ tiếng Nhật trong 1 tháng.",
+                            DurationDays = 30,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = true,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Tự học tiếng Nhật - 1 tháng",
+                            Price = 199000m,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 5,
+                            AiGradingQuota = 0,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Truy cập nội dung ôn luyện các chứng chỉ tiếng Nhật trong 2 tháng.",
+                            DurationDays = 60,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Tự học tiếng Nhật - 2 tháng",
+                            Price = 349000m,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 6,
+                            AiGradingQuota = 0,
+                            CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Truy cập nội dung ôn luyện các chứng chỉ tiếng Nhật trong 3 tháng.",
+                            DurationDays = 90,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Tự học tiếng Nhật - 3 tháng",
+                            Price = 459000m,
+                            SortOrder = 1
+                        });
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.UserAccount", b =>
@@ -2521,10 +2891,23 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("MeetingSessionsIncluded")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("MeetingSessionsUsed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<Guid?>("ModifiedBy")
                         .HasColumnType("uuid");
 
                     b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("PaymentExpiresAt")
                         .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("PaymentStatus")
