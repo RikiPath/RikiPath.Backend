@@ -4,15 +4,17 @@ using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.Common;
 using RikiPath.Application.DTOs.ContentAuthoring;
 using RikiPath.Application.IServices;
+using RikiPath.Application.Requests.Content;
 using RikiPath.Application.Responses;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 
 namespace RikiPath.Application.Services.ContentAuthoring;
 
-/// <summary>Kiểm duyệt, yêu cầu chỉnh sửa, phê duyệt, xuất bản có xác nhận bản quyền và ngừng xuất bản (lưu AdminAuditLog).</summary>
+/// <summary>Review state lives in ContentApprovalRequest; approved payload is mapped by ContentApprovalService.</summary>
 public sealed class ContentModerationV2Service(
     IUnitOfWork unitOfWork,
+    IContentApprovalService approvals,
     ISidebarCounterNotifier? sidebarNotifier = null) : IContentModerationV2Service
 {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web)
@@ -26,540 +28,194 @@ public sealed class ContentModerationV2Service(
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
-
-        var query = unitOfWork.ContentApprovalRequests.Query()
-            .AsNoTracking()
-            .Include(r => r.SubmittedBy)
+        var query = unitOfWork.ContentApprovalRequests.Query().AsNoTracking().Include(r => r.SubmittedBy)
             .Where(r => !r.IsDeleted && r.Status != ContentApprovalStatus.Draft);
-
-        if (status.HasValue)
-            query = query.Where(r => r.Status == status.Value);
-        if (entityType.HasValue)
-            query = query.Where(r => r.EntityType == entityType.Value);
+        if (status.HasValue) query = query.Where(r => r.Status == status.Value);
+        if (entityType.HasValue) query = query.Where(r => r.EntityType == entityType.Value);
         if (!string.IsNullOrWhiteSpace(keyword))
         {
-            var kw = keyword.Trim().ToLower();
-            query = query.Where(r => r.RowKey.ToLower().Contains(kw) ||
-                (r.SourceFileName != null && r.SourceFileName.ToLower().Contains(kw)) ||
-                (r.SubmittedBy != null && (((r.SubmittedBy.FirstName ?? "") + " " + (r.SubmittedBy.LastName ?? "")).ToLower().Contains(kw) || (r.SubmittedBy.Email != null && r.SubmittedBy.Email.ToLower().Contains(kw)))));
+            var term = keyword.Trim().ToLower();
+            query = query.Where(r => r.RowKey.ToLower().Contains(term));
         }
-
-        var levels = (await unitOfWork.CertificateLevels.Query().AsNoTracking().Where(l => !l.IsDeleted).ToListAsync(ct))
-            .ToDictionary(l => l.Id, l => l.Code);
-        var skills = (await unitOfWork.LanguageSkills.Query().AsNoTracking().Where(s => !s.IsDeleted).ToListAsync(ct))
-            .ToDictionary(s => s.Id, s => s.Name);
-
+        var levels = await unitOfWork.CertificateLevels.Query().AsNoTracking().Where(l => !l.IsDeleted)
+            .ToDictionaryAsync(l => l.Id, l => l.Code, ct);
+        var skills = await unitOfWork.LanguageSkills.Query().AsNoTracking().Where(s => !s.IsDeleted)
+            .ToDictionaryAsync(s => s.Id, s => s.Name, ct);
         var total = await query.CountAsync(ct);
-        var rows = await query
-            .OrderByDescending(r => r.SubmittedAt)
-            .ThenByDescending(r => r.Id)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync(ct);
-
+        var rows = await query.OrderByDescending(r => r.SubmittedAt).ThenByDescending(r => r.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         return ApiResponse<PagedResult<ModerationQueueItemDto>>.Success(new PagedResult<ModerationQueueItemDto>
         {
-            Page = page,
-            PageSize = pageSize,
-            TotalCount = total,
-            Items = rows.Select(r => MapQueueItem(r, levels, skills)).ToList(),
+            Page = page, PageSize = pageSize, TotalCount = total,
+            Items = rows.Select(r => MapQueueItem(r, levels, skills)).ToList()
         });
     }
 
     public async Task<ApiResponse<ModerationDetailDto>> GetDetailAsync(int requestId, CancellationToken ct)
     {
-        var req = await unitOfWork.ContentApprovalRequests.Query()
-            .AsNoTracking()
-            .Include(r => r.SubmittedBy)
+        var request = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking().Include(r => r.SubmittedBy)
             .FirstOrDefaultAsync(r => r.Id == requestId && !r.IsDeleted, ct);
-        if (req is null)
-            return ApiResponse<ModerationDetailDto>.NotFound("Không tìm thấy yêu cầu kiểm duyệt.");
-
-        var levels = (await unitOfWork.CertificateLevels.Query().AsNoTracking().Where(l => !l.IsDeleted).ToListAsync(ct))
-            .ToDictionary(l => l.Id, l => l.Code);
-        var skills = (await unitOfWork.LanguageSkills.Query().AsNoTracking().Where(s => !s.IsDeleted).ToListAsync(ct))
-            .ToDictionary(s => s.Id, s => s.Name);
-
-        object? structured = null;
-        ContentStatus? publishStatus = null;
-        int? version = null;
-
-        if (req.EntityType == ImportEntityType.QuestionBank && req.TargetEntityId is > 0)
+        if (request is null) return ApiResponse<ModerationDetailDto>.NotFound("Không tìm thấy yêu cầu kiểm duyệt.");
+        var levels = await unitOfWork.CertificateLevels.Query().AsNoTracking().Where(l => !l.IsDeleted)
+            .ToDictionaryAsync(l => l.Id, l => l.Code, ct);
+        var skills = await unitOfWork.LanguageSkills.Query().AsNoTracking().Where(s => !s.IsDeleted)
+            .ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+        object? preview = null;
+        if (!string.IsNullOrWhiteSpace(request.PayloadJson))
         {
-            var q = await unitOfWork.QuestionBankItems.Query().AsNoTracking()
-                .Include(x => x.CertificateLevel).Include(x => x.LanguageSkill).Include(x => x.Passage)
-                .FirstOrDefaultAsync(x => x.Id == req.TargetEntityId.Value && !x.IsDeleted, ct);
-            if (q is not null)
-            {
-                structured = QuestionBankService.MapToDto(q, includeTranscript: true);
-                publishStatus = q.PublishStatus;
-                version = q.Version;
-            }
+            try { preview = JsonSerializer.Deserialize<object>(request.PayloadJson, JsonOpts); }
+            catch (JsonException) { }
         }
-        else if (req.EntityType == ImportEntityType.Passage && req.TargetEntityId is > 0)
-        {
-            var p = await unitOfWork.ContentPassages.Query().AsNoTracking()
-                .Include(x => x.Questions!.Where(q => !q.IsDeleted))
-                    .ThenInclude(q => q.CertificateLevel)
-                .Include(x => x.Questions!.Where(q => !q.IsDeleted))
-                    .ThenInclude(q => q.LanguageSkill)
-                .FirstOrDefaultAsync(x => x.Id == req.TargetEntityId.Value && !x.IsDeleted, ct);
-            if (p is not null)
-            {
-                structured = new CanonicalPassageWithQuestionsDto
-                {
-                    Passage = QuestionBankService.MapPassageToDto(p, includeTranscript: true),
-                    Questions = (p.Questions ?? []).OrderBy(q => q.GroupSortOrder).Select(q => QuestionBankService.MapToDto(q, true)).ToList(),
-                };
-                publishStatus = p.PublishStatus;
-                version = p.Version;
-            }
-        }
-        else if (req.EntityType is ImportEntityType.MockTest or ImportEntityType.PracticeSet && req.TargetEntityId is > 0)
-        {
-            var t = await unitOfWork.MockTests.Query().AsNoTracking()
-                .Include(x => x.CertificateLevel)
-                .Include(x => x.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.LanguageSkill)
-                .Include(x => x.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.CertificateSection)
-                .Include(x => x.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Options!.Where(o => !o.IsDeleted))
-                .Include(x => x.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Passage)
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(x => x.Id == req.TargetEntityId.Value && !x.IsDeleted, ct);
-            if (t is not null)
-            {
-                publishStatus = t.PublishStatus;
-                version = t.Version;
-                structured = TryDeserialize<object>(req.PayloadJson);
-            }
-        }
-
-        structured ??= TryDeserialize<object>(req.PayloadJson);
-
+        var version = request.TargetEntityId.HasValue &&
+            (request.EntityType is ImportEntityType.MockTest or ImportEntityType.PracticeSet)
+            ? await unitOfWork.MockTests.Query().AsNoTracking()
+                .Where(test => test.Id == request.TargetEntityId.Value).Select(test => (int?)test.Version)
+                .FirstOrDefaultAsync(ct)
+            : null;
         return ApiResponse<ModerationDetailDto>.Success(new ModerationDetailDto
         {
-            Summary = MapQueueItem(req, levels, skills),
-            PayloadJson = req.PayloadJson,
-            StructuredPreview = structured,
-            ValidationSummaryJson = req.ValidationSummaryJson,
-            ReviewHistory = TryDeserialize<List<ReviewHistoryEntryDto>>(req.ReviewHistoryJson) ?? [],
-            CurrentEntityPublishStatus = publishStatus,
-            CurrentEntityVersion = version,
+            Summary = MapQueueItem(request, levels, skills),
+            PayloadJson = request.PayloadJson,
+            StructuredPreview = preview,
+            ValidationSummaryJson = request.ValidationSummaryJson,
+            ReviewHistory = DeserializeOrDefault<List<ReviewHistoryEntryDto>>(request.ReviewHistoryJson) ?? [],
+            CurrentEntityPublishStatus = request.Status == ContentApprovalStatus.Approved
+                ? ContentStatus.Published : null,
+            CurrentEntityVersion = version
         });
     }
 
-    public async Task<ApiResponse<ModerationDetailDto>> ModerateAsync(
-        int requestId, ModerateContentV2Request request, int adminUserId, string adminName, CancellationToken ct)
+    public async Task<ApiResponse<ModerationDetailDto>> ModerateAsync(int requestId,
+        ModerateContentV2Request decision, int adminUserId, string adminName, CancellationToken ct)
     {
-        var req = await unitOfWork.ContentApprovalRequests.Query()
+        var request = await unitOfWork.ContentApprovalRequests.Query()
             .FirstOrDefaultAsync(r => r.Id == requestId && !r.IsDeleted, ct);
-        if (req is null)
-            return ApiResponse<ModerationDetailDto>.NotFound("Không tìm thấy yêu cầu kiểm duyệt.");
-
-        if (request.Decision is ModerationDecision.RequestChanges or ModerationDecision.Reject &&
-            string.IsNullOrWhiteSpace(request.ReviewNote))
-        {
-            return ApiResponse<ModerationDetailDto>.Fail("Vui lòng nhập lý do/ghi chú khi yêu cầu chỉnh sửa hoặc từ chối.");
-        }
-
-        var wantsPublish = request.Decision is ModerationDecision.ApproveAndPublish or ModerationDecision.Publish;
-        if (wantsPublish && !request.RightsConfirmed && !req.RightsConfirmed)
-        {
+        if (request is null) return ApiResponse<ModerationDetailDto>.NotFound("Không tìm thấy yêu cầu kiểm duyệt.");
+        if (request.Status != ContentApprovalStatus.PendingReview &&
+            !(decision.Decision == ModerationDecision.Publish && request.Status == ContentApprovalStatus.Approved))
+            return ApiResponse<ModerationDetailDto>.Fail("Yêu cầu đã được xử lý.", HttpStatusCode.Conflict);
+        if (decision.Decision is ModerationDecision.RequestChanges or ModerationDecision.Reject &&
+            string.IsNullOrWhiteSpace(decision.ReviewNote))
+            return ApiResponse<ModerationDetailDto>.Fail("Vui lòng nhập lý do/ghi chú.", HttpStatusCode.BadRequest);
+        var approving = decision.Decision is ModerationDecision.Approve or ModerationDecision.ApproveAndPublish or ModerationDecision.Publish;
+        if (approving && JlptBlueprintPolicy.IsRightsBlocked(request.RightsStatus))
             return ApiResponse<ModerationDetailDto>.Fail(
-                "Bắt buộc xác nhận bản quyền/nguồn gốc hợp lệ (Rights Confirmed) trước khi xuất bản nội dung.",
-                HttpStatusCode.BadRequest);
-        }
+                $"Không thể duyệt: trạng thái bản quyền '{JlptBlueprintPolicy.NormalizeRightsStatus(request.RightsStatus)}'.",
+                HttpStatusCode.BadRequest, "PUBLISH_BLOCKED_RIGHTS");
+        if (approving && !decision.RightsConfirmed && !request.RightsConfirmed)
+            return ApiResponse<ModerationDetailDto>.Fail("Cần xác nhận bản quyền trước khi duyệt.", HttpStatusCode.BadRequest);
 
-        if (wantsPublish && JlptBlueprintPolicy.IsRightsBlocked(req.RightsStatus))
+        if (decision.Decision == ModerationDecision.Publish && request.Status == ContentApprovalStatus.Approved)
+            return await GetDetailAsync(requestId, ct);
+
+        if (decision.Decision == ModerationDecision.RequestChanges)
         {
-            return ApiResponse<ModerationDetailDto>.Fail(
-                $"Không thể xuất bản: yêu cầu kiểm duyệt mang trạng thái bản quyền '{JlptBlueprintPolicy.NormalizeRightsStatus(req.RightsStatus)}' (PUBLISH_BLOCKED_RIGHTS).",
-                HttpStatusCode.BadRequest,
-                "PUBLISH_BLOCKED_RIGHTS");
-        }
-
-        var allowedLevelCodes = (await unitOfWork.CertificateLevels.Query().AsNoTracking()
-            .Where(l => !l.IsDeleted && l.Code != null)
-            .Select(l => l.Code.ToUpper())
-            .ToListAsync(ct))
-            .Where(CanonicalQuestionValidator.SupportedJlptLevelCodes.Contains)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var prevStatus = req.Status;
-        var now = DateTime.UtcNow;
-        ApiResponse<ModerationDetailDto>? blockedFailure = null;
-
-        await unitOfWork.ExecuteInTransactionAsync(async token =>
-        {
-            var newStatus = request.Decision switch
-            {
-                ModerationDecision.Approve => ContentApprovalStatus.Approved,
-                ModerationDecision.ApproveAndPublish => ContentApprovalStatus.Approved,
-                ModerationDecision.Publish => ContentApprovalStatus.Approved,
-                ModerationDecision.RequestChanges => ContentApprovalStatus.ChangesRequested,
-                ModerationDecision.Reject => ContentApprovalStatus.Rejected,
-                _ => throw new InvalidOperationException("Quyết định kiểm duyệt không hợp lệ.")
-            };
-
-            var targetPublishStatus = request.Decision switch
-            {
-                ModerationDecision.Approve => ContentStatus.PendingReview, // Đã duyệt nội dung, sẵn sàng Publish
-                ModerationDecision.ApproveAndPublish or ModerationDecision.Publish => ContentStatus.Published,
-                ModerationDecision.RequestChanges => ContentStatus.ChangesRequested,
-                ModerationDecision.Reject => ContentStatus.Rejected,
-                _ => ContentStatus.Draft
-            };
-
-            // Revalidate strictly on server before Approve / Publish
-            if (req.EntityType == ImportEntityType.QuestionBank && req.TargetEntityId is > 0)
-            {
-                var q = await unitOfWork.QuestionBankItems.Query()
-                    .Include(x => x.CertificateLevel).Include(x => x.LanguageSkill).Include(x => x.Passage)
-                    .FirstOrDefaultAsync(x => x.Id == req.TargetEntityId.Value && !x.IsDeleted, token);
-                if (q is null)
-                {
-                    blockedFailure = ApiResponse<ModerationDetailDto>.NotFound("Không tìm thấy câu hỏi mục tiêu.");
-                    return;
-                }
-
-
-
-                if (newStatus == ContentApprovalStatus.Approved)
-                {
-                    var qDto = QuestionBankService.MapToDto(q, includeTranscript: true);
-                    var val = CanonicalQuestionValidator.ValidateQuestion(qDto, forSubmitOrPublish: true, allowedLevelCodes);
-                    if (!val.CanPublish)
-                    {
-                        var errCode = val.Errors.FirstOrDefault(e => e.Code == "PUBLISH_BLOCKED_RIGHTS")?.Code;
-                        blockedFailure = ApiResponse<ModerationDetailDto>.Fail(string.Join(" ", val.Errors.Select(e => e.Message)), HttpStatusCode.BadRequest, errCode);
-                        return;
-                    }
-                }
-
-                var prevEntityStatus = q.PublishStatus.ToString();
-                q.PublishStatus = targetPublishStatus;
-                if (targetPublishStatus == ContentStatus.Published)
-                {
-                    q.PublishedAt = now;
-                    await ArchivePreviousQuestionVersionAsync(q.ParentQuestionId, token);
-                }
-                QuestionBankService.AppendHistory(q, request.Decision.ToString(), prevEntityStatus, targetPublishStatus.ToString(), adminUserId, adminName, request.ReviewNote, request.RightsConfirmed);
-                unitOfWork.QuestionBankItems.Update(q);
-            }
-            else if (req.EntityType == ImportEntityType.Passage && req.TargetEntityId is > 0)
-            {
-                var p = await unitOfWork.ContentPassages.Query()
-                    .Include(x => x.Questions!.Where(q => !q.IsDeleted))
-                        .ThenInclude(q => q.CertificateLevel)
-                    .Include(x => x.Questions!.Where(q => !q.IsDeleted))
-                        .ThenInclude(q => q.LanguageSkill)
-                    .FirstOrDefaultAsync(x => x.Id == req.TargetEntityId.Value && !x.IsDeleted, token);
-                if (p is null)
-                {
-                    blockedFailure = ApiResponse<ModerationDetailDto>.NotFound("Không tìm thấy nhóm/đoạn đọc mục tiêu.");
-                    return;
-                }
-
-
-
-                if (newStatus == ContentApprovalStatus.Approved)
-                {
-                    var pVal = CanonicalQuestionValidator.ValidatePassage(QuestionBankService.MapPassageToDto(p, true), true);
-                    if (!pVal.CanPublish)
-                    {
-                        blockedFailure = ApiResponse<ModerationDetailDto>.Fail(string.Join(" ", pVal.Errors.Select(e => e.Message)), HttpStatusCode.BadRequest);
-                        return;
-                    }
-
-                    foreach (var child in p.Questions ?? [])
-                    {
-                        child.Passage = p;
-                        var qVal = CanonicalQuestionValidator.ValidateQuestion(QuestionBankService.MapToDto(child, true), true, allowedLevelCodes);
-                        if (!qVal.CanPublish)
-                        {
-                            var errCode = qVal.Errors.FirstOrDefault(e => e.Code == "PUBLISH_BLOCKED_RIGHTS")?.Code;
-                            blockedFailure = ApiResponse<ModerationDetailDto>.Fail(string.Join(" ", qVal.Errors.Select(e => e.Message)), HttpStatusCode.BadRequest, errCode);
-                            return;
-                        }
-                    }
-                }
-
-                p.PublishStatus = targetPublishStatus;
-                if (targetPublishStatus == ContentStatus.Published) p.PublishedAt = now;
-                foreach (var child in p.Questions ?? [])
-                {
-                    child.PublishStatus = targetPublishStatus;
-                    if (targetPublishStatus == ContentStatus.Published) child.PublishedAt = now;
-                }
-                var passageChildIds = (p.Questions ?? []).Select(child => child.Id).ToArray();
-                var passageChildBankEntries = await unitOfWork.ContentBankItems.Query()
-                    .Where(entry => !entry.IsDeleted && entry.OwnerUserId == req.SubmittedByUserId &&
-                        entry.EntityType == ImportEntityType.QuestionBank && entry.TargetEntityId.HasValue &&
-                        passageChildIds.Contains(entry.TargetEntityId.Value))
-                    .ToListAsync(token);
-                foreach (var entry in passageChildBankEntries)
-                {
-                    entry.Status = newStatus;
-                    entry.LatestBatchId = req.BatchId;
-                }
-                unitOfWork.ContentPassages.Update(p);
-            }
-            else if (req.EntityType is ImportEntityType.MockTest or ImportEntityType.PracticeSet && req.TargetEntityId is > 0)
-            {
-                var test = await unitOfWork.MockTests.Query()
-                    .Include(t => t.CertificateLevel)
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.LanguageSkill)
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.CertificateSection)
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Options!.Where(o => !o.IsDeleted))
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Passage)
-                    .AsSplitQuery()
-                    .FirstOrDefaultAsync(t => t.Id == req.TargetEntityId.Value && !t.IsDeleted, token);
-                if (test is null)
-                {
-                    blockedFailure = ApiResponse<ModerationDetailDto>.NotFound("Không tìm thấy bộ đề hoặc đề thi mục tiêu.");
-                    return;
-                }
-
-                if (wantsPublish)
-                {
-                    var bankIdsForRights = (test.Sections ?? [])
-                        .SelectMany(s => s.Questions ?? [])
-                        .Where(q => q.QuestionBankItemId.HasValue)
-                        .Select(q => q.QuestionBankItemId!.Value)
-                        .Distinct()
-                        .ToList();
-                    var bankStatuses = bankIdsForRights.Count == 0
-                        ? []
-                        : await unitOfWork.QuestionBankItems.Query().AsNoTracking()
-                            .Where(bi => bankIdsForRights.Contains(bi.Id))
-                            .Select(bi => bi.RightsStatus)
-                            .ToListAsync(token);
-
-                    var rightsCheck = JlptBlueprintPolicy.CheckPublishRights([req.RightsStatus, .. bankStatuses]);
-                    if (rightsCheck.Blocked)
-                    {
-                        blockedFailure = ApiResponse<ModerationDetailDto>.Fail(rightsCheck.Message!, HttpStatusCode.BadRequest, "PUBLISH_BLOCKED_RIGHTS");
-                        return;
-                    }
-                }
-
-                if (newStatus == ContentApprovalStatus.Approved)
-                {
-                    var val = ExamBuilderService.ValidateLoadedExam(test, allowedLevelCodes);
-                    if (!val.CanPublish)
-                    {
-                        var errCode = val.Issues.FirstOrDefault(i => i.Code == "PUBLISH_BLOCKED_RIGHTS")?.Code;
-                        blockedFailure = ApiResponse<ModerationDetailDto>.Fail(string.Join(" ", val.Issues.Where(i => i.Severity == "Error").Select(i => i.Message).Take(5)), HttpStatusCode.BadRequest, errCode);
-                        return;
-                    }
-                }
-
-                test.PublishStatus = targetPublishStatus;
-                test.IsManagedWorkflow = true;
-                if (targetPublishStatus == ContentStatus.Published)
-                {
-                    test.PublishedAt = now;
-                    await ArchivePreviousExamVersionAsync(test.ParentExamId, token);
-                }
-
-                // Đồng bộ PublishStatus cho câu hỏi ngân hàng tạo kèm (nếu còn Draft/Pending)
-                if (targetPublishStatus == ContentStatus.Published)
-                {
-                    var bankIds = (test.Sections ?? [])
-                        .SelectMany(s => s.Questions ?? [])
-                        .Where(q => q.QuestionBankItemId.HasValue)
-                        .Select(q => q.QuestionBankItemId!.Value)
-                        .Distinct()
-                        .ToList();
-                    if (bankIds.Count > 0)
-                    {
-                        var bankItems = await unitOfWork.QuestionBankItems.Query()
-                            .Where(q => bankIds.Contains(q.Id) && q.PublishStatus != ContentStatus.Published)
-                            .ToListAsync(token);
-                        foreach (var bi in bankItems)
-                        {
-                            bi.PublishStatus = ContentStatus.Published;
-                            bi.PublishedAt = now;
-                        }
-                    }
-                }
-
-                unitOfWork.MockTests.Update(test);
-            }
-
-            req.Status = newStatus;
-            if (req.TargetEntityId is > 0)
-            {
-                var bankEntries = await unitOfWork.ContentBankItems.Query()
-                    .Where(entry => !entry.IsDeleted && entry.OwnerUserId == req.SubmittedByUserId &&
-                        entry.EntityType == req.EntityType && entry.TargetEntityId == req.TargetEntityId)
-                    .ToListAsync(token);
-                foreach (var entry in bankEntries)
-                {
-                    entry.Status = newStatus;
-                    entry.LatestBatchId = req.BatchId;
-                }
-            }
-            req.ReviewedAt = now;
-            req.ReviewedByName = adminName;
-            req.ReviewNote = request.ReviewNote?.Trim();
-            if (request.RightsConfirmed) req.RightsConfirmed = true;
-
-            var history = TryDeserialize<List<ReviewHistoryEntryDto>>(req.ReviewHistoryJson) ?? [];
-            history.Add(new ReviewHistoryEntryDto
-            {
-                Action = request.Decision.ToString(),
-                FromStatus = prevStatus.ToString(),
-                ToStatus = newStatus.ToString(),
-                ActorUserId = adminUserId,
-                ActorName = adminName,
-                AtUtc = now,
-                Note = request.ReviewNote?.Trim(),
-                RightsConfirmed = req.RightsConfirmed,
-            });
-            req.ReviewHistoryJson = JsonSerializer.Serialize(history, JsonOpts);
-            unitOfWork.ContentApprovalRequests.Update(req);
-
-            await unitOfWork.AdminAuditLogs.AddAsync(new AdminAuditLog
-            {
-                ActorUserId = adminUserId,
-                EntityType = $"ContentApproval:{req.EntityType}",
-                EntityId = req.TargetEntityId ?? req.Id,
-                Action = request.Decision.ToString(),
-                BeforeJson = JsonSerializer.Serialize(new { status = prevStatus.ToString() }, JsonOpts),
-                AfterJson = JsonSerializer.Serialize(new { status = newStatus.ToString(), publishStatus = targetPublishStatus.ToString(), rightsConfirmed = req.RightsConfirmed }, JsonOpts),
-                Reason = request.ReviewNote?.Trim(),
-                CreatedAtUtc = now,
-            }, token);
-
-            await unitOfWork.SaveChangesAsync(token);
-        }, ct);
-
-        if (blockedFailure is not null)
-            return blockedFailure;
-
-        var detail = await GetDetailAsync(requestId, ct);
-        if (detail.IsSuccess && detail.Result is not null && sidebarNotifier is not null)
-        {
-            var authorId = detail.Result.Summary.AuthorUserId;
-            if (authorId > 0)
-                await sidebarNotifier.NotifyUsersAsync([authorId], "content_moderated", ct);
-            await sidebarNotifier.NotifyAdminsAsync("content_moderated", ct);
-        }
-        return detail;
-    }
-
-    public async Task<ApiResponse> UnpublishAsync(
-        UnpublishContentRequest request, int adminUserId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(request.Reason))
-            return ApiResponse.Fail("Vui lòng nhập lý do ngừng xuất bản.");
-
-        var now = DateTime.UtcNow;
-        var kind = (request.TargetType ?? "Exam").Trim().ToLowerInvariant();
-        if (kind == "exam")
-        {
-            var test = await unitOfWork.MockTests.Query().FirstOrDefaultAsync(t => t.Id == request.TargetId && !t.IsDeleted, ct);
-            if (test is null) return ApiResponse.NotFound("Không tìm thấy đề thi.");
-            var prev = test.PublishStatus.ToString();
-            test.PublishStatus = ContentStatus.Unpublished;
-            test.IsManagedWorkflow = true;
-            unitOfWork.MockTests.Update(test);
-            await LogUnpublishAsync("Exam", test.Id, prev, adminUserId, request.Reason.Trim(), now, ct);
-        }
-        else if (kind == "question")
-        {
-            var q = await unitOfWork.QuestionBankItems.Query().FirstOrDefaultAsync(x => x.Id == request.TargetId && !x.IsDeleted, ct);
-            if (q is null) return ApiResponse.NotFound("Không tìm thấy câu hỏi.");
-            var prev = q.PublishStatus.ToString();
-            q.PublishStatus = ContentStatus.Unpublished;
-            unitOfWork.QuestionBankItems.Update(q);
-            await LogUnpublishAsync("Question", q.Id, prev, adminUserId, request.Reason.Trim(), now, ct);
-        }
-        else if (kind == "passage")
-        {
-            var p = await unitOfWork.ContentPassages.Query().FirstOrDefaultAsync(x => x.Id == request.TargetId && !x.IsDeleted, ct);
-            if (p is null) return ApiResponse.NotFound("Không tìm thấy đoạn/nhóm.");
-            var prev = p.PublishStatus.ToString();
-            p.PublishStatus = ContentStatus.Unpublished;
-            unitOfWork.ContentPassages.Update(p);
-            await LogUnpublishAsync("Passage", p.Id, prev, adminUserId, request.Reason.Trim(), now, ct);
+            request.Status = ContentApprovalStatus.ChangesRequested;
+            request.ReviewNote = decision.ReviewNote?.Trim();
+            request.ReviewedAt = DateTime.UtcNow;
+            request.ReviewedByName = adminName;
+            var bank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
+                !item.IsDeleted && item.OwnerUserId == request.SubmittedByUserId &&
+                item.EntityType == request.EntityType && item.LatestBatchId == request.BatchId, ct);
+            if (bank is not null) bank.Status = request.Status;
+            await unitOfWork.SaveChangesAsync(ct);
         }
         else
         {
-            return ApiResponse.Fail("TargetType không hợp lệ (Exam | Question | Passage).");
+            request.RightsConfirmed |= decision.RightsConfirmed;
+            await unitOfWork.SaveChangesAsync(ct);
+            var reviewed = await approvals.ReviewRequestAsync(requestId, new ReviewContentRequest
+            {
+                Approve = approving,
+                ReviewNote = decision.ReviewNote
+            }, ct);
+            if (!reviewed.IsSuccess)
+                return ApiResponse<ModerationDetailDto>.Fail(reviewed.ErrorMessage ?? "Không thể duyệt nội dung.",
+                    (HttpStatusCode)reviewed.StatusCode);
         }
+        if (sidebarNotifier is not null)
+        {
+            await sidebarNotifier.NotifyUsersAsync([request.SubmittedByUserId], "content_moderated", ct);
+            await sidebarNotifier.NotifyAdminsAsync("content_moderated", ct);
+        }
+        return await GetDetailAsync(requestId, ct);
+    }
 
+    public async Task<ApiResponse> UnpublishAsync(UnpublishContentRequest request, int adminUserId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Reason)) return ApiResponse.Fail("Vui lòng nhập lý do ngừng xuất bản.");
+        if (!string.Equals(request.TargetType, "Exam", StringComparison.OrdinalIgnoreCase))
+            return ApiResponse.Fail("Câu hỏi và passage thuộc đề; hãy ngừng xuất bản đề thi chứa chúng.", HttpStatusCode.BadRequest);
+        var exam = await unitOfWork.MockTests.Query().FirstOrDefaultAsync(t => t.Id == request.TargetId && !t.IsDeleted, ct);
+        if (exam is null) return ApiResponse.NotFound("Không tìm thấy đề thi.");
+        var approved = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+            .Where(r => !r.IsDeleted && r.TargetEntityId == exam.Id && r.Status == ContentApprovalStatus.Approved &&
+                (r.EntityType == ImportEntityType.MockTest || r.EntityType == ImportEntityType.PracticeSet))
+            .OrderByDescending(r => r.Id).FirstOrDefaultAsync(ct);
+        if (approved is null && exam.IsManagedWorkflow)
+            return ApiResponse.Fail("Đề thi chưa được duyệt.", HttpStatusCode.Conflict);
+        if (!await MockContentReviewState.IsApprovedExamAsync(unitOfWork, exam, ct))
+            return ApiResponse.Fail("Đề thi đã ngừng xuất bản.", HttpStatusCode.Conflict);
+        var now = DateTime.UtcNow;
+        exam.IsManagedWorkflow = true;
+        var entry = new ContentApprovalRequest
+        {
+            BatchId = Guid.NewGuid(),
+            EntityType = approved?.EntityType ?? ImportEntityType.MockTest,
+            Action = ImportRowAction.Modified,
+            TargetEntityId = exam.Id,
+            RowKey = exam.Title,
+            PayloadJson = approved?.PayloadJson ?? "{}",
+            SourceRowNumber = 1,
+            SourceFileName = "Admin",
+            Status = ContentApprovalStatus.Unpublished,
+            SubmittedByUserId = adminUserId,
+            SubmittedAt = now,
+            ReviewedAt = now,
+            ReviewNote = request.Reason.Trim(),
+            SourceType = "Admin"
+        };
+        await unitOfWork.ContentApprovalRequests.AddAsync(entry, ct);
+        await unitOfWork.AdminAuditLogs.AddAsync(new AdminAuditLog
+        {
+            ActorUserId = adminUserId,
+            EntityType = "Exam",
+            EntityId = exam.Id,
+            Action = "Unpublish",
+            AfterJson = JsonSerializer.Serialize(new { status = "Unpublished" }),
+            Reason = request.Reason.Trim(),
+            CreatedAtUtc = now
+        }, ct);
         await unitOfWork.SaveChangesAsync(ct);
         return ApiResponse.Success();
     }
 
-    private async Task ArchivePreviousQuestionVersionAsync(int? parentId, CancellationToken ct)
+    private static ModerationQueueItemDto MapQueueItem(ContentApprovalRequest request,
+        Dictionary<int, string> levels, Dictionary<int, string> skills) => new()
     {
-        if (!parentId.HasValue) return;
-        var prev = await unitOfWork.QuestionBankItems.Query().FirstOrDefaultAsync(q => q.Id == parentId.Value && !q.IsDeleted, ct);
-        if (prev is not null)
-        {
-            prev.IsArchivedVersion = true;
-            unitOfWork.QuestionBankItems.Update(prev);
-        }
-    }
+        RequestId = request.Id,
+        BatchId = request.BatchId,
+        EntityType = request.EntityType,
+        RowKey = request.RowKey,
+        TargetEntityId = request.TargetEntityId,
+        Status = request.Status,
+        AuthorUserId = request.SubmittedByUserId,
+        AuthorName = request.SubmittedBy is null ? $"User #{request.SubmittedByUserId}"
+            : $"{request.SubmittedBy.FirstName} {request.SubmittedBy.LastName}".Trim(),
+        SourceType = request.SourceType,
+        SourceReference = request.SourceReference,
+        RightsStatus = request.RightsStatus,
+        RightsConfirmed = request.RightsConfirmed,
+        LevelCode = request.CertificateLevelId.HasValue && levels.TryGetValue(request.CertificateLevelId.Value, out var code) ? code : null,
+        SkillName = request.LanguageSkillId.HasValue && skills.TryGetValue(request.LanguageSkillId.Value, out var name) ? name : null,
+        AiProvenance = DeserializeOrDefault<AiProvenanceDto>(request.AiProvenanceJson),
+        SubmittedAt = request.SubmittedAt,
+        ReviewedByName = request.ReviewedByName,
+        ReviewedAt = request.ReviewedAt,
+        ReviewNote = request.ReviewNote
+    };
 
-    private async Task ArchivePreviousExamVersionAsync(int? parentExamId, CancellationToken ct)
-    {
-        if (!parentExamId.HasValue) return;
-        var prev = await unitOfWork.MockTests.Query().FirstOrDefaultAsync(t => t.Id == parentExamId.Value && !t.IsDeleted, ct);
-        if (prev is not null)
-        {
-            prev.IsArchivedVersion = true;
-            unitOfWork.MockTests.Update(prev);
-        }
-    }
-
-    private async Task LogUnpublishAsync(
-        string entityType, int id, string prevStatus, int adminId, string reason, DateTime now, CancellationToken ct)
-    {
-        await unitOfWork.AdminAuditLogs.AddAsync(new AdminAuditLog
-        {
-            ActorUserId = adminId,
-            EntityType = entityType,
-            EntityId = id,
-            Action = "Unpublish",
-            BeforeJson = JsonSerializer.Serialize(new { publishStatus = prevStatus }, JsonOpts),
-            AfterJson = JsonSerializer.Serialize(new { publishStatus = ContentStatus.Unpublished.ToString() }, JsonOpts),
-            Reason = reason,
-            CreatedAtUtc = now,
-        }, ct);
-    }
-
-    private static ModerationQueueItemDto MapQueueItem(
-        ContentApprovalRequest r, Dictionary<int, string> levels, Dictionary<int, string> skills) => new()
-        {
-            RequestId = r.Id,
-            BatchId = r.BatchId,
-            EntityType = r.EntityType,
-            RowKey = r.RowKey,
-            TargetEntityId = r.TargetEntityId,
-            Status = r.Status,
-            AuthorUserId = r.SubmittedByUserId,
-            AuthorName = r.SubmittedBy is not null
-                ? (string.IsNullOrWhiteSpace($"{r.SubmittedBy.FirstName} {r.SubmittedBy.LastName}")
-                    ? r.SubmittedBy.Email ?? $"User #{r.SubmittedByUserId}"
-                    : $"{r.SubmittedBy.FirstName} {r.SubmittedBy.LastName}".Trim())
-                : $"User #{r.SubmittedByUserId}",
-            SourceType = r.SourceType,
-            SourceReference = r.SourceReference,
-            RightsStatus = r.RightsStatus,
-            RightsConfirmed = r.RightsConfirmed,
-            LevelCode = r.CertificateLevelId.HasValue && levels.TryGetValue(r.CertificateLevelId.Value, out var lc) ? lc : null,
-            SkillName = r.LanguageSkillId.HasValue && skills.TryGetValue(r.LanguageSkillId.Value, out var sn) ? sn : null,
-            AiProvenance = TryDeserialize<AiProvenanceDto>(r.AiProvenanceJson),
-            SubmittedAt = r.SubmittedAt,
-            ReviewedByName = r.ReviewedByName,
-            ReviewedAt = r.ReviewedAt,
-            ReviewNote = r.ReviewNote,
-        };
-
-    private static T? TryDeserialize<T>(string? json)
+    private static T? DeserializeOrDefault<T>(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return default;
         try { return JsonSerializer.Deserialize<T>(json, JsonOpts); }

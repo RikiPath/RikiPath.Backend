@@ -69,12 +69,6 @@ public sealed class ContentExportService(
             .Include(t => t.Sections!.Where(s => !s.IsDeleted))
                 .ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted))
                     .ThenInclude(q => q.Passage!)
-            .Include(t => t.Sections!.Where(s => !s.IsDeleted))
-                .ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted))
-                    .ThenInclude(q => q.LanguageSkill)
-            .Include(t => t.Sections!.Where(s => !s.IsDeleted))
-                .ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted))
-                    .ThenInclude(q => q.CertificateLevel)
             .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.Id == examId && !t.IsDeleted, ct);
 
@@ -84,7 +78,7 @@ public sealed class ContentExportService(
         if (!isAuthorOrAdmin)
         {
 
-            if (test.ExamKind is not (ExamKind.PracticeSet or ExamKind.MixedPractice or ExamKind.FullMockTest))
+            if (test.ExamKind != ExamKind.FullMockTest && !ExamKindCompatibility.IsLegacyPractice(test.ExamKind))
                 return ApiResponse<ExportFileResult>.Forbidden("Không được phép xuất đề đánh giá năng lực.");
 
             if (test.ExamKind == ExamKind.FullMockTest)
@@ -271,7 +265,7 @@ public sealed class ContentExportService(
             var p = passages[i];
             pasWs.Cell(i + 2, 1).Value = p.PassageCode;
             pasWs.Cell(i + 2, 2).Value = CanonicalQuestionValidator.NormalizeSkillName(
-                p.Questions?.OrderBy(q => q.GroupSortOrder).Select(q => q.LanguageSkill?.Name)
+                p.Questions?.OrderBy(q => q.GroupSortOrder).Select(q => q.MockTestSection?.LanguageSkill?.Name)
                     .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name))
                 ?? (string.IsNullOrWhiteSpace(p.AudioUrl) ? "Reading" : "Listening"));
             pasWs.Cell(i + 2, 3).Value = CanonicalQuestionValidator.SanitizeSpreadsheetCell(p.Title);
@@ -375,12 +369,21 @@ public sealed class ContentExportService(
     private static byte[] BuildExamJson(MockTest test, bool includeAnswers)
     {
         var sections = (test.Sections ?? []).Where(s => !s.IsDeleted).OrderBy(s => s.SortOrder).ToList();
-        var passages = sections.SelectMany(s => s.Questions ?? [])
-            .Where(q => !q.IsDeleted && q.Passage is not null)
-            .Select(q => q.Passage!)
-            .GroupBy(p => p.Id)
-            .Select(g => QuestionBankService.MapPassageToDto(g.First(), includeAnswers))
-            .ToList();
+        var passages = sections
+            .SelectMany(section => (section.Questions ?? [])
+                .Where(question => !question.IsDeleted && question.Passage is not null)
+                .Select(question => (Section: section, Passage: question.Passage!)))
+            .GroupBy(item => item.Passage.Id)
+            .Select(group =>
+            {
+                var item = group.First();
+                var dto = QuestionBankService.MapPassageToDto(item.Passage, includeAnswers);
+                dto.CertificateLevelId = test.CertificateLevelId;
+                dto.CertificateLevelCode = test.CertificateLevel?.Code ?? string.Empty;
+                dto.LanguageSkillId = item.Section.LanguageSkillId;
+                dto.SkillName = item.Section.LanguageSkill?.Name ?? string.Empty;
+                return dto;
+            }).ToList();
 
         var questions = new List<CanonicalQuestionDto>();
         foreach (var sec in sections)
@@ -398,13 +401,13 @@ public sealed class ContentExportService(
         {
             schemaVersion = SchemaVersion,
             exportedAtUtc = DateTime.UtcNow,
-            examKind = test.ExamKind.ToString(),
+            examKind = ExamKindCompatibility.ToName(test.ExamKind),
             title = test.Title,
             description = test.Description,
             certificateLevelCode = test.CertificateLevel?.Code ?? string.Empty,
             version = test.Version,
             timeLimitMinutes = test.TimeLimitMinutes,
-            publishStatus = test.PublishStatus.ToString(),
+            publishStatus = "Published",
             sourceReference = test.SourceReference,
             includedSkills = sections.Select(s => s.LanguageSkill?.Name ?? "").Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
             sections = sections.Select(s => new
@@ -480,8 +483,8 @@ public sealed class ContentExportService(
         var levelCode = test.CertificateLevel?.Code ?? "JLPT";
         var examTypeLabel = test.ExamKind switch
         {
-            ExamKind.PracticeSet => "BỘ ĐỀ LUYỆN TẬP",
-            ExamKind.MixedPractice => "LUYỆN TẬP HỖN HỢP",
+            (ExamKind)ExamKindCompatibility.PracticeSetValue => "BỘ ĐỀ LUYỆN TẬP",
+            (ExamKind)ExamKindCompatibility.MixedPracticeValue => "LUYỆN TẬP HỖN HỢP",
             _ => "ĐỀ THI THỬ JLPT"
         };
 

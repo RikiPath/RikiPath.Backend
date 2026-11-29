@@ -10,691 +10,184 @@ using RikiPath.Domain.Enums;
 
 namespace RikiPath.Application.Services.ContentAuthoring;
 
-/// <summary>Dịch vụ ngân hàng câu hỏi & nhóm đoạn đọc/nghe thống nhất (hỗ trợ version, dò trùng, nháp và gửi duyệt).</summary>
-public sealed class QuestionBankService(
-    IUnitOfWork unitOfWork,
-    ISidebarCounterNotifier? sidebarNotifier = null) : IQuestionBankService
+/// <summary>Read section-bound questions. Authors edit questions through the exam builder.</summary>
+public sealed class QuestionBankService(IUnitOfWork unitOfWork) : IQuestionBankService
 {
     internal static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
+
+    private static ApiResponse<T> SectionOnly<T>() => ApiResponse<T>.Fail(
+        "Hãy soạn câu hỏi trong một MockTestSection của đề thi.", HttpStatusCode.Gone);
 
     public async Task<ApiResponse<PagedResult<CanonicalQuestionDto>>> SearchAsync(
         QuestionBankQueryFilter filter, int actorUserId, bool isAdmin, CancellationToken ct)
     {
-        var page = Math.Max(1, filter.Page);
-        var pageSize = Math.Clamp(filter.PageSize, 1, 100);
-
-        var query = unitOfWork.QuestionBankItems.Query()
-            .AsNoTracking()
-            .Include(q => q.CertificateLevel)
-            .Include(q => q.LanguageSkill)
+        if (filter.PublishStatus.HasValue && filter.PublishStatus.Value != ContentStatus.Published)
+            return ApiResponse<PagedResult<CanonicalQuestionDto>>.Success(new PagedResult<CanonicalQuestionDto>
+            {
+                Page = Math.Max(1, filter.Page), PageSize = Math.Clamp(filter.PageSize, 1, 100),
+                TotalCount = 0, Items = []
+            });
+        var ownedExams = ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.MockTest);
+        var publishedExams = MockContentReviewState.ApprovedExamIds(unitOfWork);
+        var query = unitOfWork.QuestionBankItems.Query().AsNoTracking()
+            .Include(q => q.MockTestSection!).ThenInclude(section => section.MockTest).ThenInclude(test => test.CertificateLevel)
+            .Include(q => q.MockTestSection!).ThenInclude(section => section.LanguageSkill)
             .Include(q => q.Passage)
-            .Where(q => !q.IsDeleted);
-        var ownedQuestionIds = ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.QuestionBank);
-
-        if (!filter.IncludeArchived)
-            query = query.Where(q => !q.IsArchivedVersion);
-
+            .Include(q => q.Options)
+            .Where(q => !q.IsDeleted && q.MockTestSectionId.HasValue &&
+                !q.MockTestSection!.IsDeleted && !q.MockTestSection.MockTest.IsDeleted);
+        if (!filter.IncludeArchived) query = query.Where(q => !q.IsArchivedVersion);
         if (!isAdmin)
-        {
             query = filter.OnlyMine
-                ? query.Where(q => ownedQuestionIds.Contains(q.Id))
-                : query.Where(q => q.PublishStatus == ContentStatus.Published || ownedQuestionIds.Contains(q.Id));
-        }
-        else if (filter.OnlyMine)
-        {
-            query = query.Where(q => ownedQuestionIds.Contains(q.Id));
-        }
-
+                ? query.Where(q => ownedExams.Contains(q.MockTestSection!.MockTestId))
+                : query.Where(q => ownedExams.Contains(q.MockTestSection!.MockTestId) ||
+                    !q.MockTestSection!.MockTest.IsManagedWorkflow || publishedExams.Contains(q.MockTestSection.MockTestId));
         if (filter.CertificateLevelId.HasValue)
-            query = query.Where(q => q.CertificateLevelId == filter.CertificateLevelId.Value);
+            query = query.Where(q => q.MockTestSection!.MockTest.CertificateLevelId == filter.CertificateLevelId.Value);
         if (filter.LanguageSkillId.HasValue)
-            query = query.Where(q => q.LanguageSkillId == filter.LanguageSkillId.Value);
-        if (!string.IsNullOrWhiteSpace(filter.QuestionType))
-            query = query.Where(q => q.QuestionType == filter.QuestionType.Trim());
-        if (!string.IsNullOrWhiteSpace(filter.TemplateKind))
-            query = query.Where(q => q.TemplateKind == filter.TemplateKind.Trim());
-        if (filter.PublishStatus.HasValue)
-            query = query.Where(q => q.PublishStatus == filter.PublishStatus.Value);
-        if (!string.IsNullOrWhiteSpace(filter.SourceType))
-            query = query.Where(q => q.SourceType == filter.SourceType.Trim());
-        if (filter.PassageId.HasValue)
-            query = query.Where(q => q.PassageId == filter.PassageId.Value);
-        if (filter.HasMedia.HasValue)
-        {
-            query = filter.HasMedia.Value
-                ? query.Where(q => q.AudioUrl != null || q.ImageUrl != null || (q.Passage != null && (q.Passage.AudioUrl != null || q.Passage.ImageUrl != null)))
-                : query.Where(q => q.AudioUrl == null && q.ImageUrl == null);
-        }
+            query = query.Where(q => q.MockTestSection!.LanguageSkillId == filter.LanguageSkillId.Value);
+        if (!string.IsNullOrWhiteSpace(filter.QuestionType)) query = query.Where(q => q.QuestionType == filter.QuestionType.Trim());
+        if (!string.IsNullOrWhiteSpace(filter.TemplateKind)) query = query.Where(q => q.TemplateKind == filter.TemplateKind.Trim());
         if (!string.IsNullOrWhiteSpace(filter.Keyword))
         {
-            var kw = filter.Keyword.Trim().ToLower();
-            query = query.Where(q =>
-                q.QuestionText.ToLower().Contains(kw) ||
-                (q.Topic != null && q.Topic.ToLower().Contains(kw)) ||
-                (q.Explanation != null && q.Explanation.ToLower().Contains(kw)) ||
-                (q.Passage != null && q.Passage.Title.ToLower().Contains(kw)));
+            var keyword = filter.Keyword.Trim().ToLower();
+            query = query.Where(q => q.QuestionText.ToLower().Contains(keyword));
         }
-
+        if (filter.PassageId.HasValue) query = query.Where(q => q.PassageId == filter.PassageId.Value);
+        if (filter.HasMedia.HasValue)
+            query = filter.HasMedia.Value ? query.Where(q => q.AudioUrl != null || q.ImageUrl != null)
+                : query.Where(q => q.AudioUrl == null && q.ImageUrl == null);
+        var page = Math.Max(1, filter.Page);
+        var pageSize = Math.Clamp(filter.PageSize, 1, 100);
         var total = await query.CountAsync(ct);
-        var items = await query
-            .OrderByDescending(q => q.ModifiedDate ?? q.CreatedDate)
-            .ThenByDescending(q => q.Id)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync(ct);
-
-        var itemIds = items.Select(item => item.Id).ToArray();
-        var ownedIds = (await ownedQuestionIds.Where(id => itemIds.Contains(id)).ToListAsync(ct)).ToHashSet();
-        var mapped = items.Select(i => MapToDto(i, includeTranscript: isAdmin || ownedIds.Contains(i.Id))).ToList();
+        var rows = await query.OrderBy(q => q.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var ownedExamIds = (await ownedExams.ToListAsync(ct)).ToHashSet();
         return ApiResponse<PagedResult<CanonicalQuestionDto>>.Success(new PagedResult<CanonicalQuestionDto>
         {
-            Page = page,
-            PageSize = pageSize,
-            TotalCount = total,
-            Items = mapped,
+            Page = page, PageSize = pageSize, TotalCount = total,
+            Items = rows.Select(q => MapToDto(q, includeTranscript: isAdmin ||
+                (q.MockTestSection is not null && ownedExamIds.Contains(q.MockTestSection.MockTestId)))).ToList()
         });
     }
 
-    public async Task<ApiResponse<CanonicalQuestionDto>> GetDetailAsync(
-        int id, int actorUserId, bool isAdmin, CancellationToken ct)
+    public async Task<ApiResponse<CanonicalQuestionDto>> GetDetailAsync(int id, int actorUserId, bool isAdmin, CancellationToken ct)
     {
-        var item = await unitOfWork.QuestionBankItems.Query()
-            .AsNoTracking()
-            .Include(q => q.CertificateLevel)
-            .Include(q => q.LanguageSkill)
+        var question = await unitOfWork.QuestionBankItems.Query().AsNoTracking()
+            .Include(q => q.MockTestSection!).ThenInclude(section => section.MockTest).ThenInclude(test => test.CertificateLevel)
+            .Include(q => q.MockTestSection!).ThenInclude(section => section.LanguageSkill)
             .Include(q => q.Passage)
-            .FirstOrDefaultAsync(q => q.Id == id && !q.IsDeleted, ct);
-
-        if (item is null)
-            return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy câu hỏi.");
-
-        var isOwner = await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank, item.Id, ct);
-        if (!isAdmin && !isOwner && item.PublishStatus != ContentStatus.Published)
-            return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn không có quyền xem câu hỏi chưa xuất bản này.");
-
-        var dto = MapToDto(item, includeTranscript: isAdmin || isOwner);
-        var review = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
-            .Where(request => !request.IsDeleted && request.EntityType == ImportEntityType.QuestionBank &&
-                request.TargetEntityId == item.Id)
-            .OrderByDescending(request => request.Id)
-            .Select(request => new { request.ReviewNote, request.ReviewedByName, request.ReviewedAt })
-            .FirstOrDefaultAsync(ct);
-        dto.ReviewNote = review?.ReviewNote;
-        dto.ReviewedByName = review?.ReviewedByName;
-        dto.ReviewedAt = review?.ReviewedAt;
-        return ApiResponse<CanonicalQuestionDto>.Success(dto);
+            .Include(q => q.Options)
+            .FirstOrDefaultAsync(q => q.Id == id && !q.IsDeleted && q.MockTestSectionId.HasValue &&
+                !q.MockTestSection!.IsDeleted && !q.MockTestSection.MockTest.IsDeleted, ct);
+        if (question is null) return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy câu hỏi trong đề thi.");
+        var owner = await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.MockTest,
+            question.MockTestSection!.MockTestId, ct);
+        if (!isAdmin && !owner && !await MockContentReviewState.IsApprovedExamAsync(unitOfWork,
+            question.MockTestSection.MockTest, ct))
+            return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn không có quyền xem câu hỏi này.");
+        return ApiResponse<CanonicalQuestionDto>.Success(MapToDto(question, isAdmin || owner));
     }
 
-    public async Task<ApiResponse<CanonicalQuestionDto>> SaveDraftAsync(
-        CanonicalQuestionDto request, int actorUserId, CancellationToken ct)
+    public Task<ApiResponse<CanonicalQuestionDto>> SaveDraftAsync(CanonicalQuestionDto request, int actorUserId, CancellationToken ct) =>
+        Task.FromResult(SectionOnly<CanonicalQuestionDto>());
+    public Task<ApiResponse<CanonicalQuestionDto>> CreateNewVersionAsync(int sourceQuestionId, CanonicalQuestionDto? updates, int actorUserId, CancellationToken ct) =>
+        Task.FromResult(SectionOnly<CanonicalQuestionDto>());
+    public Task<ApiResponse<CanonicalQuestionDto>> SubmitQuestionAsync(int id, int actorUserId, CancellationToken ct) =>
+        Task.FromResult(SectionOnly<CanonicalQuestionDto>());
+    public Task<ApiResponse> DeleteDraftAsync(int id, int actorUserId, bool isAdmin, CancellationToken ct) =>
+        Task.FromResult(ApiResponse.Fail("Hãy sửa câu hỏi qua đề thi chứa section.", HttpStatusCode.Gone));
+
+    public async Task<ApiResponse<DuplicateCheckResponseDto>> CheckDuplicatesAsync(CanonicalQuestionDto candidate,
+        int? excludeId, CancellationToken ct)
     {
-        var resolved = await ResolveLevelAndSkillAsync(request, ct);
-        if (resolved.Error is not null)
-            return ApiResponse<CanonicalQuestionDto>.Fail(resolved.Error, resolved.StatusCode);
-
-        var allowedLevelCodes = await LoadAllowedLevelCodesAsync(ct);
-        var validation = CanonicalQuestionValidator.ValidateQuestion(request, forSubmitOrPublish: false, allowedLevelCodes);
-        if (!validation.CanSaveDraft)
-            return ApiResponse<CanonicalQuestionDto>.Fail(
-                string.Join(" ", validation.Errors.Select(e => e.Message)),
-                HttpStatusCode.BadRequest,
-                errors: validation.Errors.Select(e => $"{e.Field}: {e.Message}").ToList());
-
-        ContentPassage? passage = null;
-        if (request.PassageId.HasValue)
-        {
-            passage = await unitOfWork.ContentPassages.Query()
-                .FirstOrDefaultAsync(p => p.Id == request.PassageId.Value && !p.IsDeleted, ct);
-            if (passage is null)
-                return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy đoạn đọc/nhóm nghe liên kết.");
-            if (passage.PublishStatus != ContentStatus.Published &&
-                !await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.Passage, passage.Id, ct))
-                return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn không có quyền dùng passage chưa xuất bản này.");
-        }
-        else if (request.Passage is not null && (!string.IsNullOrWhiteSpace(request.Passage.Title) || !string.IsNullOrWhiteSpace(request.Passage.PassageText)))
-        {
-            request.Passage.CertificateLevelId = request.CertificateLevelId;
-            request.Passage.CertificateLevelCode = request.CertificateLevelCode;
-            request.Passage.LanguageSkillId = request.LanguageSkillId;
-            request.Passage.SkillName = request.SkillName;
-            var pVal = CanonicalQuestionValidator.ValidatePassage(request.Passage, forSubmitOrPublish: false);
-            if (!pVal.CanSaveDraft)
-                return ApiResponse<CanonicalQuestionDto>.Fail(string.Join(" ", pVal.Errors.Select(e => e.Message)));
-
-            passage = BuildPassageEntity(request.Passage, pVal.ContentFingerprint, actorUserId);
-            await unitOfWork.ContentPassages.AddAsync(passage, ct);
-            await unitOfWork.SaveChangesAsync(ct);
-            await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.Passage,
-                $"passage:{passage.Id}", passage.Id, JsonSerializer.Serialize(request.Passage, JsonOpts),
-                ContentApprovalStatus.Draft, ct);
-            await unitOfWork.SaveChangesAsync(ct);
-        }
-
-        QuestionBankItem entity;
-        if (request.Id is > 0)
-        {
-            var existing = await unitOfWork.QuestionBankItems.Query()
-                .FirstOrDefaultAsync(q => q.Id == request.Id.Value && !q.IsDeleted, ct);
-            if (existing is null)
-                return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy câu hỏi cần cập nhật.");
-            if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank, existing.Id, ct))
-                return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn không thể chỉnh sửa câu hỏi của tác giả khác.");
-            if (existing.PublishStatus == ContentStatus.Published)
-                return ApiResponse<CanonicalQuestionDto>.Conflict(
-                    "Câu hỏi đã xuất bản không được sửa đè trực tiếp để bảo toàn lịch sử bài làm. Hãy tạo phiên bản mới.");
-            if (existing.PublishStatus == ContentStatus.PendingReview)
-                return ApiResponse<CanonicalQuestionDto>.Conflict(
-                    "Câu hỏi đang chờ Quản trị viên xét duyệt. Vui lòng chờ kết quả trước khi chỉnh sửa.");
-
-            entity = existing;
-            ApplyQuestionDtoToEntity(entity, request, validation.ContentFingerprint, passage?.Id);
-            entity.PublishStatus = ContentStatus.Draft;
-            AppendHistory(entity, "UpdateDraft", entity.PublishStatus.ToString(), ContentStatus.Draft.ToString(), actorUserId, "Author", null, false);
-            unitOfWork.QuestionBankItems.Update(entity);
-        }
-        else
-        {
-            entity = new QuestionBankItem
-            {
-                QuestionIdentity = Guid.NewGuid(),
-                Version = 1,
-                PublishStatus = ContentStatus.Draft,
-            };
-            ApplyQuestionDtoToEntity(entity, request, validation.ContentFingerprint, passage?.Id);
-            AppendHistory(entity, "CreateDraft", null, ContentStatus.Draft.ToString(), actorUserId, "Author", null, false);
-            await unitOfWork.QuestionBankItems.AddAsync(entity, ct);
-        }
-
-        await unitOfWork.SaveChangesAsync(ct);
-        await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank,
-            $"question:{entity.Id}", entity.Id, JsonSerializer.Serialize(request, JsonOpts), ContentApprovalStatus.Draft, ct);
-        await unitOfWork.SaveChangesAsync(ct);
-        return await GetDetailAsync(entity.Id, actorUserId, isAdmin: false, ct);
-    }
-
-    public async Task<ApiResponse<CanonicalQuestionDto>> CreateNewVersionAsync(
-        int sourceQuestionId, CanonicalQuestionDto? updates, int actorUserId, CancellationToken ct)
-    {
-        var source = await unitOfWork.QuestionBankItems.Query()
-            .Include(q => q.CertificateLevel)
-            .Include(q => q.LanguageSkill)
-            .Include(q => q.Passage)
-            .FirstOrDefaultAsync(q => q.Id == sourceQuestionId && !q.IsDeleted, ct);
-        if (source is null)
-            return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy câu hỏi gốc.");
-
-        var maxVersion = await unitOfWork.QuestionBankItems.Query()
-            .Where(q => q.QuestionIdentity == source.QuestionIdentity && !q.IsDeleted)
-            .MaxAsync(q => q.Version, ct);
-
-        var hasReplacementContent = updates is not null && !string.IsNullOrWhiteSpace(updates.QuestionText);
-        var clonedDto = hasReplacementContent ? updates! : MapToDto(source, includeTranscript: true);
-        clonedDto.Id = null;
-        clonedDto.CertificateLevelId = clonedDto.CertificateLevelId > 0 ? clonedDto.CertificateLevelId : source.CertificateLevelId;
-        clonedDto.LanguageSkillId = clonedDto.LanguageSkillId > 0 ? clonedDto.LanguageSkillId : source.LanguageSkillId;
-
-        var resolved = await ResolveLevelAndSkillAsync(clonedDto, ct);
-        if (resolved.Error is not null)
-            return ApiResponse<CanonicalQuestionDto>.Fail(resolved.Error, resolved.StatusCode);
-
-        var validation = CanonicalQuestionValidator.ValidateQuestion(clonedDto, forSubmitOrPublish: false, await LoadAllowedLevelCodesAsync(ct));
-        if (!validation.CanSaveDraft)
-            return ApiResponse<CanonicalQuestionDto>.Fail(string.Join(" ", validation.Errors.Select(e => e.Message)));
-
-        var newVersion = new QuestionBankItem
-        {
-            QuestionIdentity = source.QuestionIdentity,
-            Version = maxVersion + 1,
-            ParentQuestionId = source.Id,
-            PublishStatus = ContentStatus.Draft,
-        };
-        ApplyQuestionDtoToEntity(newVersion, clonedDto, validation.ContentFingerprint, clonedDto.PassageId ?? source.PassageId);
-        AppendHistory(newVersion, "CreateVersion", source.PublishStatus.ToString(), ContentStatus.Draft.ToString(), actorUserId, "Author", $"Phiên bản mới từ v{source.Version}", false);
-
-        await unitOfWork.QuestionBankItems.AddAsync(newVersion, ct);
-        await unitOfWork.SaveChangesAsync(ct);
-        await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank,
-            $"question:{newVersion.Id}", newVersion.Id, JsonSerializer.Serialize(clonedDto, JsonOpts), ContentApprovalStatus.Draft, ct);
-        await unitOfWork.SaveChangesAsync(ct);
-        return await GetDetailAsync(newVersion.Id, actorUserId, isAdmin: false, ct);
-    }
-
-    public async Task<ApiResponse<CanonicalQuestionDto>> SubmitQuestionAsync(
-        int id, int actorUserId, CancellationToken ct)
-    {
-        var item = await unitOfWork.QuestionBankItems.Query()
-            .Include(q => q.CertificateLevel)
-            .Include(q => q.LanguageSkill)
-            .Include(q => q.Passage)
-            .FirstOrDefaultAsync(q => q.Id == id && !q.IsDeleted, ct);
-        if (item is null)
-            return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy câu hỏi.");
-        if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank, item.Id, ct))
-            return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn chỉ có thể gửi duyệt câu hỏi của chính mình.");
-        if (item.PublishStatus == ContentStatus.Published)
-            return ApiResponse<CanonicalQuestionDto>.Conflict("Câu hỏi này đã được xuất bản.");
-
-        var dto = MapToDto(item, includeTranscript: true);
-        var validation = CanonicalQuestionValidator.ValidateQuestion(dto, forSubmitOrPublish: true, await LoadAllowedLevelCodesAsync(ct));
-        if (!validation.CanPublish)
-            return ApiResponse<CanonicalQuestionDto>.Fail(
-                string.Join(" ", validation.Errors.Select(e => e.Message)),
-                HttpStatusCode.BadRequest,
-                errors: validation.Errors.Select(e => $"{e.Field}: {e.Message}").ToList());
-
-        var prev = item.PublishStatus.ToString();
-        item.PublishStatus = ContentStatus.PendingReview;
-        var submittedAt = DateTime.UtcNow;
-        AppendHistory(item, "Submit", prev, ContentStatus.PendingReview.ToString(), actorUserId, "Author", null, false);
-
-        var approval = new ContentApprovalRequest
-        {
-            BatchId = Guid.NewGuid(),
-            EntityType = ImportEntityType.QuestionBank,
-            Action = item.ParentQuestionId.HasValue ? ImportRowAction.Modified : ImportRowAction.New,
-            TargetEntityId = item.Id,
-            RowKey = $"{dto.CertificateLevelCode} · {dto.SkillName} · v{item.Version}",
-            PayloadJson = JsonSerializer.Serialize(dto, JsonOpts),
-            SourceRowNumber = 1,
-            SourceFileName = item.SourceType == "Manual" ? "Manual Question Editor" : item.SourceType,
-            Status = ContentApprovalStatus.PendingReview,
-            SubmittedByUserId = actorUserId,
-            SubmittedAt = submittedAt,
-            SourceType = item.SourceType,
-            SourceReference = item.SourceReference,
-            RightsStatus = item.RightsStatus,
-            CertificateLevelId = item.CertificateLevelId,
-            LanguageSkillId = item.LanguageSkillId,
-            AiProvenanceJson = item.AiProvenanceJson,
-            ValidationSummaryJson = JsonSerializer.Serialize(new { isValid = true, warnings = validation.Warnings }, JsonOpts),
-        };
-
-        await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
-        var bankItem = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(entry =>
-            !entry.IsDeleted && entry.OwnerUserId == actorUserId && entry.EntityType == ImportEntityType.QuestionBank &&
-            entry.TargetEntityId == item.Id, ct);
-        if (bankItem is not null)
-        {
-            bankItem.Status = ContentApprovalStatus.PendingReview;
-            bankItem.LatestBatchId = approval.BatchId;
-        }
-        await unitOfWork.SaveChangesAsync(ct);
-        if (sidebarNotifier is not null)
-        {
-            await sidebarNotifier.NotifyAdminsAsync("question_submitted", ct);
-            await sidebarNotifier.NotifyUsersAsync([actorUserId], "question_submitted", ct);
-        }
-
-        return await GetDetailAsync(item.Id, actorUserId, isAdmin: false, ct);
-    }
-
-    public async Task<ApiResponse> DeleteDraftAsync(int id, int actorUserId, bool isAdmin, CancellationToken ct)
-    {
-        var item = await unitOfWork.QuestionBankItems.Query()
-            .FirstOrDefaultAsync(q => q.Id == id && !q.IsDeleted, ct);
-        if (item is null)
-            return ApiResponse.NotFound("Không tìm thấy câu hỏi.");
-        if (!isAdmin && !await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank, item.Id, ct))
-            return ApiResponse.Forbidden("Không có quyền xóa câu hỏi này.");
-        if (item.PublishStatus == ContentStatus.Published)
-            return ApiResponse.Conflict("Không thể xóa câu hỏi đã xuất bản. Quản trị viên có thể chuyển sang trạng thái Ngừng xuất bản.");
-
-        item.IsDeleted = true;
-        var bank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(entry => !entry.IsDeleted &&
-            entry.OwnerUserId == actorUserId && entry.EntityType == ImportEntityType.QuestionBank &&
-            entry.TargetEntityId == item.Id, ct);
-        if (bank is not null) bank.IsDeleted = true;
-        unitOfWork.QuestionBankItems.Update(item);
-        await unitOfWork.SaveChangesAsync(ct);
-        return ApiResponse.Success();
-    }
-
-    public async Task<ApiResponse<DuplicateCheckResponseDto>> CheckDuplicatesAsync(
-        CanonicalQuestionDto candidate, int? excludeId, CancellationToken ct)
-    {
-        var resolved = await ResolveLevelAndSkillAsync(candidate, ct);
-        if (resolved.Error is not null)
-            return ApiResponse<DuplicateCheckResponseDto>.Fail(resolved.Error, resolved.StatusCode);
-
         var fingerprint = CanonicalQuestionValidator.ComputeQuestionFingerprint(candidate);
-        var existing = await unitOfWork.QuestionBankItems.Query()
-            .AsNoTracking()
-            .Include(q => q.CertificateLevel)
-            .Include(q => q.LanguageSkill)
-            .Where(q => !q.IsDeleted && !q.IsArchivedVersion &&
-                        (!excludeId.HasValue || q.Id != excludeId.Value) &&
-                        (q.ContentFingerprint == fingerprint ||
-                         (q.CertificateLevelId == candidate.CertificateLevelId && q.LanguageSkillId == candidate.LanguageSkillId)))
-            .Take(200)
-            .ToListAsync(ct);
-
-        var matches = new List<DuplicateMatchDto>();
-        foreach (var item in existing)
-        {
-            if (item.ContentFingerprint == fingerprint)
+        var matches = await unitOfWork.QuestionBankItems.Query().AsNoTracking()
+            .Where(q => !q.IsDeleted && q.MockTestSectionId.HasValue && q.Id != excludeId &&
+                q.ContentFingerprint == fingerprint)
+            .Select(q => new DuplicateMatchDto
             {
-                matches.Add(new DuplicateMatchDto
-                {
-                    QuestionId = item.Id,
-                    QuestionIdentity = item.QuestionIdentity,
-                    Version = item.Version,
-                    PublishStatus = item.PublishStatus,
-                    MatchKind = "ExactFingerprint",
-                    SimilarityScore = 1.0,
-                    QuestionText = item.QuestionText,
-                    SkillName = item.LanguageSkill?.Name ?? string.Empty,
-                    LevelCode = item.CertificateLevel?.Code ?? string.Empty,
-                });
-                continue;
-            }
-
-            var score = CanonicalQuestionValidator.ComputeSimilarityScore(candidate.QuestionText, item.QuestionText);
-            if (score >= 0.70)
-            {
-                matches.Add(new DuplicateMatchDto
-                {
-                    QuestionId = item.Id,
-                    QuestionIdentity = item.QuestionIdentity,
-                    Version = item.Version,
-                    PublishStatus = item.PublishStatus,
-                    MatchKind = "NearDuplicate",
-                    SimilarityScore = score,
-                    QuestionText = item.QuestionText,
-                    SkillName = item.LanguageSkill?.Name ?? string.Empty,
-                    LevelCode = item.CertificateLevel?.Code ?? string.Empty,
-                });
-            }
-        }
-
+                QuestionId = q.Id, QuestionIdentity = q.QuestionIdentity, Version = q.QuestionVersion,
+                MatchKind = "ExactFingerprint", SimilarityScore = 1.0, QuestionText = q.QuestionText,
+                PublishStatus = ContentStatus.Published
+            }).Take(10).ToListAsync(ct);
         return ApiResponse<DuplicateCheckResponseDto>.Success(new DuplicateCheckResponseDto
-        {
-            Fingerprint = fingerprint,
-            Matches = matches.OrderByDescending(m => m.SimilarityScore).Take(10).ToList(),
-        });
+        { Fingerprint = fingerprint, Matches = matches });
     }
 
-    public async Task<ApiResponse<List<CanonicalPassageDto>>> ListPassagesAsync(
-        int? levelId, int? skillId, ContentStatus? status, string? keyword,
-        int actorUserId, bool isAdmin, CancellationToken ct)
+    public async Task<ApiResponse<List<CanonicalPassageDto>>> ListPassagesAsync(int? levelId, int? skillId,
+        ContentStatus? status, string? keyword, int actorUserId, bool isAdmin, CancellationToken ct)
     {
-        var query = unitOfWork.ContentPassages.Query()
-            .AsNoTracking()
-            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
-                .ThenInclude(q => q.CertificateLevel)
-            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
-                .ThenInclude(q => q.LanguageSkill)
-            .Where(p => !p.IsDeleted && !p.IsArchivedVersion);
-
+        if (status.HasValue && status.Value != ContentStatus.Published)
+            return ApiResponse<List<CanonicalPassageDto>>.Success([]);
+        var published = MockContentReviewState.ApprovedExamIds(unitOfWork);
+        var query = unitOfWork.ContentPassages.Query().AsNoTracking()
+            .Include(p => p.MockTestSection!).ThenInclude(section => section.MockTest).ThenInclude(test => test.CertificateLevel)
+            .Include(p => p.MockTestSection!).ThenInclude(section => section.LanguageSkill)
+            .Where(p => !p.IsDeleted && p.MockTestSectionId.HasValue &&
+                !p.MockTestSection!.IsDeleted && !p.MockTestSection.MockTest.IsDeleted);
         if (!isAdmin)
-            query = query.Where(p => p.PublishStatus == ContentStatus.Published ||
-                ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.Passage).Contains(p.Id));
-        if (levelId.HasValue)
-            query = query.Where(p => p.Questions!.Any(q => !q.IsDeleted && q.CertificateLevelId == levelId.Value));
-        if (skillId.HasValue)
-            query = query.Where(p => p.Questions!.Any(q => !q.IsDeleted && q.LanguageSkillId == skillId.Value));
-        if (status.HasValue)
-            query = query.Where(p => p.PublishStatus == status.Value);
+            query = query.Where(p => !p.MockTestSection!.MockTest.IsManagedWorkflow ||
+                published.Contains(p.MockTestSection.MockTestId) ||
+                ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.MockTest)
+                    .Contains(p.MockTestSection.MockTestId));
+        if (levelId.HasValue) query = query.Where(p => p.MockTestSection!.MockTest.CertificateLevelId == levelId.Value);
+        if (skillId.HasValue) query = query.Where(p => p.MockTestSection!.LanguageSkillId == skillId.Value);
         if (!string.IsNullOrWhiteSpace(keyword))
         {
-            var kw = keyword.Trim().ToLower();
-            query = query.Where(p => p.Title.ToLower().Contains(kw));
+            var term = keyword.Trim().ToLower();
+            query = query.Where(p => p.Title.ToLower().Contains(term));
         }
-
-        var rows = await query.OrderByDescending(p => p.ModifiedDate ?? p.CreatedDate).Take(100).ToListAsync(ct);
-        var passageIds = rows.Select(row => row.Id).ToArray();
-        var ownedPassageIds = (await ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.Passage)
-            .Where(id => passageIds.Contains(id)).ToListAsync(ct)).ToHashSet();
-        return ApiResponse<List<CanonicalPassageDto>>.Success(rows
-            .Select(p => MapPassageToDto(p, isAdmin || ownedPassageIds.Contains(p.Id)))
-            .ToList());
+        var rows = await query.OrderBy(p => p.Id).Take(100).ToListAsync(ct);
+        HashSet<int> ownedExamIds = isAdmin ? [] : (await ContentBankOwnership.TargetIds(unitOfWork,
+            actorUserId, ImportEntityType.MockTest).ToListAsync(ct)).ToHashSet();
+        return ApiResponse<List<CanonicalPassageDto>>.Success(rows.Select(p =>
+            MapPassageToDto(p, isAdmin || (p.MockTestSection is not null &&
+                ownedExamIds.Contains(p.MockTestSection.MockTestId)))).ToList());
     }
 
-    public async Task<ApiResponse<CanonicalPassageWithQuestionsDto>> GetPassageGroupDetailAsync(
-        int passageId, int actorUserId, bool isAdmin, CancellationToken ct)
+    public async Task<ApiResponse<CanonicalPassageWithQuestionsDto>> GetPassageGroupDetailAsync(int passageId,
+        int actorUserId, bool isAdmin, CancellationToken ct)
     {
-        var passage = await unitOfWork.ContentPassages.Query()
-            .AsNoTracking()
-            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
-                .ThenInclude(q => q.CertificateLevel)
-            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
-                .ThenInclude(q => q.LanguageSkill)
-            .FirstOrDefaultAsync(p => p.Id == passageId && !p.IsDeleted, ct);
-
-        if (passage is null)
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.NotFound("Không tìm thấy đoạn đọc hoặc nhóm nghe.");
-
-        var isOwner = await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.Passage, passage.Id, ct);
-        if (!isAdmin && !isOwner && passage.PublishStatus != ContentStatus.Published)
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.Forbidden("Không có quyền truy cập nội dung chưa xuất bản.");
-
-        var includeTranscript = isAdmin || isOwner;
-        var questions = (passage.Questions ?? [])
-            .OrderBy(q => q.GroupSortOrder).ThenBy(q => q.Id)
-            .Select(q => MapToDto(q, includeTranscript))
-            .ToList();
-
+        var passage = await unitOfWork.ContentPassages.Query().AsNoTracking()
+            .Include(p => p.MockTestSection!).ThenInclude(section => section.MockTest).ThenInclude(test => test.CertificateLevel)
+            .Include(p => p.MockTestSection!).ThenInclude(section => section.LanguageSkill)
+            .Include(p => p.Questions!).ThenInclude(q => q.Options)
+            .FirstOrDefaultAsync(p => p.Id == passageId && !p.IsDeleted && p.MockTestSectionId.HasValue &&
+                !p.MockTestSection!.IsDeleted && !p.MockTestSection.MockTest.IsDeleted, ct);
+        if (passage is null) return ApiResponse<CanonicalPassageWithQuestionsDto>.NotFound("Không tìm thấy passage trong đề thi.");
+        var owner = await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.MockTest,
+            passage.MockTestSection!.MockTestId, ct);
+        if (!isAdmin && !owner && !await MockContentReviewState.IsApprovedExamAsync(unitOfWork,
+            passage.MockTestSection.MockTest, ct))
+            return ApiResponse<CanonicalPassageWithQuestionsDto>.Forbidden("Bạn không có quyền xem passage này.");
         return ApiResponse<CanonicalPassageWithQuestionsDto>.Success(new CanonicalPassageWithQuestionsDto
         {
-            Passage = MapPassageToDto(passage, includeTranscript),
-            Questions = questions,
-            QuestionGroupTitle = questions.FirstOrDefault()?.QuestionGroupTitle,
+            Passage = MapPassageToDto(passage, isAdmin || owner),
+            Questions = (passage.Questions ?? []).Where(q => !q.IsDeleted).OrderBy(q => q.GroupSortOrder)
+                .Select(q => { q.MockTestSection = passage.MockTestSection; return MapToDto(q, isAdmin || owner); }).ToList()
         });
     }
 
-    public async Task<ApiResponse<CanonicalPassageWithQuestionsDto>> SavePassageGroupDraftAsync(
-        CanonicalPassageWithQuestionsDto request, int actorUserId, CancellationToken ct)
-    {
-        var levelSkill = await ResolvePassageLevelAndSkillAsync(request.Passage, ct);
-        if (levelSkill.Error is not null)
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.Fail(levelSkill.Error, levelSkill.StatusCode);
-
-        var pVal = CanonicalQuestionValidator.ValidatePassage(request.Passage, forSubmitOrPublish: false);
-        if (!pVal.CanSaveDraft)
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.Fail(string.Join(" ", pVal.Errors.Select(e => e.Message)));
-
-        if (request.Questions is null || request.Questions.Count == 0)
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.Fail("Nhóm câu hỏi phải có ít nhất 1 câu hỏi.");
-
-        var allowedLevels = await LoadAllowedLevelCodesAsync(ct);
-        for (var i = 0; i < request.Questions.Count; i++)
-        {
-            var q = request.Questions[i];
-            q.CertificateLevelId = request.Passage.CertificateLevelId;
-            q.CertificateLevelCode = request.Passage.CertificateLevelCode;
-            q.LanguageSkillId = request.Passage.LanguageSkillId;
-            q.SkillName = request.Passage.SkillName;
-            q.Passage = request.Passage;
-            if (string.IsNullOrWhiteSpace(q.AudioUrl) && !string.IsNullOrWhiteSpace(request.Passage.AudioUrl))
-                q.AudioUrl = request.Passage.AudioUrl;
-            var qVal = CanonicalQuestionValidator.ValidateQuestion(q, forSubmitOrPublish: false, allowedLevels, i + 1);
-            if (!qVal.CanSaveDraft)
-                return ApiResponse<CanonicalPassageWithQuestionsDto>.Fail(
-                    $"Câu #{i + 1}: {string.Join(" ", qVal.Errors.Select(e => e.Message))}");
-        }
-
-        ContentPassage passageEntity = null!;
-        if (request.Passage.Id is > 0 &&
-            !await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.Passage,
-                request.Passage.Id.Value, ct))
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.Forbidden("Bạn không thể chỉnh sửa nhóm câu hỏi của tác giả khác.");
-        await unitOfWork.ExecuteInTransactionAsync(async token =>
-        {
-            if (request.Passage.Id is > 0)
-            {
-                passageEntity = await unitOfWork.ContentPassages.Query()
-                    .FirstOrDefaultAsync(p => p.Id == request.Passage.Id.Value && !p.IsDeleted, token)
-                    ?? throw new InvalidOperationException("Không tìm thấy nhóm/đoạn.");
-                if (passageEntity.PublishStatus == ContentStatus.Published)
-                    throw new InvalidOperationException("Nội dung đã xuất bản không được ghi đè trực tiếp.");
-                UpdatePassageEntity(passageEntity, request.Passage, pVal.ContentFingerprint);
-                passageEntity.PublishStatus = ContentStatus.Draft;
-                unitOfWork.ContentPassages.Update(passageEntity);
-            }
-            else
-            {
-                passageEntity = BuildPassageEntity(request.Passage, pVal.ContentFingerprint, actorUserId);
-                await unitOfWork.ContentPassages.AddAsync(passageEntity, token);
-                await unitOfWork.SaveChangesAsync(token);
-            }
-
-            var existingChildren = await unitOfWork.QuestionBankItems.Query()
-                .Where(q => q.PassageId == passageEntity.Id && !q.IsDeleted)
-                .ToListAsync(token);
-            var retainedIds = new HashSet<int>();
-
-            for (var i = 0; i < request.Questions.Count; i++)
-            {
-                var qDto = request.Questions[i];
-                var qVal = CanonicalQuestionValidator.ValidateQuestion(qDto, false, allowedLevels, i + 1);
-                QuestionBankItem qEntity;
-                if (qDto.Id is > 0 && existingChildren.FirstOrDefault(x => x.Id == qDto.Id.Value) is { } match)
-                {
-                    qEntity = match;
-                    retainedIds.Add(match.Id);
-                    ApplyQuestionDtoToEntity(qEntity, qDto, qVal.ContentFingerprint, passageEntity.Id);
-                    qEntity.GroupSortOrder = i + 1;
-                    qEntity.QuestionGroupTitle ??= request.QuestionGroupTitle;
-                    qEntity.PublishStatus = ContentStatus.Draft;
-                    unitOfWork.QuestionBankItems.Update(qEntity);
-                }
-                else
-                {
-                    qEntity = new QuestionBankItem
-                    {
-                        QuestionIdentity = Guid.NewGuid(),
-                        Version = 1,
-                        PublishStatus = ContentStatus.Draft,
-                    };
-                    ApplyQuestionDtoToEntity(qEntity, qDto, qVal.ContentFingerprint, passageEntity.Id);
-                    qEntity.GroupSortOrder = i + 1;
-                    qEntity.QuestionGroupTitle ??= request.QuestionGroupTitle;
-                    await unitOfWork.QuestionBankItems.AddAsync(qEntity, token);
-                }
-            }
-
-            foreach (var removed in existingChildren.Where(c => !retainedIds.Contains(c.Id)))
-            {
-                removed.IsDeleted = true;
-                unitOfWork.QuestionBankItems.Update(removed);
-            }
-
-            await unitOfWork.SaveChangesAsync(token);
-            await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.Passage,
-                $"passage:{passageEntity.Id}", passageEntity.Id,
-                JsonSerializer.Serialize(request, JsonOpts), ContentApprovalStatus.Draft, token);
-            var activeChildren = await unitOfWork.QuestionBankItems.Query()
-                .Where(q => q.PassageId == passageEntity.Id && !q.IsDeleted).ToListAsync(token);
-            foreach (var child in activeChildren)
-                await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank,
-                    $"question:{child.Id}", child.Id, JsonSerializer.Serialize(new { child.Id, child.QuestionText }, JsonOpts),
-                    ContentApprovalStatus.Draft, token);
-            await unitOfWork.SaveChangesAsync(token);
-        }, ct);
-
-        return await GetPassageGroupDetailAsync(passageEntity.Id, actorUserId, isAdmin: false, ct);
-    }
-
-    public async Task<ApiResponse<CanonicalPassageWithQuestionsDto>> SubmitPassageGroupAsync(
-        int passageId, int actorUserId, CancellationToken ct)
-    {
-        var passage = await unitOfWork.ContentPassages.Query()
-            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
-                .ThenInclude(q => q.CertificateLevel)
-            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
-                .ThenInclude(q => q.LanguageSkill)
-            .FirstOrDefaultAsync(p => p.Id == passageId && !p.IsDeleted, ct);
-        if (passage is null)
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.NotFound("Không tìm thấy nhóm/đoạn.");
-        if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.Passage, passage.Id, ct))
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.Forbidden("Chỉ tác giả sở hữu mới có thể gửi duyệt.");
-
-        var passageDto = MapPassageToDto(passage, includeTranscript: true);
-        var pVal = CanonicalQuestionValidator.ValidatePassage(passageDto, forSubmitOrPublish: true);
-        if (!pVal.CanPublish)
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.Fail(string.Join(" ", pVal.Errors.Select(e => e.Message)));
-
-        var childQuestions = (passage.Questions ?? []).OrderBy(q => q.GroupSortOrder).ThenBy(q => q.Id).ToList();
-        if (childQuestions.Count == 0)
-            return ApiResponse<CanonicalPassageWithQuestionsDto>.Fail("Nhóm/đoạn cần có ít nhất 1 câu hỏi trước khi gửi duyệt.");
-
-        var allowed = await LoadAllowedLevelCodesAsync(ct);
-        var mappedQuestions = new List<CanonicalQuestionDto>();
-        foreach (var child in childQuestions)
-        {
-            child.Passage = passage;
-            var qDto = MapToDto(child, includeTranscript: true);
-            var qVal = CanonicalQuestionValidator.ValidateQuestion(qDto, forSubmitOrPublish: true, allowed);
-            if (!qVal.CanPublish)
-                return ApiResponse<CanonicalPassageWithQuestionsDto>.Fail(string.Join(" ", qVal.Errors.Select(e => e.Message)));
-            mappedQuestions.Add(qDto);
-        }
-
-        var now = DateTime.UtcNow;
-        passage.PublishStatus = ContentStatus.PendingReview;
-        foreach (var child in childQuestions)
-        {
-            child.PublishStatus = ContentStatus.PendingReview;
-        }
-
-        var payload = new CanonicalPassageWithQuestionsDto
-        {
-            Passage = passageDto,
-            Questions = mappedQuestions,
-            QuestionGroupTitle = mappedQuestions.FirstOrDefault()?.QuestionGroupTitle,
-        };
-
-        var approval = new ContentApprovalRequest
-        {
-            BatchId = Guid.NewGuid(),
-            EntityType = ImportEntityType.Passage,
-            Action = passage.ParentPassageId.HasValue ? ImportRowAction.Modified : ImportRowAction.New,
-            TargetEntityId = passage.Id,
-            RowKey = $"{passageDto.CertificateLevelCode} · {passageDto.SkillName} · {passage.Title}",
-            PayloadJson = JsonSerializer.Serialize(payload, JsonOpts),
-            SourceRowNumber = 1,
-            Status = ContentApprovalStatus.PendingReview,
-            SubmittedByUserId = actorUserId,
-            SubmittedAt = now,
-            SourceReference = passage.SourceReference,
-            CertificateLevelId = passageDto.CertificateLevelId,
-            LanguageSkillId = passageDto.LanguageSkillId,
-            AiProvenanceJson = passage.AiProvenanceJson,
-        };
-
-        await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
-        var passageBank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(entry => !entry.IsDeleted &&
-            entry.OwnerUserId == actorUserId && entry.EntityType == ImportEntityType.Passage &&
-            entry.TargetEntityId == passage.Id, ct);
-        if (passageBank is not null)
-        {
-            passageBank.Status = ContentApprovalStatus.PendingReview;
-            passageBank.LatestBatchId = approval.BatchId;
-        }
-        var childIds = childQuestions.Select(child => child.Id).ToArray();
-        var childBankItems = await unitOfWork.ContentBankItems.Query()
-            .Where(entry => !entry.IsDeleted && entry.OwnerUserId == actorUserId &&
-                entry.EntityType == ImportEntityType.QuestionBank && entry.TargetEntityId.HasValue &&
-                childIds.Contains(entry.TargetEntityId.Value))
-            .ToListAsync(ct);
-        foreach (var childBankItem in childBankItems)
-        {
-            childBankItem.Status = ContentApprovalStatus.PendingReview;
-            childBankItem.LatestBatchId = approval.BatchId;
-        }
-        await unitOfWork.SaveChangesAsync(ct);
-        if (sidebarNotifier is not null)
-        {
-            await sidebarNotifier.NotifyAdminsAsync("passage_submitted", ct);
-            await sidebarNotifier.NotifyUsersAsync([actorUserId], "passage_submitted", ct);
-        }
-
-        return await GetPassageGroupDetailAsync(passage.Id, actorUserId, isAdmin: false, ct);
-    }
+    public Task<ApiResponse<CanonicalPassageWithQuestionsDto>> SavePassageGroupDraftAsync(
+        CanonicalPassageWithQuestionsDto request, int actorUserId, CancellationToken ct) =>
+        Task.FromResult(SectionOnly<CanonicalPassageWithQuestionsDto>());
+    public Task<ApiResponse<CanonicalPassageWithQuestionsDto>> SubmitPassageGroupAsync(
+        int passageId, int actorUserId, CancellationToken ct) =>
+        Task.FromResult(SectionOnly<CanonicalPassageWithQuestionsDto>());
 
     internal static CanonicalQuestionDto MapToDto(QuestionBankItem e, bool includeTranscript)
     {
         var meta = DeserializeOrDefault<CanonicalSkillMetadataDto>(e.SkillMetadataJson);
-        var options = DeserializeOrDefault<List<CanonicalOptionDto>>(e.OptionsJson) ?? [];
+        var options = DeserializeOrDefault<List<CanonicalOptionDto>>(e.OptionsJson) ??
+            (e.Options ?? []).Where(option => !option.IsDeleted).OrderBy(option => option.SortOrder)
+                .Select(option => new CanonicalOptionDto
+                {
+                    SortOrder = option.SortOrder,
+                    OptionText = option.OptionText,
+                    ImageUrl = option.ImageUrl,
+                    IsCorrect = option.IsCorrect,
+                    Explanation = option.Explanation
+                }).ToList();
         var playback = DeserializeOrDefault<ListeningPlaybackPolicyDto>(e.PlaybackPolicyJson);
         var aiProv = DeserializeOrDefault<AiProvenanceDto>(e.AiProvenanceJson);
         var tags = DeserializeOrDefault<List<string>>(e.TagsJson) ?? [];
@@ -702,14 +195,15 @@ public sealed class QuestionBankService(
         return new CanonicalQuestionDto
         {
             Id = e.Id,
+            MockTestSectionId = e.MockTestSectionId,
             QuestionIdentity = e.QuestionIdentity,
             Version = e.Version,
             ParentQuestionId = e.ParentQuestionId,
             IsArchivedVersion = e.IsArchivedVersion,
-            CertificateLevelId = e.CertificateLevelId,
-            CertificateLevelCode = e.CertificateLevel?.Code ?? string.Empty,
-            LanguageSkillId = e.LanguageSkillId,
-            SkillName = e.LanguageSkill?.Name ?? string.Empty,
+            CertificateLevelId = e.MockTestSection?.MockTest.CertificateLevelId ?? 0,
+            CertificateLevelCode = e.MockTestSection?.MockTest.CertificateLevel?.Code ?? string.Empty,
+            LanguageSkillId = e.MockTestSection?.LanguageSkillId ?? 0,
+            SkillName = e.MockTestSection?.LanguageSkill?.Name ?? string.Empty,
             PassageId = e.PassageId,
             PassageCode = e.Passage?.PassageCode,
             Passage = e.Passage is null ? null : MapPassageToDto(e.Passage, includeTranscript),
@@ -730,9 +224,8 @@ public sealed class QuestionBankService(
             Tags = tags,
             SourceType = e.SourceType,
             SourceReference = e.SourceReference,
-            RightsStatus = e.RightsStatus,
             AiProvenance = aiProv,
-            PublishStatus = e.PublishStatus,
+            PublishStatus = ContentStatus.Published,
             ContentFingerprint = e.ContentFingerprint,
         };
     }
@@ -740,20 +233,13 @@ public sealed class QuestionBankService(
     internal static CanonicalPassageDto MapPassageToDto(ContentPassage p, bool includeTranscript) => new()
     {
         Id = p.Id,
+        MockTestSectionId = p.MockTestSectionId,
         PassageIdentity = p.PassageIdentity,
         PassageCode = p.PassageCode,
-        CertificateLevelId = p.Questions?.OrderBy(q => q.GroupSortOrder)
-            .Select(q => q.CertificateLevelId)
-            .FirstOrDefault(id => id > 0) ?? 0,
-        CertificateLevelCode = p.Questions?.OrderBy(q => q.GroupSortOrder)
-            .Select(q => q.CertificateLevel?.Code)
-            .FirstOrDefault(code => !string.IsNullOrWhiteSpace(code)) ?? string.Empty,
-        LanguageSkillId = p.Questions?.OrderBy(q => q.GroupSortOrder)
-            .Select(q => q.LanguageSkillId)
-            .FirstOrDefault(id => id > 0) ?? 0,
-        SkillName = p.Questions?.OrderBy(q => q.GroupSortOrder)
-            .Select(q => q.LanguageSkill?.Name)
-            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? string.Empty,
+        CertificateLevelId = p.MockTestSection?.MockTest.CertificateLevelId ?? 0,
+        CertificateLevelCode = p.MockTestSection?.MockTest.CertificateLevel?.Code ?? string.Empty,
+        LanguageSkillId = p.MockTestSection?.LanguageSkillId ?? 0,
+        SkillName = p.MockTestSection?.LanguageSkill?.Name ?? string.Empty,
         Title = p.Title,
         PassageText = p.PassageText,
         Instructions = p.Instructions,
@@ -764,7 +250,7 @@ public sealed class QuestionBankService(
         PlaybackPolicy = DeserializeOrDefault<ListeningPlaybackPolicyDto>(p.PlaybackPolicyJson),
         SourceReference = p.SourceReference,
         AiProvenance = DeserializeOrDefault<AiProvenanceDto>(p.AiProvenanceJson),
-        PublishStatus = p.PublishStatus,
+        PublishStatus = ContentStatus.Published,
         Version = p.Version,
     };
 
@@ -826,8 +312,7 @@ public sealed class QuestionBankService(
     internal static void ApplyQuestionDtoToEntity(
         QuestionBankItem e, CanonicalQuestionDto dto, string fingerprint, int? passageId)
     {
-        e.CertificateLevelId = dto.CertificateLevelId;
-        e.LanguageSkillId = dto.LanguageSkillId;
+        e.MockTestSectionId = dto.MockTestSectionId;
         e.PassageId = passageId ?? dto.PassageId;
         e.QuestionGroupTitle = dto.QuestionGroupTitle?.Trim();
         e.GroupSortOrder = dto.GroupSortOrder;
@@ -845,6 +330,7 @@ public sealed class QuestionBankService(
                 SortOrder = o.SortOrder > 0 ? o.SortOrder : idx + 1,
                 OptionText = o.OptionText.Trim(),
                 ImageUrl = o.ImageUrl?.Trim(),
+                Explanation = o.Explanation?.Trim(),
                 IsCorrect = o.IsCorrect,
             }), JsonOpts)
             : null;
@@ -858,7 +344,6 @@ public sealed class QuestionBankService(
         e.TagsJson = dto.Tags is { Count: > 0 } ? JsonSerializer.Serialize(dto.Tags.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).Distinct().ToList(), JsonOpts) : null;
         e.SourceType = string.IsNullOrWhiteSpace(dto.SourceType) ? "Manual" : dto.SourceType.Trim();
         e.SourceReference = dto.SourceReference?.Trim();
-        e.RightsStatus = dto.RightsStatus?.Trim();
         e.AiProvenanceJson = dto.AiProvenance is null ? null : JsonSerializer.Serialize(dto.AiProvenance, JsonOpts);
         e.ContentFingerprint = fingerprint;
     }
@@ -908,6 +393,7 @@ public sealed class QuestionBankService(
     internal static ContentPassage BuildPassageEntity(CanonicalPassageDto dto, string fingerprint, int authorId) => new()
     {
         PassageIdentity = Guid.NewGuid(),
+        MockTestSectionId = dto.MockTestSectionId,
         PassageCode = string.IsNullOrWhiteSpace(dto.PassageCode) ? $"PSG-{Guid.NewGuid():N}"[..12] : dto.PassageCode.Trim(),
         Title = dto.Title.Trim(),
         PassageText = dto.PassageText?.Trim(),

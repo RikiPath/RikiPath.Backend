@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RikiPath.Application.Exceptions;
 using RikiPath.Application.IClients;
@@ -717,8 +717,35 @@ namespace RikiPath.Application.Services
                     });
                 }
 
-                // TODO: nếu IContentApprovalRequestRepository không có AddRangeAsync, đổi thành
-                // foreach (var row in rows) await unitOfWork.ContentApprovalRequests.AddAsync(row, cancellationToken);
+                var stagedBanks = new Dictionary<string, ContentBankItem>(StringComparer.Ordinal);
+                foreach (var row in rows)
+                {
+                    var naturalKey = ContentBankKey.From(ImportEntityType.Kanji, row.RowKey, row.PayloadJson);
+                    if (!stagedBanks.TryGetValue(naturalKey, out var bank))
+                        bank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
+                            !item.IsDeleted && item.OwnerUserId == userId && item.EntityType == ImportEntityType.Kanji &&
+                            item.NaturalKey == naturalKey, cancellationToken);
+                    if (bank is not null && bank.Status == ContentApprovalStatus.PendingReview)
+                    {
+                        return ApiResponse<SubmitKanjiApprovalResponse>.Conflict(
+                            $"'{row.RowKey}' đang chờ admin duyệt.");
+                    }
+                    if (bank is null)
+                    {
+                        bank = new ContentBankItem
+                        {
+                            OwnerUserId = userId,
+                            EntityType = ImportEntityType.Kanji,
+                            NaturalKey = naturalKey
+                        };
+                        await unitOfWork.ContentBankItems.AddAsync(bank, cancellationToken);
+                    }
+                    stagedBanks[naturalKey] = bank;
+                    bank.PayloadJson = row.PayloadJson;
+                    bank.Status = ContentApprovalStatus.Draft;
+                    bank.TargetEntityId = row.TargetEntityId;
+                    bank.LatestBatchId = batchId;
+                }
                 await unitOfWork.ContentApprovalRequests.AddRangeAsync(rows, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -1988,6 +2015,8 @@ namespace RikiPath.Application.Services
                         Status = ContentApprovalStatus.Draft,
                         SubmittedByUserId = userId,
                         SubmittedAt = now,
+                        SourceType = "AI",
+                        RightsStatus = entityType == ImportEntityType.MockTest ? "Original" : null,
                     });
                 }
 
