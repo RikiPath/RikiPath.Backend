@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.Helpers;
 
 namespace RikiPath.Application.Hubs;
 
@@ -13,11 +15,7 @@ public class NotificationHub(IUnitOfWork? unitOfWork = null) : Hub
         if (userId.HasValue)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, $"user_{userId.Value}");
-            if (unitOfWork is not null)
-            {
-                var unreadCount = await unitOfWork.Notifications.CountUnreadAsync(userId.Value);
-                await Clients.Caller.SendAsync("UnreadCountChanged", unreadCount);
-            }
+            await PushCountsToCallerAsync(userId.Value);
         }
         await base.OnConnectedAsync();
     }
@@ -35,11 +33,29 @@ public class NotificationHub(IUnitOfWork? unitOfWork = null) : Hub
     public async Task RequestSync()
     {
         var userId = TryGetUserId();
-        if (userId.HasValue && unitOfWork is not null)
+        if (userId.HasValue)
         {
-            var unreadCount = await unitOfWork.Notifications.CountUnreadAsync(userId.Value);
-            await Clients.Caller.SendAsync("UnreadCountChanged", unreadCount);
+            await PushCountsToCallerAsync(userId.Value);
         }
+    }
+
+    private async Task PushCountsToCallerAsync(int userId)
+    {
+        if (unitOfWork is null) return;
+        var unreadCount = await unitOfWork.Notifications.CountUnreadAsync(userId);
+        await Clients.Caller.SendAsync("UnreadCountChanged", unreadCount);
+
+        var candidates = await unitOfWork.Notifications.Query()
+            .AsNoTracking()
+            .Where(n => n.UserId == userId
+                && (NotificationSemanticResolver.ActionableCandidateTypes.Contains(n.Type)
+                    || (n.LinkUrl != null && n.LinkUrl.StartsWith("/daily-srs"))))
+            .OrderByDescending(n => n.CreatedDate)
+            .Take(250)
+            .ToListAsync();
+        var enriched = await NotificationSemanticResolver.EnrichAsync(unitOfWork, userId, candidates);
+        var actionableCount = NotificationSemanticResolver.FilterActiveActionable(enriched).Count;
+        await Clients.Caller.SendAsync("ActionableCountChanged", actionableCount);
     }
 
     private int? TryGetUserId()

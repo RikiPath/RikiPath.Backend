@@ -80,6 +80,7 @@ namespace RikiPath.Application.Services
         public const string ErrorAnswerInvalid = "PLACEMENT_ANSWER_INVALID";
         public const string ErrorAttemptNotReady = "PLACEMENT_ATTEMPT_NOT_READY";
         public const string ErrorAttemptNotCompleted = "PLACEMENT_ATTEMPT_NOT_COMPLETED";
+        public const string ErrorPlacementDetailUnavailable = "PLACEMENT_DETAIL_UNAVAILABLE";
 
         private const int MinimumEligibleQuestionsPerLevel = 2;
         private const int DefaultQuestionsPerLevel = 12;
@@ -1103,13 +1104,15 @@ namespace RikiPath.Application.Services
 
                         if (attempt.IsCompleted)
                         {
-                            var canonicalCompleted = RecoverResultFromCompletedAttempt(attempt);
+                            var canonicalCompleted = await ResolveCompletedPlacementResultAsync(
+                                attempt,
+                                transactionCancellationToken);
                             if (canonicalCompleted is null)
                             {
                                 response = ApiResponse<PlacementTestResultResponse>.Fail(
-                                    "Lượt làm bài không có snapshot kết quả hợp lệ.",
+                                    "Lượt làm bài này chưa có đủ dữ liệu chi tiết theo từng kỹ năng.",
                                     HttpStatusCode.Conflict,
-                                    errorCode: ErrorAttemptNotReady,
+                                    errorCode: ErrorPlacementDetailUnavailable,
                                     retryable: false);
                                 return;
                             }
@@ -1332,7 +1335,7 @@ namespace RikiPath.Application.Services
                         latestAttempt.UserId == userId &&
                         latestAttempt.IsCompleted)
                     {
-                        var canonicalCompleted = RecoverResultFromCompletedAttempt(latestAttempt);
+                        var canonicalCompleted = await ResolveCompletedPlacementResultAsync(latestAttempt, cancellationToken);
                         if (canonicalCompleted is not null)
                         {
                             await PopulatePlacementResultDetailsAsync(canonicalCompleted, userId, latestAttempt.QuestionSnapshotJson, cancellationToken);
@@ -1342,9 +1345,9 @@ namespace RikiPath.Application.Services
                         }
 
                         return ApiResponse<PlacementTestResultResponse>.Fail(
-                            "Lượt làm bài không có snapshot kết quả hợp lệ.",
+                            "Lượt làm bài này chưa có đủ dữ liệu chi tiết theo từng kỹ năng.",
                             HttpStatusCode.Conflict,
-                            errorCode: ErrorAttemptNotReady,
+                            errorCode: ErrorPlacementDetailUnavailable,
                             retryable: false);
                     }
 
@@ -1402,13 +1405,13 @@ namespace RikiPath.Application.Services
                         retryable: false);
                 }
 
-                var canonicalResult = RecoverResultFromCompletedAttempt(attempt);
+                var canonicalResult = await ResolveCompletedPlacementResultAsync(attempt, cancellationToken);
                 if (canonicalResult is null)
                 {
                     return ApiResponse<PlacementTestResultResponse>.Fail(
-                        "Lượt làm bài không có snapshot kết quả hợp lệ.",
+                        "Lượt làm bài này chưa có đủ dữ liệu chi tiết theo từng kỹ năng.",
                         HttpStatusCode.Conflict,
-                        errorCode: ErrorAttemptNotReady,
+                        errorCode: ErrorPlacementDetailUnavailable,
                         retryable: false);
                 }
 
@@ -1951,9 +1954,22 @@ namespace RikiPath.Application.Services
                 })
                 .ToList();
 
+            return EvaluateLevelOutcomeFromBreakdowns(breakdowns, catalogLevels, overallScore);
+        }
+
+        private static (
+            int AssessedLevelId,
+            string AssessedLevelName,
+            int RecommendedTargetLevelId,
+            string RecommendedTargetLevelName,
+            List<PlacementLevelBreakdownItem> LevelBreakdowns) EvaluateLevelOutcomeFromBreakdowns(
+            List<PlacementLevelBreakdownItem> breakdowns,
+            List<PlacementSnapshotLevelCatalogItem>? catalogLevels,
+            double overallScore)
+        {
             var knownLevels = (catalogLevels ?? [])
                 .Select(l => (LevelId: l.JlptLevelId, LevelCode: NormalizeLevelCode(l.JlptLevelName), Rank: GetLevelRank(l.JlptLevelName)))
-                .Concat(breakdowns.Select(b => (LevelId: b.JlptLevelId, LevelCode: b.JlptLevelName, Rank: GetLevelRank(b.JlptLevelName))))
+                .Concat(breakdowns.Select(b => (LevelId: b.JlptLevelId, LevelCode: NormalizeLevelCode(b.JlptLevelName), Rank: GetLevelRank(b.JlptLevelName))))
                 .Where(x => x.Rank >= 1 && x.Rank <= 4)
                 .GroupBy(x => x.LevelCode)
                 .Select(g => g.First())
@@ -2036,6 +2052,228 @@ namespace RikiPath.Application.Services
                 recommended.LevelId,
                 recommended.LevelCode,
                 breakdowns);
+        }
+
+        /// <summary>
+        /// Safely reconstructs completed Placement results when legacy attempts lack `CompletedResult` in QuestionSnapshotJson,
+        /// strictly from existing frozen snapshot questions, persisted MockTestSectionResults, or persisted MockTestAnswers.
+        /// Never mutates historical scores or fabricates missing question data.
+        /// </summary>
+        private async Task<PlacementTestResultResponse?> ResolveCompletedPlacementResultAsync(
+            MockTestAttempt attempt,
+            CancellationToken cancellationToken)
+        {
+            var canonical = RecoverResultFromCompletedAttempt(attempt);
+            if (canonical is not null)
+            {
+                return canonical;
+            }
+
+            var startedUtc = EnsureUtc(attempt.StartedAt);
+            var submittedUtc = attempt.SubmittedAt.HasValue ? EnsureUtc(attempt.SubmittedAt.Value) : (DateTime?)null;
+            var durationSec = submittedUtc.HasValue
+                ? Math.Max(0, (int)(submittedUtc.Value - startedUtc).TotalSeconds)
+                : 0;
+
+            var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attempt.Id, cancellationToken);
+            var answersByQuestionId = answers.ToDictionary(a => a.MockQuestionId);
+
+            // Tier 1: Frozen snapshot questions exist (without CompletedResult)
+            if (TryDeserializeSnapshot(attempt.QuestionSnapshotJson, out var snapshotDoc) &&
+                HasValidSnapshotQuestions(snapshotDoc.Questions))
+            {
+                foreach (var q in snapshotDoc.Questions)
+                {
+                    if (answersByQuestionId.TryGetValue(q.QuestionId, out var persisted))
+                    {
+                        q.IsCorrect = persisted.IsCorrect;
+                        if (persisted.SelectedOptionId.HasValue) q.SelectedOptionId = persisted.SelectedOptionId;
+                    }
+                }
+
+                var sectionResults = BuildSectionResultsFromSnapshot(attempt.Id, snapshotDoc.Questions);
+                var effectiveScore = attempt.TotalScore ?? sectionResults.OverallScore;
+                var evaluation = EvaluateLevelsFromSnapshot(
+                    snapshotDoc.Questions,
+                    snapshotDoc.CatalogLevels,
+                    effectiveScore);
+                var targetBreakdown = evaluation.LevelBreakdowns
+                    .FirstOrDefault(level => level.JlptLevelId == snapshotDoc.AssessmentTargetLevelId);
+
+                return new PlacementTestResultResponse
+                {
+                    AttemptId = attempt.Id,
+                    AttemptType = AttemptTypePlacement,
+                    Status = StatusCompleted,
+                    StartedAt = startedUtc,
+                    DurationSeconds = durationSec,
+                    SubmittedAt = submittedUtc,
+                    AssessmentTargetLevelId = snapshotDoc.AssessmentTargetLevelId,
+                    IsComprehensiveAssessment = snapshotDoc.IsComprehensiveAssessment,
+                    IsShortenedAssessment = snapshotDoc.IsShortenedAssessment,
+                    ParentAssessmentAttemptId = snapshotDoc.ParentAssessmentAttemptId,
+                    TotalScore = effectiveScore,
+                    CorrectCount = snapshotDoc.Questions.Count(q => q.IsCorrect),
+                    NotStudiedCount = snapshotDoc.Questions.Count(q => q.SelectedOptionId == NotStudiedOptionId),
+                    TotalQuestions = snapshotDoc.Questions.Count,
+                    AssessedJlptLevelId = evaluation.AssessedLevelId,
+                    AssessedJlptLevelName = evaluation.AssessedLevelName,
+                    RecommendedTargetJlptLevelId = targetBreakdown?.JlptLevelId ?? evaluation.RecommendedTargetLevelId,
+                    RecommendedTargetJlptLevelName = targetBreakdown?.JlptLevelName ?? evaluation.RecommendedTargetLevelName,
+                    WrongQuestionIds = snapshotDoc.Questions
+                        .Where(q => !q.IsCorrect)
+                        .Select(q => q.QuestionId)
+                        .OrderBy(id => id)
+                        .ToList(),
+                    LevelBreakdowns = evaluation.LevelBreakdowns,
+                    Sections = sectionResults.Responses,
+                    IsLegacyRecovered = true,
+                    HasCompleteSkillData = sectionResults.Responses.Count > 0,
+                };
+            }
+
+            // Tier 2: Reconstruct strictly from persisted MockTestSectionResults & MockTestAnswers
+            var persistedSections = await unitOfWork.MockTestSectionResults.GetByAttemptIdAsync(attempt.Id, cancellationToken);
+            if (persistedSections.Count == 0 && answers.Count == 0)
+            {
+                return null;
+            }
+
+            var catalogLevels = (await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken))
+                .Where(l => !l.IsDeleted && IsSupportedLevel(l.Code))
+                .Select(l => new PlacementSnapshotLevelCatalogItem
+                {
+                    JlptLevelId = l.Id,
+                    JlptLevelName = NormalizeLevelCode(l.Code),
+                    Rank = GetLevelRank(l.Code),
+                })
+                .OrderBy(l => l.Rank)
+                .ToList();
+
+            var audioMissingSections = answers
+                .Where(a => JlptSkillAssessmentPolicy.Classify(a.MockQuestion?.MockTestSection?.LanguageSkill?.Name) == JlptStudySkill.Listening
+                    && string.IsNullOrWhiteSpace(a.MockQuestion?.AudioUrl))
+                .Select(a => a.MockQuestion!.MockTestSectionId)
+                .ToHashSet();
+
+            var sections = persistedSections.Count > 0
+                ? persistedSections
+                    .OrderBy(r => r.MockTestSection?.SortOrder ?? int.MaxValue)
+                    .ThenBy(r => r.MockTestSectionId)
+                    .Select(r =>
+                    {
+                        var sec = r.MockTestSection;
+                        var lvlCode = NormalizeLevelCode(sec?.MockTest?.CertificateLevel?.Code);
+                        var lvlId = sec?.MockTest?.CertificateLevelId ?? 0;
+                        var skillName = sec?.LanguageSkill?.Name ?? string.Empty;
+                        var hasAudio = JlptSkillAssessmentPolicy.Classify(skillName) != JlptStudySkill.Listening
+                            || !audioMissingSections.Contains(r.MockTestSectionId);
+                        var pct = r.TotalCount > 0 ? Math.Round(r.CorrectCount * 100d / r.TotalCount, 2) : r.ScorePercent;
+                        return new SectionResultItem
+                        {
+                            MockTestSectionId = r.MockTestSectionId,
+                            SectionTitle = sec?.Title ?? skillName,
+                            LanguageSkillName = skillName,
+                            LanguageSkillCode = sec?.LanguageSkill?.Code,
+                            JlptLevelId = lvlId,
+                            JlptLevelName = IsSupportedLevel(lvlCode) ? lvlCode : string.Empty,
+                            HasAudioEvidence = hasAudio,
+                            CorrectCount = r.CorrectCount,
+                            TotalCount = r.TotalCount,
+                            Score = pct,
+                            ScorePercent = pct,
+                        };
+                    })
+                    .ToList()
+                : answers
+                    .Where(a => a.MockQuestion?.MockTestSection is not null)
+                    .GroupBy(a => a.MockQuestion.MockTestSectionId)
+                    .Select(g =>
+                    {
+                        var sec = g.First().MockQuestion.MockTestSection;
+                        var lvlCode = NormalizeLevelCode(sec.MockTest?.CertificateLevel?.Code);
+                        var total = g.Count();
+                        var correct = g.Count(a => a.IsCorrect);
+                        var pct = total > 0 ? Math.Round(correct * 100d / total, 2) : 0d;
+                        var skillName = sec.LanguageSkill?.Name ?? string.Empty;
+                        return new SectionResultItem
+                        {
+                            MockTestSectionId = sec.Id,
+                            SectionTitle = sec.Title,
+                            LanguageSkillName = skillName,
+                            LanguageSkillCode = sec.LanguageSkill?.Code,
+                            JlptLevelId = sec.MockTest?.CertificateLevelId ?? 0,
+                            JlptLevelName = IsSupportedLevel(lvlCode) ? lvlCode : string.Empty,
+                            HasAudioEvidence = JlptSkillAssessmentPolicy.Classify(skillName) != JlptStudySkill.Listening
+                                || g.All(a => !string.IsNullOrWhiteSpace(a.MockQuestion.AudioUrl)),
+                            CorrectCount = correct,
+                            TotalCount = total,
+                            Score = pct,
+                            ScorePercent = pct,
+                        };
+                    })
+                    .ToList();
+
+            var breakdowns = sections
+                .Where(s => IsSupportedLevel(s.JlptLevelName))
+                .GroupBy(s => (LevelId: s.JlptLevelId, LevelCode: NormalizeLevelCode(s.JlptLevelName), Rank: GetLevelRank(s.JlptLevelName)))
+                .OrderBy(g => g.Key.Rank)
+                .ThenBy(g => g.Key.LevelId)
+                .Select(g =>
+                {
+                    var total = g.Sum(x => x.TotalCount);
+                    var correct = g.Sum(x => x.CorrectCount);
+                    return new PlacementLevelBreakdownItem
+                    {
+                        JlptLevelId = g.Key.LevelId ?? 0,
+                        JlptLevelName = g.Key.LevelCode,
+                        CorrectCount = correct,
+                        TotalCount = total,
+                        ScorePercent = total > 0 ? Math.Round(correct * 100d / total, 2) : 0d,
+                    };
+                })
+                .ToList();
+
+            var totalQuestions = answers.Count > 0 ? answers.Count : sections.Sum(s => s.TotalCount);
+            var correctCount = answers.Count > 0 ? answers.Count(a => a.IsCorrect) : sections.Sum(s => s.CorrectCount);
+            var computedScore = totalQuestions > 0 ? Math.Round(correctCount * 100d / totalQuestions, 2) : 0d;
+            var overallScore = attempt.TotalScore ?? computedScore;
+
+            var outcome = EvaluateLevelOutcomeFromBreakdowns(breakdowns, catalogLevels, overallScore);
+            var singleLevelTargetId = breakdowns.Count == 1 && breakdowns[0].JlptLevelId > 0
+                ? breakdowns[0].JlptLevelId
+                : (int?)null;
+            var isComprehensiveLegacy = breakdowns.Count > 1;
+
+            return new PlacementTestResultResponse
+            {
+                AttemptId = attempt.Id,
+                AttemptType = AttemptTypePlacement,
+                Status = StatusCompleted,
+                StartedAt = startedUtc,
+                DurationSeconds = durationSec,
+                SubmittedAt = submittedUtc,
+                AssessmentTargetLevelId = singleLevelTargetId,
+                IsComprehensiveAssessment = isComprehensiveLegacy,
+                IsShortenedAssessment = false,
+                TotalScore = overallScore,
+                CorrectCount = correctCount,
+                NotStudiedCount = 0,
+                TotalQuestions = totalQuestions,
+                AssessedJlptLevelId = outcome.AssessedLevelId,
+                AssessedJlptLevelName = outcome.AssessedLevelName,
+                RecommendedTargetJlptLevelId = breakdowns.Count == 1
+                    ? breakdowns[0].JlptLevelId
+                    : outcome.RecommendedTargetLevelId,
+                RecommendedTargetJlptLevelName = breakdowns.Count == 1
+                    ? breakdowns[0].JlptLevelName
+                    : outcome.RecommendedTargetLevelName,
+                WrongQuestionIds = answers.Where(a => !a.IsCorrect).Select(a => a.MockQuestionId).OrderBy(x => x).ToList(),
+                LevelBreakdowns = outcome.LevelBreakdowns,
+                Sections = sections,
+                IsLegacyRecovered = true,
+                HasCompleteSkillData = sections.Count > 0,
+            };
         }
 
         private static (List<MockTestSectionResult> Entities, List<SectionResultItem> Responses, double OverallScore)
@@ -2156,7 +2394,8 @@ namespace RikiPath.Application.Services
             {
                 result.SkillAssessments = JlptSkillAssessmentPolicy.Assess(result,
                     assessmentReferenceCode,
-                    TryGetSkillEvidenceFromSnapshot(snapshotJson));
+                    TryGetSkillEvidenceFromSnapshot(snapshotJson)
+                        ?? (result.Sections is { Count: > 0 } ? result.Sections : null));
             }
 
             if (result.IsMiniAssessment)

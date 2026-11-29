@@ -183,16 +183,25 @@ public sealed class SidebarCounterService(
     {
         var pendingAttendanceSessions = await unitOfWork.StudyCohorts.Query()
             .AsNoTracking()
-            .Where(c => c.Status != "Cancelled" && c.Status != "Draft")
+            .Where(c => c.Status != "Cancelled"
+                && c.Status != "Draft"
+                && (c.Status == "Completed"
+                    || c.EnrollmentClosedAtUtc != null
+                    || (c.EnrollmentClosesAtUtc != null && c.EnrollmentClosesAtUtc <= utcNow)
+                    || (c.EnrollmentClosesAtUtc == null && c.StartsAt <= utcNow)))
             .SelectMany(c => c.Sessions)
+            // Công việc "Điểm danh bổ sung": buổi đã thực sự kết thúc (lifecycle Completed) nhưng còn học viên
+            // hợp lệ chưa có kết quả. Tự hết khi Mentor bổ sung đủ; không dựa vào giờ dự kiến.
             .Where(s => s.Availability.MentorId == mentorId
                 && !s.Availability.IsDeleted
-                && s.Availability.EndTime <= utcNow
+                && s.Status == "Completed"
                 && unitOfWork.StudyCourses.Query().Any(e =>
                     e.CohortId == s.CohortId
                     && (e.PaymentStatus == "Paid" || e.PaymentStatus == "PartiallyRefunded")
-                    && e.Status == "Active"
-                    && e.Sessions.Any(cs => cs.AvailabilityId == s.AvailabilityId && cs.Status == "Scheduled")))
+                    && (e.Status == "Ready" || e.Status == "Active" || e.Status == "Completed")
+                    && e.Sessions.Any(cs => cs.AvailabilityId == s.AvailabilityId && cs.Status == "Scheduled")
+                    && !e.Sessions.Any(cs => cs.AvailabilityId == s.AvailabilityId
+                        && (cs.Status == "Present" || cs.Status == "Absent" || cs.Status == "ExcusedAbsent" || cs.Status == "Completed"))))
             .CountAsync(ct);
 
         response.Counters.Add(new SidebarCounterItemDto
@@ -229,7 +238,7 @@ public sealed class SidebarCounterService(
 
         var linkedCohortProposalIds = await unitOfWork.StudyCohorts.Query()
             .AsNoTracking()
-            .Where(c => c.MentorId == mentorId && c.SourceProposalId != null && c.Status != "Cancelled")
+            .Where(c => c.MentorId == mentorId && c.SourceProposalId != null)
             .Select(c => c.SourceProposalId!.Value)
             .Distinct()
             .ToListAsync(ct);
@@ -238,6 +247,7 @@ public sealed class SidebarCounterService(
         var proposalsActionRequired = await unitOfWork.MentorTeachingProposals.Query()
             .AsNoTracking()
             .CountAsync(p => p.MentorId == mentorId
+                && !p.IsHiddenFromMentorHistory
                 && (p.Status == MentorTeachingProposalStatus.ChangesRequested
                     || (p.Status == MentorTeachingProposalStatus.Approved
                         && !linkedCohortProposalIds.Contains(p.Id))),
@@ -250,11 +260,17 @@ public sealed class SidebarCounterService(
             Kind = SidebarCounterKind.ActionRequired,
         });
 
+        var feedbackPending = await unitOfWork.CohortLearningFeedback.Query().AsNoTracking()
+            .CountAsync(f => f.Course.Cohort != null && f.Course.Cohort.MentorId == mentorId && f.Response == null, ct);
+        response.Counters.Add(new SidebarCounterItemDto {
+            Key = "mentor.learning_feedback_awaiting_response", Count = feedbackPending, Kind = SidebarCounterKind.ActionRequired,
+        });
         var complaintsAwaitingResponse = await unitOfWork.CohortComplaints.Query()
             .AsNoTracking()
             .CountAsync(c => c.MentorId == mentorId
+                && c.MentorAccessGrantedAtUtc != null
                 && c.Category != CohortComplaint.CategoryPaymentEnrollment
-                && (c.Status == CohortComplaint.Open || c.Status == CohortComplaint.UnderReview)
+                && (c.Status == CohortComplaint.Open || c.Status == CohortComplaint.UnderReview || c.Status == CohortComplaint.NeedsInformation)
                 && c.MentorRespondedAtUtc == null,
                 ct);
 
@@ -326,7 +342,7 @@ public sealed class SidebarCounterService(
         response.Counters.Add(new SidebarCounterItemDto
         {
             Key = "admin.mentor_schedules",
-            Count = Math.Max(0, pendingProposals) + Math.Max(0, pendingStandaloneSlots),
+            Count = Math.Max(0, pendingProposals),
             Kind = SidebarCounterKind.ActionRequired,
             Metadata = new Dictionary<string, object?>
             {

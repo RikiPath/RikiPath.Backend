@@ -30,6 +30,8 @@ public sealed partial class StudyCourseService
     [
         CohortComplaint.Open,
         CohortComplaint.UnderReview,
+        CohortComplaint.NeedsInformation,
+        CohortComplaint.Withdrawn,
         CohortComplaint.Resolved,
         CohortComplaint.Rejected
     ];
@@ -107,7 +109,7 @@ public sealed partial class StudyCourseService
 
     private static object ComplaintView(CohortComplaint x, Role viewerRole)
     {
-        var history = x.History.OrderBy(h => h.Id).Select(h => new { h.Action, h.ActorRole, h.Detail, h.AtUtc }).ToList();
+        var history = x.History.OrderBy(h => h.Id).Select(h => new { h.Id, h.Action, h.ActorRole, h.Detail, h.AtUtc, HasEvidence = h.EvidenceUrl != null }).ToList();
         var learnerName = $"{x.Learner?.FirstName} {x.Learner?.LastName}".Trim();
         var mentorName = x.Mentor is null ? null : $"{x.Mentor.FirstName} {x.Mentor.LastName}".Trim();
 
@@ -125,17 +127,16 @@ public sealed partial class StudyCourseService
                 MentorName = mentorName,
                 CohortName = x.Cohort?.Name,
                 x.Category,
-                x.Message,
-                HasEvidence = !string.IsNullOrWhiteSpace(x.EvidenceUrl),
+                Message = x.MentorDisclosure,
+                HasEvidence = x.MentorEvidenceAllowed && !string.IsNullOrWhiteSpace(x.EvidenceUrl),
                 x.Status,
                 x.MentorResponse,
                 x.MentorRespondedAtUtc,
-                x.Decision,
-                x.DecidedById,
-                x.DecidedAtUtc,
+                Decision = (string?)null,
                 x.CreatedAtUtc,
                 x.Revision,
-                History = history
+                History = x.History.Where(h => h.Action == "MentorRequested" || h.ActorRole == "Mentor")
+                    .OrderBy(h => h.Id).Select(h => new { h.Action, h.ActorRole, h.Detail, h.AtUtc }).ToList()
             };
         }
 
@@ -151,6 +152,9 @@ public sealed partial class StudyCourseService
             CohortName = x.Cohort?.Name,
             x.Category,
             x.Message,
+            x.Title,
+            x.CourseSessionId,
+            x.MentorAccessGrantedAtUtc,
             HasEvidence = !string.IsNullOrWhiteSpace(x.EvidenceUrl),
             x.RefundReviewRequested,
             CourseStatus = x.Course?.Status,
@@ -202,9 +206,12 @@ public sealed partial class StudyCourseService
                 "Vui lòng hoàn tất thanh toán để đánh giá Giáo viên lớp học.",
                 HttpStatusCode.Forbidden);
 
+            Rule(course.Status == "Completed" && (course.Cohort is null || course.Cohort.Status == "Completed"),
+                "COHORT_REVIEW_NOT_COMPLETED", "Đánh giá Giáo viên chỉ mở sau khi khóa học hoàn thành.", HttpStatusCode.Conflict);
+            Rule(request.MentorId != Actor.Id, "COHORT_REVIEW_SELF", "Không được tự đánh giá bản thân.", HttpStatusCode.Forbidden);
             var delivered = course.Sessions.Where(s => s.Status == "Present").ToList();
             var eligibleMentors = new HashSet<int>();
-            if (delivered.Count > 0 && course.PaymentStatus == "Paid")
+            if (delivered.Count > 0 && course.PaymentStatus is "Paid" or "PartiallyRefunded")
             {
                 foreach (var s in delivered)
                 {
@@ -219,7 +226,7 @@ public sealed partial class StudyCourseService
                 "Bạn chỉ có thể đánh giá Giáo viên đã giảng dạy ít nhất một buổi học bạn có mặt hoặc Giáo viên hiện tại sau khi lớp đã có buổi học.");
 
             var duplicate = await uow.CohortMentorReviews.AnyAsync(
-                x => x.CourseId == courseId && x.MentorId == request.MentorId, token);
+                x => x.CourseId == courseId, token);
             Rule(!duplicate, "COHORT_REVIEW_DUPLICATE",
                 "Bạn đã đánh giá Giáo viên này trong khóa học này rồi.", HttpStatusCode.Conflict);
 
@@ -242,6 +249,9 @@ public sealed partial class StudyCourseService
             var saved = await uow.CohortMentorReviews.Query().AsNoTracking()
                 .Include(x => x.Learner).Include(x => x.Mentor)
                 .SingleAsync(x => x.Id == review.Id, token);
+            QueueNotifications($"cohort-review:{review.Id}:created", "CohortMentorReview", review.Id.ToString(),
+                [(review.MentorId, "Bạn có đánh giá mới", "Học viên đã đánh giá khóa học đã hoàn thành.", "CohortMentorReview", (string?)$"/mentor-study-courses/{course.CohortId}/?section=support")]);
+            await uow.SaveChangesAsync(token);
             result = ReviewView(saved);
         }, ct);
         return result;
@@ -261,6 +271,10 @@ public sealed partial class StudyCourseService
         Rule(review is not null, "COHORT_REVIEW_NOT_FOUND", "Không tìm thấy đánh giá.", HttpStatusCode.NotFound);
         Rule(review!.LearnerId == Actor.Id, "COHORT_REVIEW_FORBIDDEN", "Bạn chỉ được chỉnh sửa đánh giá của mình.", HttpStatusCode.Forbidden);
 
+        Rule(await uow.StudyCourses.Query().AnyAsync(c => c.Id == courseId && c.LearnerId == Actor.Id
+            && c.Status == "Completed" && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
+            && (c.Cohort == null || c.Cohort.Status == "Completed"), ct),
+            "COHORT_REVIEW_NOT_COMPLETED", "Đánh giá chỉ khả dụng sau khi khóa học hoàn thành.", HttpStatusCode.Conflict);
         review.Rating = request.Rating;
         review.Comment = comment;
         review.UpdatedAtUtc = DateTime.UtcNow;
@@ -293,9 +307,22 @@ public sealed partial class StudyCourseService
             .Include(x => x.Learner).Include(x => x.Mentor)
             .Where(x => x.CourseId == courseId);
         if (Actor.Role == Role.Mentor)
-            query = query.Where(x => !x.IsHidden);
+            query = RikiPath.Application.Helpers.CohortReviewRatingQuery.Valid(query).Where(x => x.MentorId == Actor.Id);
 
         var rows = await query.OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).ToListAsync(ct);
+        return rows.Select(ReviewView).ToList();
+    });
+
+    public Task<ApiResponse<object>> CohortClassMentorReviewsAsync(int cohortId, CancellationToken ct) => Run(async () =>
+    {
+        if (Actor.Role is not (Role.Admin or Role.Mentor)) throw new UnauthorizedAccessException();
+        Rule(await uow.StudyCohorts.Query().AnyAsync(c => c.Id == cohortId && c.Status == "Completed"
+            && (Actor.Role == Role.Admin || c.MentorId == Actor.Id), ct),
+            "COHORT_REVIEW_FORBIDDEN", "Không tìm thấy lớp đã hoàn thành thuộc phạm vi của bạn.", HttpStatusCode.NotFound);
+        var query = RikiPath.Application.Helpers.CohortReviewRatingQuery.Valid(uow.CohortMentorReviews.Query())
+            .Where(r => r.CohortId == cohortId && (Actor.Role == Role.Admin || r.MentorId == Actor.Id));
+        var rows = await query.AsNoTracking().Include(r => r.Mentor).Include(r => r.Learner)
+            .OrderByDescending(r => r.Id).ToListAsync(ct);
         return rows.Select(ReviewView).ToList();
     });
 
@@ -304,13 +331,13 @@ public sealed partial class StudyCourseService
         if (Actor.Role is not (Role.Admin or Role.Learner or Role.Mentor)) throw new UnauthorizedAccessException();
         Rule(mentorId > 0, "COHORT_REVIEW_INVALID_MENTOR", "Giáo viên không hợp lệ.");
 
-        var ratings = await uow.CohortMentorReviews.Query().AsNoTracking()
+        var ratings = await RikiPath.Application.Helpers.CohortReviewRatingQuery.Valid(uow.CohortMentorReviews.Query().AsNoTracking())
             .Where(x => x.MentorId == mentorId && !x.IsHidden)
             .Select(x => x.Rating)
             .ToListAsync(ct);
 
         var count = ratings.Count;
-        var average = count == 0 ? 0.0 : Math.Round(ratings.Average(), 2);
+        double? average = count == 0 ? null : Math.Round(ratings.Average(), 2);
         var ratingDistribution = Enumerable.Range(1, 5)
             .OrderByDescending(star => star)
             .Select(star => new
@@ -321,7 +348,7 @@ public sealed partial class StudyCourseService
             .ToList();
 
         // Tuyệt đối không trả thông tin định danh học viên trong tổng hợp đánh giá công khai của cố vấn.
-        var comments = await uow.CohortMentorReviews.Query().AsNoTracking()
+        var comments = await RikiPath.Application.Helpers.CohortReviewRatingQuery.Valid(uow.CohortMentorReviews.Query().AsNoTracking())
             .Where(x => x.MentorId == mentorId && !x.IsHidden && x.Comment != null && x.Comment != "")
             .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
             .Take(50)
@@ -349,13 +376,15 @@ public sealed partial class StudyCourseService
 
     public Task<ApiResponse<object>> CreateCohortComplaintAsync(
         int courseId, string? category, string? message, int? mentorId, bool refundReviewRequested,
-        Guid idempotencyKey, IFormFile? evidence, CancellationToken ct) => Run(async () =>
+        Guid idempotencyKey, IFormFile? evidence, string? title, int? courseSessionId, CancellationToken ct) => Run(async () =>
     {
         if (Actor.Role != Role.Learner) throw new UnauthorizedAccessException();
         Rule(idempotencyKey != Guid.Empty, "COMPLAINT_IDEMPOTENCY_KEY_REQUIRED", "Thiếu mã chống gửi trùng.");
         var normalizedCategory = category?.Trim() ?? "";
         Rule(AllowedComplaintCategories.Contains(normalizedCategory), "COMPLAINT_INVALID_CATEGORY",
             "Danh mục khiếu nại không hợp lệ. Vui lòng chọn: Chất lượng giảng dạy, Tác phong Giáo viên, Lịch học, Thanh toán & Ghi danh hoặc Khác.");
+        var trimmedTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+        Rule(trimmedTitle is null || trimmedTitle.Length <= 200, "COMPLAINT_TITLE_INVALID", "Tiêu đề tối đa 200 ký tự.");
         var trimmedMessage = message?.Trim() ?? "";
         Rule(trimmedMessage.Length is >= 10 and <= 2000, "COMPLAINT_MESSAGE_INVALID",
             "Nội dung khiếu nại phải từ 10 đến 2000 ký tự.");
@@ -381,7 +410,8 @@ public sealed partial class StudyCourseService
             if (existing is not null)
             {
                 Rule(existing.CourseId == courseId && existing.Category == normalizedCategory
-                        && existing.MentorId == mentorId && existing.RefundReviewRequested == refundReviewRequested,
+                        && existing.MentorId == mentorId && existing.RefundReviewRequested == refundReviewRequested
+                        && existing.Message == trimmedMessage && existing.Title == trimmedTitle && existing.CourseSessionId == courseSessionId,
                     "COMPLAINT_IDEMPOTENCY_KEY_REUSED", "Mã chống gửi trùng đã dùng cho khiếu nại khác.", HttpStatusCode.Conflict);
                 result = ComplaintView(existing, Actor.Role);
                 return;
@@ -393,8 +423,12 @@ public sealed partial class StudyCourseService
                 .AsSplitQuery()
                 .SingleAsync(x => x.Id == courseId, token);
 
+            Rule(!courseSessionId.HasValue || course.Sessions.Any(s => s.Id == courseSessionId),
+                "COMPLAINT_SESSION_INVALID", "Buổi học không thuộc khóa học này.");
             if (normalizedCategory != CohortComplaint.CategoryPaymentEnrollment)
             {
+                Rule(course.Cohort is null || (course.Cohort.EnrollmentClosedAtUtc.HasValue && course.Cohort.Status != "Draft"),
+                    "COMPLAINT_CLASS_NOT_OPEN", "Trong thời gian tuyển sinh chỉ tiếp nhận vấn đề thanh toán và ghi danh.", HttpStatusCode.Conflict);
                 Rule(HasConfirmedCourseAccess(course), "PAYMENT_REQUIRED",
                     "Vui lòng hoàn tất thanh toán để gửi khiếu nại nội dung lớp học.",
                     HttpStatusCode.Forbidden);
@@ -421,6 +455,8 @@ public sealed partial class StudyCourseService
                 LearnerId = Actor.Id,
                 MentorId = mentorId,
                 Category = normalizedCategory,
+                Title = trimmedTitle,
+                CourseSessionId = courseSessionId,
                 Message = trimmedMessage,
                 EvidenceUrl = evidenceUrl,
                 RefundReviewRequested = refundReviewRequested,
@@ -459,13 +495,6 @@ public sealed partial class StudyCourseService
             result = ComplaintView(saved, Actor.Role);
         }, ct);
         await NotifyAdminsCounterAsync("cohort_complaint_updated", ct);
-        if (result is not null)
-        {
-            var mentorProp = result.GetType().GetProperty("MentorId")?.GetValue(result) as int?;
-            var categoryProp = result.GetType().GetProperty("Category")?.GetValue(result) as string;
-            if (mentorProp is > 0 && categoryProp != CohortComplaint.CategoryPaymentEnrollment)
-                await NotifyUsersCounterAsync([mentorProp.Value], "cohort_complaint_updated", ct);
-        }
         return result;
     });
 
@@ -475,7 +504,7 @@ public sealed partial class StudyCourseService
         var normalizedStatus = string.IsNullOrWhiteSpace(status) ? null : status.Trim();
         if (normalizedStatus is not null)
             Rule(AllowedComplaintStatuses.Contains(normalizedStatus), "COMPLAINT_INVALID_STATUS",
-                "Trạng thái lọc không hợp lệ (chỉ hỗ trợ: Đang mở, Đang xem xét, Đã giải quyết hoặc Bị từ chối).");
+                "Trạng thái lọc khiếu nại không hợp lệ.");
 
         var actor = Actor;
         var query = ComplaintDetails.Where(x =>
@@ -483,6 +512,7 @@ public sealed partial class StudyCourseService
             || (actor.Role == Role.Learner && x.LearnerId == actor.Id)
             || (actor.Role == Role.Mentor
                 && x.MentorId == actor.Id
+                && x.MentorAccessGrantedAtUtc != null
                 && x.Category != CohortComplaint.CategoryPaymentEnrollment
                 && !x.RefundReviewRequested));
         if (normalizedStatus is not null)
@@ -503,6 +533,7 @@ public sealed partial class StudyCourseService
             Rule(false, "COMPLAINT_NOT_FOUND", "Không tìm thấy khiếu nại.", HttpStatusCode.NotFound);
         if (Actor.Role == Role.Mentor
             && (complaint!.MentorId != Actor.Id
+                || complaint.MentorAccessGrantedAtUtc == null
                 || complaint.Category == CohortComplaint.CategoryPaymentEnrollment
                 || complaint.RefundReviewRequested))
             Rule(false, "COMPLAINT_NOT_FOUND", "Không tìm thấy khiếu nại.", HttpStatusCode.NotFound);
@@ -524,13 +555,16 @@ public sealed partial class StudyCourseService
             var complaint = await uow.CohortComplaints.Query().Include(x => x.History)
                 .SingleOrDefaultAsync(x => x.Id == complaintId, token);
             Rule(complaint is not null, "COMPLAINT_NOT_FOUND", "Không tìm thấy khiếu nại.", HttpStatusCode.NotFound);
-            Rule(complaint!.MentorId == Actor.Id, "COMPLAINT_FORBIDDEN",
+            Rule(complaint!.MentorId == Actor.Id && complaint.MentorAccessGrantedAtUtc.HasValue, "COMPLAINT_FORBIDDEN",
                 "Bạn chỉ được phản hồi khiếu nại nhắm tới mình.", HttpStatusCode.Forbidden);
             Rule(complaint.Category != CohortComplaint.CategoryPaymentEnrollment, "COMPLAINT_MENTOR_RESPONSE_NOT_ALLOWED",
                 "Giáo viên không phản hồi khiếu nại về thanh toán hoặc ghi danh.");
-            Rule(complaint.Status is CohortComplaint.Open or CohortComplaint.UnderReview, "COMPLAINT_ALREADY_DECIDED",
+            Rule(complaint.Status is CohortComplaint.Open or CohortComplaint.UnderReview or CohortComplaint.NeedsInformation, "COMPLAINT_ALREADY_DECIDED",
                 "Khiếu nại đã có quyết định cuối cùng.", HttpStatusCode.Conflict);
 
+            if (complaint.MentorResponse == response) { result = ComplaintView(complaint, Actor.Role); return; }
+            Rule(complaint.MentorResponse is null && request.ExpectedRevision == complaint.Revision,
+                "COMPLAINT_STALE", "Yêu cầu giải trình vừa thay đổi; vui lòng tải lại.", HttpStatusCode.Conflict);
             var now = DateTime.UtcNow;
             complaint.MentorResponse = response;
             complaint.MentorRespondedAtUtc = now;
@@ -546,7 +580,7 @@ public sealed partial class StudyCourseService
                 .ToListAsync(token);
             QueueNotifications($"cohort-complaint:{complaint.Id}:mentor-responded:{complaint.Revision}",
                 "CohortComplaint", complaint.Id.ToString(),
-                admins.Select(id => (id, "Giáo viên đã phản hồi khiếu nại",
+                admins.Select(id => (id, "Giáo viên đã gửi giải trình",
                     $"Giáo viên đã gửi phản hồi cho khiếu nại #{complaint.Id}.",
                     "CohortComplaint", (string?)$"/admin/study-courses?complaintId={complaint.Id}")));
             await uow.SaveChangesAsync(token);
@@ -576,7 +610,7 @@ public sealed partial class StudyCourseService
             var complaint = await uow.CohortComplaints.Query().Include(x => x.History)
                 .SingleOrDefaultAsync(x => x.Id == complaintId, token);
             Rule(complaint is not null, "COMPLAINT_NOT_FOUND", "Không tìm thấy khiếu nại.", HttpStatusCode.NotFound);
-            Rule(complaint!.Status is CohortComplaint.Open or CohortComplaint.UnderReview, "COMPLAINT_ALREADY_DECIDED",
+            Rule(complaint!.Status is CohortComplaint.Open or CohortComplaint.UnderReview or CohortComplaint.NeedsInformation, "COMPLAINT_ALREADY_DECIDED",
                 "Khiếu nại đã có quyết định cuối cùng.", HttpStatusCode.Conflict);
             Rule(!request.ExpectedRevision.HasValue || request.ExpectedRevision == complaint.Revision,
                 "COMPLAINT_STALE", "Khiếu nại vừa thay đổi. Hãy tải lại.", HttpStatusCode.Conflict);
@@ -600,7 +634,7 @@ public sealed partial class StudyCourseService
                     $"/my-courses/{complaint.CourseId}"
                 )
             };
-            if (complaint.MentorId.HasValue && complaint.Category != CohortComplaint.CategoryPaymentEnrollment)
+            if (complaint.MentorAccessGrantedAtUtc.HasValue && complaint.MentorId.HasValue && complaint.Category != CohortComplaint.CategoryPaymentEnrollment)
             {
                 notifyMentorId = complaint.MentorId.Value;
                 recipients.Add((
@@ -627,7 +661,10 @@ public sealed partial class StudyCourseService
     {
         var complaint = await uow.CohortComplaints.Query().AsNoTracking().SingleOrDefaultAsync(x => x.Id == complaintId, ct);
         if (complaint is null || string.IsNullOrWhiteSpace(complaint.EvidenceUrl)
-            || (Actor.Role != Role.Admin && !(Actor.Role == Role.Learner && complaint.LearnerId == Actor.Id)))
+            || (Actor.Role != Role.Admin && !(Actor.Role == Role.Learner && complaint.LearnerId == Actor.Id)
+                && !(Actor.Role == Role.Mentor && complaint.MentorId == Actor.Id
+                    && complaint.MentorAccessGrantedAtUtc != null && complaint.MentorEvidenceAllowed
+                    && complaint.Category != CohortComplaint.CategoryPaymentEnrollment && !complaint.RefundReviewRequested)))
             return null;
         return await storage.OpenPrivateVerificationAsync(complaint.EvidenceUrl, ct);
     }

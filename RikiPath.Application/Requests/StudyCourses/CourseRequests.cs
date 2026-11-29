@@ -9,6 +9,9 @@ public sealed record CancelCohortEnrollmentRequest(string? Reason = null);
 public sealed record ActivateCourse(int MentorId, DateTime StartsAt);
 public sealed record ScheduleCourseSession(int Number, DateTime ScheduledAt, string? MeetingUrl);
 public sealed record ConfirmCourseAttendance(string Status, string Note);
+// Điểm danh theo buổi học của lớp: Mentor chỉ chọn Có mặt/Vắng mặt; "Chưa điểm danh" là trạng thái hệ thống.
+public sealed record ClassAttendanceItem(int CourseId, string Status);
+public sealed record SaveClassAttendance(IReadOnlyList<ClassAttendanceItem> Items);
 public sealed record AssignCourseHomework(string Title, string Instructions, bool Required, DateTime DueAt);
 public sealed record SubmitCourseHomework(string Content);
 public sealed record GradeCourseHomework(bool Passed, string Feedback);
@@ -63,6 +66,6 @@ public sealed record RejectCohortScheduleRequest(string Reason, int? ExpectedRev
 public sealed record ReplaceCohortMentorRequest(int MentorId, string Reason, Guid IdempotencyKey, int ExpectedCohortRevision, int? FromSessionNumber = null);
 public sealed record CreateCohortMentorReviewRequest(int MentorId, int Rating, string? Comment = null);
 public sealed record UpdateCohortMentorReviewRequest(int Rating, string? Comment = null);
-public sealed record RespondCohortComplaintRequest(string Response);
+public sealed record RespondCohortComplaintRequest(string Response, int? ExpectedRevision = null);
 public sealed record DecideCohortComplaintRequest(string Status, string Decision, int? ExpectedRevision = null);
 public sealed record ReviewCourseChange(bool Approve, string Response, int? NewAvailabilityId = null, bool RestoreSessionCredit = false, bool EntireClassConfirmed = false);

@@ -7,9 +7,11 @@ namespace RikiPath.Application.IServices
 {
     public interface INotificationService
     {
-        Task<ApiResponse<PagedResult<NotificationResponse>>> GetMyNotificationsAsync(bool onlyUnread, int page, int pageSize, CancellationToken cancellationToken);
+        Task<ApiResponse<PagedResult<NotificationResponse>>> GetMyNotificationsAsync(bool onlyUnread, int page, int pageSize, CancellationToken cancellationToken, bool onlyActionable = false);
 
         Task<ApiResponse<int>> GetUnreadCountAsync(CancellationToken cancellationToken);
+
+        Task<ApiResponse<int>> GetActionableCountAsync(CancellationToken cancellationToken);
 
         Task<ApiResponse> MarkAsReadAsync(int notificationId, CancellationToken cancellationToken);
 

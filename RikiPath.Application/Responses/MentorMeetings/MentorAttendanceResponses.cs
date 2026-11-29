@@ -113,4 +113,11 @@ public sealed class RoomAccessCheckResponse
     public bool CanAccess { get; set; }
     public bool IsRoomReady { get; set; }
     public string? Reason { get; set; }
+    /// <summary>True when the caller is a member of the class and this room's session has officially ended.</summary>
+    public bool SessionEnded { get; set; }
+    public string? ClassName { get; set; }
+    public int? SessionNumber { get; set; }
+    public int CompletedSessions { get; set; }
+    public int TotalSessions { get; set; }
+    public string? ReturnPath { get; set; }
 }

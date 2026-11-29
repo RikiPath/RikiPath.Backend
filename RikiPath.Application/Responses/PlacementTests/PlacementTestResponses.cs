@@ -221,5 +221,7 @@ namespace RikiPath.Application.Responses.PlacementTests
         public List<PlacementLevelBreakdownItem> LevelBreakdowns { get; set; } = [];
         public List<SectionResultItem> Sections { get; set; } = [];
         public List<LearningPathSectionAssessmentResponse> SkillAssessments { get; set; } = [];
+        public bool IsLegacyRecovered { get; set; }
+        public bool HasCompleteSkillData { get; set; } = true;
     }
 }

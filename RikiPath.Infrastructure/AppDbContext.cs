@@ -254,6 +254,7 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new CohortScheduleRequestConfig());
             modelBuilder.ApplyConfiguration(new CohortScheduleRequestEventConfig());
             modelBuilder.ApplyConfiguration(new CohortMentorReviewConfig());
+            modelBuilder.ApplyConfiguration(new CohortLearningFeedbackConfig());
             modelBuilder.ApplyConfiguration(new CohortComplaintConfig());
             modelBuilder.ApplyConfiguration(new CohortComplaintEventConfig());
             modelBuilder.ApplyConfiguration(new StudyCourseConfig());
