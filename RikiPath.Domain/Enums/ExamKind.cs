@@ -1,11 +1,9 @@
 namespace RikiPath.Domain.Enums
 {
-    /// <summary>Phân loại đề trong hệ thống MockTest / PracticeSet / Placement.</summary>
+    /// <summary>Phân loại đề thi thử và bài đánh giá năng lực.</summary>
     public enum ExamKind
     {
         FullMockTest = 0,
-        PracticeSet = 1,
-        MixedPractice = 2,
-        Placement = 3
+        Placement = 1,
     }
 }

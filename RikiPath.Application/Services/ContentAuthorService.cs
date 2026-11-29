@@ -326,18 +326,9 @@ public class ContentAuthorService(
         return Map(e.Id, ContentEntityType.KanaCharacter, e.Character);
     }
 
-    private async Task<ContentReviewStatusResponse> SaveMockTestAsync(int? id, AuthorContentRequest r, CancellationToken ct)
+    private Task<ContentReviewStatusResponse> SaveMockTestAsync(int? id, AuthorContentRequest r, CancellationToken ct)
     {
-        var e = id is null ? new MockTest() : await GetValidEntityAsync(await unitOfWork.MockTests.GetByIdAsync(id.Value, ct));
-        e.Title = Required(r.Title, nameof(r.Title));
-        e.Description = r.Description;
-        e.TimeLimitMinutes = r.TimeLimitMinutes ?? 0;
-        e.CertificateLevelId = r.CertificateLevelId;
-        e.ModifiedDate = DateTime.UtcNow;
-
-        if (id is null) await unitOfWork.MockTests.AddAsync(e, ct); else unitOfWork.MockTests.Update(e);
-        await unitOfWork.SaveChangesAsync(ct);
-        return Map(e.Id, ContentEntityType.MockTest, e.Title);
+        throw new InvalidOperationException("Hãy soạn MockTest qua Exam Builder và gửi ContentApprovalRequest để admin duyệt.");
     }
 
     private static async Task<T> GetValidEntityAsync<T>(T? entity) where T : Base

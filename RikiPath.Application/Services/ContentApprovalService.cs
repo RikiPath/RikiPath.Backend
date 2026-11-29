@@ -10,6 +10,7 @@ using RikiPath.Application.Responses.Content;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 using RikiPath.Application.Helpers;
+using RikiPath.Application.Services.ContentAuthoring;
 
 namespace RikiPath.Application.Services
 {
@@ -852,6 +853,9 @@ namespace RikiPath.Application.Services
             var naturalKey = ContentBankKey.From(request.EntityType, request.RowKey, request.PayloadJson);
             var entry = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
                 !item.IsDeleted && item.OwnerUserId == request.SubmittedByUserId &&
+                item.EntityType == request.EntityType && item.LatestBatchId == request.BatchId, ct);
+            entry ??= await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
+                !item.IsDeleted && item.OwnerUserId == request.SubmittedByUserId &&
                 item.EntityType == request.EntityType && item.NaturalKey == naturalKey, ct);
             if (entry is null)
             {
@@ -1450,6 +1454,8 @@ namespace RikiPath.Application.Services
         private async Task ApplyMockTestApprovalAsync(ContentApprovalRequest req, CancellationToken cancellationToken)
         {
             _ = audioTranscriptions;
+            if (JlptBlueprintPolicy.IsRightsBlocked(req.RightsStatus))
+                throw new InvalidOperationException("Trạng thái bản quyền trong yêu cầu duyệt chưa cho phép xuất bản đề thi.");
             var p = JsonSerializer.Deserialize<MockTestImportPayloadResponse>(req.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("Payload MockTest rỗng.");
 
@@ -1476,7 +1482,8 @@ namespace RikiPath.Application.Services
 
                 }
                 var validationError = ExcelContentImportService.ValidateMockTestPayload(req.PayloadJson!, skillNames,
-                    new Dictionary<int, string> { [p.CertificateLevelId] = level.Code });
+                    new Dictionary<int, string> { [p.CertificateLevelId] = level.Code },
+                    requireFullCoverage: req.EntityType == ImportEntityType.MockTest);
                 if (validationError is not null) throw new InvalidOperationException(validationError);
             }
 
@@ -1512,7 +1519,7 @@ namespace RikiPath.Application.Services
                 var resolvedKind = p.IsPlacementAssessment
                     ? ExamKind.Placement
                     : req.EntityType == ImportEntityType.PracticeSet
-                        ? ExamKind.PracticeSet
+                        ? ExamKindCompatibility.LegacyPracticeSet
                         : ExamKind.FullMockTest;
 
                 var test = new MockTest
@@ -1522,9 +1529,7 @@ namespace RikiPath.Application.Services
                     TimeLimitMinutes = p.TimeLimitMinutes,
                     CertificateLevelId = p.CertificateLevelId,
                     ExamKind = resolvedKind,
-                    RightsStatus = req.RightsStatus,
-                    PublishStatus = ContentStatus.Published,
-                    PublishedAt = DateTime.UtcNow,
+                    IsManagedWorkflow = true,
                     Sections = p.Sections!.Select(s => CreateImportedSection(s, sectionIdByCode, p.CertificateLevelId)).ToList()
                 };
 
@@ -1544,13 +1549,11 @@ namespace RikiPath.Application.Services
                 test.Description = p.Description;
                 test.TimeLimitMinutes = p.TimeLimitMinutes;
                 test.CertificateLevelId = p.CertificateLevelId;
-                if (req.RightsStatus is not null) test.RightsStatus = req.RightsStatus;
+                test.IsManagedWorkflow = true;
                 if (p.IsPlacementAssessment)
                     test.ExamKind = ExamKind.Placement;
                 else if (req.EntityType == ImportEntityType.PracticeSet)
-                    test.ExamKind = ExamKind.PracticeSet;
-                test.PublishStatus = ContentStatus.Published;
-                test.PublishedAt ??= DateTime.UtcNow;
+                    test.ExamKind = ExamKindCompatibility.LegacyPracticeSet;
 
                 if (p.Sections is { Count: > 0 })
                 {
@@ -1600,8 +1603,6 @@ namespace RikiPath.Application.Services
                 AudioTranscript = passage.AudioTranscript,
                 ImageUrl = passage.ImageUrl,
                 SortOrder = passage.SortOrder,
-                PublishStatus = ContentStatus.Published,
-                PublishedAt = DateTime.UtcNow,
                 SourceReference = passage.SourceReference ?? "ImportExcel"
             }).ToList();
             var byCode = passageEntities.ToDictionary(p => p.PassageCode, StringComparer.OrdinalIgnoreCase);
@@ -1611,11 +1612,11 @@ namespace RikiPath.Application.Services
                 SortOrder = source.SortOrder,
                 LanguageSkillId = source.LanguageSkillId,
                 CertificateSectionId = sectionIdsByCode[source.CertificateSectionCode!.Trim()],
+                DurationMinutes = source.DurationMinutes,
+                Instructions = source.Instructions,
                 Passages = passageEntities,
                 Questions = source.Questions.Select(question => new MockQuestion
                 {
-                    CertificateLevelId = levelId,
-                    LanguageSkillId = source.LanguageSkillId,
                     QuestionText = question.QuestionText,
                     QuestionType = NormalizeMockQuestionType(question.QuestionType),
                     InteractionDataJson = question.InteractionData?.GetRawText(),
@@ -1627,8 +1628,6 @@ namespace RikiPath.Application.Services
                     SortOrder = question.SortOrder,
                     GroupSortOrder = question.GroupSortOrder,
                     Passage = question.PassageCode is { Length: > 0 } code ? byCode[code] : null,
-                    PublishStatus = ContentStatus.Published,
-                    PublishedAt = DateTime.UtcNow,
                     SourceType = "ImportExcel",
                     Options = question.Options.Select(option => new MockQuestionOption
                     {

@@ -490,13 +490,11 @@ public sealed class SidebarCounterService(
                 (item.EntityType == ImportEntityType.MockTest || item.EntityType == ImportEntityType.PracticeSet) &&
                 item.TargetEntityId.HasValue)
             .Select(item => item.TargetEntityId!.Value);
-        var managedExamChanges = await unitOfWork.MockTests.Query()
-            .AsNoTracking()
-            .CountAsync(t => !t.IsDeleted
-                && t.IsManagedWorkflow
-                && ownedExamIds.Contains(t.Id)
-                && (t.PublishStatus == ContentStatus.ChangesRequested || t.PublishStatus == ContentStatus.Rejected),
-                ct);
+        var managedExamChanges = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+            .CountAsync(r => !r.IsDeleted && r.SubmittedByUserId == authorId &&
+                (r.EntityType == ImportEntityType.MockTest || r.EntityType == ImportEntityType.PracticeSet) &&
+                r.TargetEntityId.HasValue && ownedExamIds.Contains(r.TargetEntityId.Value) &&
+                (r.Status == ContentApprovalStatus.ChangesRequested || r.Status == ContentApprovalStatus.Rejected), ct);
 
         var legacyExamChanges = await unitOfWork.ContentApprovalRequests.Query()
             .AsNoTracking()
@@ -514,28 +512,15 @@ public sealed class SidebarCounterService(
             Kind = SidebarCounterKind.PendingUserAction,
         });
 
-        var ownedQuestionIds = unitOfWork.ContentBankItems.Query().AsNoTracking()
-            .Where(item => !item.IsDeleted && item.OwnerUserId == authorId &&
-                item.EntityType == ImportEntityType.QuestionBank && item.TargetEntityId.HasValue)
-            .Select(item => item.TargetEntityId!.Value);
-        var ownedPassageIds = unitOfWork.ContentBankItems.Query().AsNoTracking()
-            .Where(item => !item.IsDeleted && item.OwnerUserId == authorId &&
-                item.EntityType == ImportEntityType.Passage && item.TargetEntityId.HasValue)
-            .Select(item => item.TargetEntityId!.Value);
-        var standaloneQuestionChanges = await unitOfWork.QuestionBankItems.Query()
-            .AsNoTracking()
-            .CountAsync(q => !q.IsDeleted
-                && q.PassageId == null
-                && ownedQuestionIds.Contains(q.Id)
-                && (q.PublishStatus == ContentStatus.ChangesRequested || q.PublishStatus == ContentStatus.Rejected),
-                ct);
+        var standaloneQuestionChanges = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+            .CountAsync(r => !r.IsDeleted && r.SubmittedByUserId == authorId &&
+                r.EntityType == ImportEntityType.QuestionBank &&
+                (r.Status == ContentApprovalStatus.ChangesRequested || r.Status == ContentApprovalStatus.Rejected), ct);
 
-        var passageChanges = await unitOfWork.ContentPassages.Query()
-            .AsNoTracking()
-            .CountAsync(p => !p.IsDeleted
-                && ownedPassageIds.Contains(p.Id)
-                && (p.PublishStatus == ContentStatus.ChangesRequested || p.PublishStatus == ContentStatus.Rejected),
-                ct);
+        var passageChanges = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+            .CountAsync(r => !r.IsDeleted && r.SubmittedByUserId == authorId &&
+                r.EntityType == ImportEntityType.Passage &&
+                (r.Status == ContentApprovalStatus.ChangesRequested || r.Status == ContentApprovalStatus.Rejected), ct);
 
         response.Counters.Add(new SidebarCounterItemDto
         {
