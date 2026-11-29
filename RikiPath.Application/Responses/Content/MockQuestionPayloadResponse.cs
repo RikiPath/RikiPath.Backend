@@ -4,6 +4,7 @@
     {
         /// <summary>Số thứ tự câu trong CẢ đề (không reset theo từng phần).</summary>
         public int SortOrder { get; set; }
+        public int GroupSortOrder { get; set; }
 
         public string QuestionText { get; set; } = string.Empty;
         public string QuestionType { get; set; } = "SingleChoice";
@@ -16,6 +17,7 @@
         public string? AudioTranscript { get; set; }
         public string? ImageUrl { get; set; }
         public string? Explanation { get; set; }
+        public string? PassageCode { get; set; }
         public List<ImportOptionPayloadResponse> Options { get; set; } = [];
     }
 }

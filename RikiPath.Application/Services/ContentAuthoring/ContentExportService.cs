@@ -69,11 +69,12 @@ public sealed class ContentExportService(
             .Include(t => t.Sections!.Where(s => !s.IsDeleted))
                 .ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted))
                     .ThenInclude(q => q.Passage!)
-                        .ThenInclude(p => p.LanguageSkill)
             .Include(t => t.Sections!.Where(s => !s.IsDeleted))
                 .ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted))
-                    .ThenInclude(q => q.Passage!)
-                        .ThenInclude(p => p.CertificateLevel)
+                    .ThenInclude(q => q.LanguageSkill)
+            .Include(t => t.Sections!.Where(s => !s.IsDeleted))
+                .ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted))
+                    .ThenInclude(q => q.CertificateLevel)
             .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.Id == examId && !t.IsDeleted, ct);
 
@@ -82,9 +83,6 @@ public sealed class ContentExportService(
 
         if (!isAuthorOrAdmin)
         {
-            if (test.PublishStatus != ContentStatus.Published || test.IsArchivedVersion ||
-                JlptBlueprintPolicy.IsRightsBlockedForLegacyOrManaged(test.RightsStatus, test.IsManagedWorkflow))
-                return ApiResponse<ExportFileResult>.Forbidden("Đề thi chưa xuất bản hoặc đã bị thu hồi.");
 
             if (test.ExamKind is not (ExamKind.PracticeSet or ExamKind.MixedPractice or ExamKind.FullMockTest))
                 return ApiResponse<ExportFileResult>.Forbidden("Không được phép xuất đề đánh giá năng lực.");
@@ -238,14 +236,12 @@ public sealed class ContentExportService(
             bpWs.Cell(2, 5).Value = string.Join(",", sections.Select(s => s.LanguageSkill?.Name ?? "Vocabulary").Distinct());
             bpWs.Cell(2, 6).Value = test.TimeLimitMinutes;
             bpWs.Cell(2, 7).Value = CanonicalQuestionValidator.SanitizeSpreadsheetCell(test.SourceReference);
-            bpWs.Cell(2, 8).Value = CanonicalQuestionValidator.SanitizeSpreadsheetCell(test.RightsStatus);
         }
         else
         {
             bpWs.Cell(2, 5).Value = test.TimeLimitMinutes;
             bpWs.Cell(2, 6).Value = "SectionAndTotalScore";
             bpWs.Cell(2, 7).Value = CanonicalQuestionValidator.SanitizeSpreadsheetCell(test.SourceReference);
-            bpWs.Cell(2, 8).Value = CanonicalQuestionValidator.SanitizeSpreadsheetCell(test.RightsStatus);
         }
 
         var secWs = wb.AddWorksheet("Sections");
@@ -274,11 +270,13 @@ public sealed class ContentExportService(
         {
             var p = passages[i];
             pasWs.Cell(i + 2, 1).Value = p.PassageCode;
-            pasWs.Cell(i + 2, 2).Value = CanonicalQuestionValidator.NormalizeSkillName(p.LanguageSkill?.Name ?? (string.IsNullOrWhiteSpace(p.AudioUrl) ? "Reading" : "Listening"));
+            pasWs.Cell(i + 2, 2).Value = CanonicalQuestionValidator.NormalizeSkillName(
+                p.Questions?.OrderBy(q => q.GroupSortOrder).Select(q => q.LanguageSkill?.Name)
+                    .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name))
+                ?? (string.IsNullOrWhiteSpace(p.AudioUrl) ? "Reading" : "Listening"));
             pasWs.Cell(i + 2, 3).Value = CanonicalQuestionValidator.SanitizeSpreadsheetCell(p.Title);
             pasWs.Cell(i + 2, 4).Value = CanonicalQuestionValidator.SanitizeSpreadsheetCell(p.PassageText);
             pasWs.Cell(i + 2, 5).Value = p.AudioUrl ?? string.Empty;
-            pasWs.Cell(i + 2, 6).Value = p.AudioDurationSeconds ?? 0;
             pasWs.Cell(i + 2, 7).Value = includeAnswers ? CanonicalQuestionValidator.SanitizeSpreadsheetCell(p.AudioTranscript) : string.Empty;
         }
 
@@ -408,7 +406,6 @@ public sealed class ContentExportService(
             timeLimitMinutes = test.TimeLimitMinutes,
             publishStatus = test.PublishStatus.ToString(),
             sourceReference = test.SourceReference,
-            rightsStatus = test.RightsStatus,
             includedSkills = sections.Select(s => s.LanguageSkill?.Name ?? "").Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
             sections = sections.Select(s => new
             {
@@ -439,7 +436,6 @@ public sealed class ContentExportService(
             coreObj.timeLimitMinutes,
             coreObj.publishStatus,
             coreObj.sourceReference,
-            coreObj.rightsStatus,
             coreObj.includedSkills,
             coreObj.sections,
             coreObj.passages,
@@ -549,8 +545,6 @@ public sealed class ContentExportService(
                                     pCol.Item().Text($"Đoạn / Nhóm: {mq.Passage.Title}").Bold().FontSize(10).FontColor("#111827");
                                     if (!string.IsNullOrWhiteSpace(mq.Passage.PassageText))
                                         pCol.Item().Text(mq.Passage.PassageText).LineHeight(1.35f);
-                                    if (!string.IsNullOrWhiteSpace(mq.Passage.AudioUrl))
-                                        pCol.Item().Text($"[Audio nghe hiểu: {(mq.Passage.AudioDurationSeconds is > 0 ? $"{mq.Passage.AudioDurationSeconds}s" : "Tệp audio đính kèm")}]").FontSize(9.5f).Italic().FontColor("#4B5563");
                                 });
                             }
 

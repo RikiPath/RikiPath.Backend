@@ -99,8 +99,10 @@ public sealed class ContentModerationV2Service(
         else if (req.EntityType == ImportEntityType.Passage && req.TargetEntityId is > 0)
         {
             var p = await unitOfWork.ContentPassages.Query().AsNoTracking()
-                .Include(x => x.CertificateLevel).Include(x => x.LanguageSkill)
                 .Include(x => x.Questions!.Where(q => !q.IsDeleted))
+                    .ThenInclude(q => q.CertificateLevel)
+                .Include(x => x.Questions!.Where(q => !q.IsDeleted))
+                    .ThenInclude(q => q.LanguageSkill)
                 .FirstOrDefaultAsync(x => x.Id == req.TargetEntityId.Value && !x.IsDeleted, ct);
             if (p is not null)
             {
@@ -219,15 +221,7 @@ public sealed class ContentModerationV2Service(
                     return;
                 }
 
-                if (wantsPublish)
-                {
-                    var rightsCheck = JlptBlueprintPolicy.CheckPublishRights(req.RightsStatus, q.RightsStatus, q.Passage?.RightsStatus);
-                    if (rightsCheck.Blocked)
-                    {
-                        blockedFailure = ApiResponse<ModerationDetailDto>.Fail(rightsCheck.Message!, HttpStatusCode.BadRequest, "PUBLISH_BLOCKED_RIGHTS");
-                        return;
-                    }
-                }
+
 
                 if (newStatus == ContentApprovalStatus.Approved)
                 {
@@ -243,9 +237,6 @@ public sealed class ContentModerationV2Service(
 
                 var prevEntityStatus = q.PublishStatus.ToString();
                 q.PublishStatus = targetPublishStatus;
-                q.ReviewedAt = now;
-                q.ReviewedByName = adminName;
-                q.ReviewNote = request.ReviewNote?.Trim();
                 if (targetPublishStatus == ContentStatus.Published)
                 {
                     q.PublishedAt = now;
@@ -257,8 +248,10 @@ public sealed class ContentModerationV2Service(
             else if (req.EntityType == ImportEntityType.Passage && req.TargetEntityId is > 0)
             {
                 var p = await unitOfWork.ContentPassages.Query()
-                    .Include(x => x.CertificateLevel).Include(x => x.LanguageSkill)
                     .Include(x => x.Questions!.Where(q => !q.IsDeleted))
+                        .ThenInclude(q => q.CertificateLevel)
+                    .Include(x => x.Questions!.Where(q => !q.IsDeleted))
+                        .ThenInclude(q => q.LanguageSkill)
                     .FirstOrDefaultAsync(x => x.Id == req.TargetEntityId.Value && !x.IsDeleted, token);
                 if (p is null)
                 {
@@ -266,16 +259,7 @@ public sealed class ContentModerationV2Service(
                     return;
                 }
 
-                if (wantsPublish)
-                {
-                    var childStatuses = (p.Questions ?? []).Select(c => c.RightsStatus).ToArray();
-                    var rightsCheck = JlptBlueprintPolicy.CheckPublishRights([req.RightsStatus, p.RightsStatus, .. childStatuses]);
-                    if (rightsCheck.Blocked)
-                    {
-                        blockedFailure = ApiResponse<ModerationDetailDto>.Fail(rightsCheck.Message!, HttpStatusCode.BadRequest, "PUBLISH_BLOCKED_RIGHTS");
-                        return;
-                    }
-                }
+
 
                 if (newStatus == ContentApprovalStatus.Approved)
                 {
@@ -288,8 +272,6 @@ public sealed class ContentModerationV2Service(
 
                     foreach (var child in p.Questions ?? [])
                     {
-                        child.CertificateLevel = p.CertificateLevel;
-                        child.LanguageSkill = p.LanguageSkill;
                         child.Passage = p;
                         var qVal = CanonicalQuestionValidator.ValidateQuestion(QuestionBankService.MapToDto(child, true), true, allowedLevelCodes);
                         if (!qVal.CanPublish)
@@ -302,17 +284,22 @@ public sealed class ContentModerationV2Service(
                 }
 
                 p.PublishStatus = targetPublishStatus;
-                p.ReviewedAt = now;
-                p.ReviewedByName = adminName;
-                p.ReviewNote = request.ReviewNote?.Trim();
                 if (targetPublishStatus == ContentStatus.Published) p.PublishedAt = now;
                 foreach (var child in p.Questions ?? [])
                 {
                     child.PublishStatus = targetPublishStatus;
-                    child.ReviewedAt = now;
-                    child.ReviewedByName = adminName;
-                    child.ReviewNote = request.ReviewNote?.Trim();
                     if (targetPublishStatus == ContentStatus.Published) child.PublishedAt = now;
+                }
+                var passageChildIds = (p.Questions ?? []).Select(child => child.Id).ToArray();
+                var passageChildBankEntries = await unitOfWork.ContentBankItems.Query()
+                    .Where(entry => !entry.IsDeleted && entry.OwnerUserId == req.SubmittedByUserId &&
+                        entry.EntityType == ImportEntityType.QuestionBank && entry.TargetEntityId.HasValue &&
+                        passageChildIds.Contains(entry.TargetEntityId.Value))
+                    .ToListAsync(token);
+                foreach (var entry in passageChildBankEntries)
+                {
+                    entry.Status = newStatus;
+                    entry.LatestBatchId = req.BatchId;
                 }
                 unitOfWork.ContentPassages.Update(p);
             }
@@ -334,11 +321,6 @@ public sealed class ContentModerationV2Service(
 
                 if (wantsPublish)
                 {
-                    var passageStatuses = (test.Sections ?? [])
-                        .SelectMany(s => s.Questions ?? [])
-                        .Select(q => q.Passage?.RightsStatus)
-                        .Where(s => !string.IsNullOrWhiteSpace(s))
-                        .ToArray();
                     var bankIdsForRights = (test.Sections ?? [])
                         .SelectMany(s => s.Questions ?? [])
                         .Where(q => q.QuestionBankItemId.HasValue)
@@ -352,7 +334,7 @@ public sealed class ContentModerationV2Service(
                             .Select(bi => bi.RightsStatus)
                             .ToListAsync(token);
 
-                    var rightsCheck = JlptBlueprintPolicy.CheckPublishRights([req.RightsStatus, test.RightsStatus, .. passageStatuses, .. bankStatuses]);
+                    var rightsCheck = JlptBlueprintPolicy.CheckPublishRights([req.RightsStatus, .. bankStatuses]);
                     if (rightsCheck.Blocked)
                     {
                         blockedFailure = ApiResponse<ModerationDetailDto>.Fail(rightsCheck.Message!, HttpStatusCode.BadRequest, "PUBLISH_BLOCKED_RIGHTS");
@@ -373,9 +355,6 @@ public sealed class ContentModerationV2Service(
 
                 test.PublishStatus = targetPublishStatus;
                 test.IsManagedWorkflow = true;
-                test.ReviewedAt = now;
-                test.ReviewedByName = adminName;
-                test.ReviewNote = request.ReviewNote?.Trim();
                 if (targetPublishStatus == ContentStatus.Published)
                 {
                     test.PublishedAt = now;
@@ -400,8 +379,6 @@ public sealed class ContentModerationV2Service(
                         {
                             bi.PublishStatus = ContentStatus.Published;
                             bi.PublishedAt = now;
-                            bi.ReviewedAt = now;
-                            bi.ReviewedByName = adminName;
                         }
                     }
                 }
@@ -410,6 +387,18 @@ public sealed class ContentModerationV2Service(
             }
 
             req.Status = newStatus;
+            if (req.TargetEntityId is > 0)
+            {
+                var bankEntries = await unitOfWork.ContentBankItems.Query()
+                    .Where(entry => !entry.IsDeleted && entry.OwnerUserId == req.SubmittedByUserId &&
+                        entry.EntityType == req.EntityType && entry.TargetEntityId == req.TargetEntityId)
+                    .ToListAsync(token);
+                foreach (var entry in bankEntries)
+                {
+                    entry.Status = newStatus;
+                    entry.LatestBatchId = req.BatchId;
+                }
+            }
             req.ReviewedAt = now;
             req.ReviewedByName = adminName;
             req.ReviewNote = request.ReviewNote?.Trim();
@@ -474,8 +463,6 @@ public sealed class ContentModerationV2Service(
             var prev = test.PublishStatus.ToString();
             test.PublishStatus = ContentStatus.Unpublished;
             test.IsManagedWorkflow = true;
-            test.ReviewNote = request.Reason.Trim();
-            test.ReviewedAt = now;
             unitOfWork.MockTests.Update(test);
             await LogUnpublishAsync("Exam", test.Id, prev, adminUserId, request.Reason.Trim(), now, ct);
         }
@@ -485,8 +472,6 @@ public sealed class ContentModerationV2Service(
             if (q is null) return ApiResponse.NotFound("Không tìm thấy câu hỏi.");
             var prev = q.PublishStatus.ToString();
             q.PublishStatus = ContentStatus.Unpublished;
-            q.ReviewNote = request.Reason.Trim();
-            q.ReviewedAt = now;
             unitOfWork.QuestionBankItems.Update(q);
             await LogUnpublishAsync("Question", q.Id, prev, adminUserId, request.Reason.Trim(), now, ct);
         }
@@ -496,8 +481,6 @@ public sealed class ContentModerationV2Service(
             if (p is null) return ApiResponse.NotFound("Không tìm thấy đoạn/nhóm.");
             var prev = p.PublishStatus.ToString();
             p.PublishStatus = ContentStatus.Unpublished;
-            p.ReviewNote = request.Reason.Trim();
-            p.ReviewedAt = now;
             unitOfWork.ContentPassages.Update(p);
             await LogUnpublishAsync("Passage", p.Id, prev, adminUserId, request.Reason.Trim(), now, ct);
         }

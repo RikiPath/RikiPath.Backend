@@ -47,14 +47,16 @@ namespace RikiPath.Application.Handlers
                 certSectionsByCode, ambiguousSectionCodes, certSections.ToDictionary(s => s.Id, s => s.Code),
                 certSections, openRowKeys);
 
-            // Gộp dòng theo MockTestTitle (giữ thứ tự xuất hiện). Dòng thiếu tên đề -> 1 nhóm riêng để báo lỗi.
+            // Gộp theo tên đề + mã cấp độ; cùng tên ở N5 và N4 là hai đề khác nhau.
             var groups = new List<List<ExcelRow>>();
-            var byTitle = new Dictionary<string, List<ExcelRow>>(StringComparer.Ordinal);
+            var byExam = new Dictionary<string, List<ExcelRow>>(StringComparer.Ordinal);
             foreach (var row in rows)
             {
                 var title = ImportHandlerSupport.Clean(row.Get("MockTestTitle"));
                 if (title is null) { groups.Add([row]); continue; }
-                if (!byTitle.TryGetValue(title, out var list)) { byTitle[title] = list = []; groups.Add(list); }
+                var levelCode = ImportHandlerSupport.Clean(row.Get("CertificateLevelCode"))?.ToUpperInvariant();
+                var examKey = $"{title}\u001f{levelCode}";
+                if (!byExam.TryGetValue(examKey, out var list)) { byExam[examKey] = list = []; groups.Add(list); }
                 list.Add(row);
             }
 
@@ -294,6 +296,7 @@ namespace RikiPath.Application.Handlers
                 section.Questions.Add(new MockQuestionPayloadResponse
                 {
                     SortOrder = sortOrder,
+                    GroupSortOrder = int.TryParse(row.Get("GroupSortOrder"), out var groupOrder) ? groupOrder : 0,
                     QuestionText = text ?? string.Empty,
                     QuestionType = questionType,
                     InteractionData = interactionData,
@@ -413,6 +416,7 @@ namespace RikiPath.Application.Handlers
             if (changed.Count == 0)
             {
                 diff.Action = ImportRowAction.Unchanged;
+                diff.PayloadJson = JsonSerializer.Serialize(payload);
                 return diff;
             }
 

@@ -24,6 +24,7 @@ namespace RikiPath.Infrastructure
 
         // Users
         public DbSet<UserAccount> Users { get; set; }
+        public DbSet<ContentBankItem> ContentBankItems { get; set; }
         public DbSet<LearnerFeedback> LearnerFeedbacks { get; set; }
 
         // Catalog / master data
@@ -139,7 +140,6 @@ namespace RikiPath.Infrastructure
         public DbSet<ContentAiReview> ContentAiReviews { get; set; }
         public DbSet<ContentAudioTranscription> ContentAudioTranscriptions { get; set; }
         public DbSet<ContentPassage> ContentPassages { get; set; }
-        public DbSet<QuestionBankItem> QuestionBankItems { get; set; }
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.ApplyConfiguration(new MentorWeeklyAvailabilityConfig());
@@ -156,6 +156,7 @@ namespace RikiPath.Infrastructure
 
             modelBuilder.ApplyConfiguration(new KanjiConfig());
             modelBuilder.ApplyConfiguration(new ContentApprovalRequestConfig());
+            modelBuilder.ApplyConfiguration(new ContentBankItemConfig());
             modelBuilder.ApplyConfiguration(new KanaCharacterConfig());
             modelBuilder.ApplyConfiguration(new KanaWritingPracticeCardConfig());
             modelBuilder.ApplyConfiguration(new KanaWritingPracticeHistoryConfig());
@@ -270,7 +271,6 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new ContentAiReviewConfig());
             modelBuilder.ApplyConfiguration(new ContentAudioTranscriptionConfig());
             modelBuilder.ApplyConfiguration(new ContentPassageConfig());
-            modelBuilder.ApplyConfiguration(new QuestionBankItemConfig());
             modelBuilder.ApplyConfiguration(new AdminAuditLogConfig());
             modelBuilder.ApplyConfiguration(new LearnerFeedbackConfig());
         }
