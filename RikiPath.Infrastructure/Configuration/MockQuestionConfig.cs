@@ -23,22 +23,11 @@ namespace RikiPath.Infrastructure.Configuration
             builder.Property(x => x.AiProvenanceJson).HasColumnType("jsonb");
             builder.Property(x => x.SourceType).IsRequired().HasMaxLength(40).HasDefaultValue("Manual");
             builder.Property(x => x.SourceReference).HasMaxLength(300);
-            builder.Property(x => x.RightsStatus).HasMaxLength(100);
             builder.Property(x => x.ContentFingerprint).IsRequired().HasMaxLength(64);
             builder.Property(x => x.Difficulty).HasMaxLength(30);
             builder.Property(x => x.Topic).HasMaxLength(150);
             builder.Property(x => x.MockTestSectionId).HasColumnName("PracticeTestSectionId");
             builder.Property(x => x.AudioTranscript).HasColumnType("text");
-
-            builder.HasOne(x => x.CertificateLevel)
-                .WithMany()
-                .HasForeignKey(x => x.CertificateLevelId)
-                .OnDelete(DeleteBehavior.Restrict);
-
-            builder.HasOne(x => x.LanguageSkill)
-                .WithMany()
-                .HasForeignKey(x => x.LanguageSkillId)
-                .OnDelete(DeleteBehavior.Restrict);
 
             builder.HasOne(x => x.Passage)
                 .WithMany(x => x.Questions)
@@ -50,14 +39,9 @@ namespace RikiPath.Infrastructure.Configuration
                 .HasForeignKey(x => x.MockTestSectionId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-            builder.HasOne(x => x.SourceQuestion)
-                .WithMany()
-                .HasForeignKey(x => x.SourceQuestionId)
-                .OnDelete(DeleteBehavior.SetNull);
-
             builder.HasIndex(x => x.QuestionIdentity);
             builder.HasIndex(x => x.ContentFingerprint);
-            builder.HasIndex(x => new { x.CertificateLevelId, x.LanguageSkillId, x.PublishStatus, x.IsArchivedVersion });
+            builder.HasIndex(x => new { x.MockTestSectionId, x.IsArchivedVersion });
         }
     }
 }

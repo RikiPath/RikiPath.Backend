@@ -1,4 +1,3 @@
-using RikiPath.Domain.Enums;
 
 namespace RikiPath.Domain.Entities;
 
@@ -6,26 +5,7 @@ namespace RikiPath.Domain.Entities;
 public class MockQuestion : Base
 {
     public int Id { get; set; }
-    // References the source question when a question is copied into an exam.
-    public int? SourceQuestionId { get; set; }
-    public MockQuestion? SourceQuestion { get; set; }
-
-    // Compatibility alias for existing question-bank API contracts.
-    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
-    public int? QuestionBankItemId
-    {
-        get => SourceQuestionId;
-        set => SourceQuestionId = value;
-    }
-
-    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
-    public MockQuestion? QuestionBankItem => SourceQuestion;
-
     public Guid QuestionIdentity { get; set; } = Guid.NewGuid();
-    public int CertificateLevelId { get; set; }
-    public CertificateLevel? CertificateLevel { get; set; }
-    public int LanguageSkillId { get; set; }
-    public LanguageSkill? LanguageSkill { get; set; }
     public string QuestionText { get; set; } = string.Empty;
     /// <summary>Question interaction kind, e.g. SingleChoice, MultipleChoice, Ordering, FillBlank, or ShortAnswer.</summary>
     public string QuestionType { get; set; } = "SingleChoice";
@@ -57,10 +37,8 @@ public class MockQuestion : Base
 
     public string SourceType { get; set; } = "Manual";
     public string? SourceReference { get; set; }
-    public string? RightsStatus { get; set; }
     public string? AiProvenanceJson { get; set; }
     public string ContentFingerprint { get; set; } = string.Empty;
-    public ContentStatus PublishStatus { get; set; } = ContentStatus.Draft;
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public int Version
     {
@@ -69,7 +47,6 @@ public class MockQuestion : Base
     }
     public int? ParentQuestionId { get; set; }
     public bool IsArchivedVersion { get; set; }
-    public DateTime? PublishedAt { get; set; }
     public List<MockQuestionOption>? Options { get; set; }
     public List<MockTestAnswer>? Answers { get; set; }
 }

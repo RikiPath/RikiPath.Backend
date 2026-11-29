@@ -303,7 +303,7 @@ namespace RikiPath.Application.Services
         }
 
         internal static string? ValidateMockTestPayload(string payloadJson, IReadOnlyDictionary<int, string> skillNames,
-            IReadOnlyDictionary<int, string> levelCodes)
+            IReadOnlyDictionary<int, string> levelCodes, bool requireFullCoverage = true)
         {
             MockTestImportPayloadResponse? payload;
             try
@@ -332,7 +332,11 @@ namespace RikiPath.Application.Services
                 var type = JlptMockQuestionFormats.NormalizeQuestionType(question.QuestionType);
                 if (type is null) return $"QuestionType '{question.QuestionType}' không được hỗ trợ.";
                 var skill = skillNames.GetValueOrDefault(section.LanguageSkillId) ?? section.LanguageSkillName;
-                var audioError = ImportHandlerSupport.ValidateMockListeningAudio(type, question.AudioUrl,
+                var passageAudio = question.PassageCode is { Length: > 0 }
+                    ? section.Passages.FirstOrDefault(passage => passage.PassageCode.Equals(
+                        question.PassageCode, StringComparison.OrdinalIgnoreCase))?.AudioUrl
+                    : null;
+                var audioError = ImportHandlerSupport.ValidateMockListeningAudio(type, question.AudioUrl ?? passageAudio,
                     skill, section.Title, section.CertificateSectionCode);
                 if (audioError is not null)
                     return $"Phần '{section.Title}', câu số {question.SortOrder}: {audioError}";
@@ -360,7 +364,9 @@ namespace RikiPath.Application.Services
                     return $"Phần '{section.Title}', câu số {question.SortOrder}: {formatError}";
             }
             }
-            return ImportHandlerSupport.ValidateMockTestCoverage(levelCode, payload.Sections, skillNames);
+            return requireFullCoverage
+                ? ImportHandlerSupport.ValidateMockTestCoverage(levelCode, payload.Sections, skillNames)
+                : null;
         }
     }
 }

@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using RikiPath.Domain.Enums;
 
 namespace RikiPath.Domain.Entities
 {
@@ -32,11 +31,9 @@ namespace RikiPath.Domain.Entities
         public int? MockTestSectionId { get; set; }
         public MockTestSection? MockTestSection { get; set; }
 
-        public ContentStatus PublishStatus { get; set; } = ContentStatus.Draft;
         public int Version { get; set; } = 1;
         public int? ParentPassageId { get; set; }
         public bool IsArchivedVersion { get; set; }
-        public DateTime? PublishedAt { get; set; }
 
         public List<MockQuestion>? Questions { get; set; }
     }
