@@ -32,6 +32,8 @@ public sealed class CohortComplaint
     public const string UnderReview = "UnderReview";
     public const string Resolved = "Resolved";
     public const string Rejected = "Rejected";
+    public const string NeedsInformation = "NeedsInformation";
+    public const string Withdrawn = "Withdrawn";
 
     public int Id { get; set; }
     public int CourseId { get; set; }
@@ -44,6 +46,12 @@ public sealed class CohortComplaint
     public UserAccount? Mentor { get; set; }
     public string Category { get; set; } = CategoryOther;
     public string Message { get; set; } = "";
+    public string? Title { get; set; }
+    public int? CourseSessionId { get; set; }
+    public StudyCourseSession? CourseSession { get; set; }
+    public string? MentorDisclosure { get; set; }
+    public DateTime? MentorAccessGrantedAtUtc { get; set; }
+    public bool MentorEvidenceAllowed { get; set; }
     public string? EvidenceUrl { get; set; }
     public bool RefundReviewRequested { get; set; }
     public string Status { get; set; } = Open;
@@ -61,6 +69,7 @@ public sealed class CohortComplaint
 // Lịch sử bất biến của khiếu nại khóa học (append-only).
 public sealed class CohortComplaintEvent
 {
+    public string? EvidenceUrl { get; set; }
     public int Id { get; set; }
     public int ComplaintId { get; set; }
     public CohortComplaint Complaint { get; set; } = null!;

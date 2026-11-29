@@ -138,8 +138,16 @@ public sealed partial class HomeworkService(
         var hasDeliveredSession = activeEnrollments
             .SelectMany(e => e.Sessions)
             .Any(s => s.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed");
-        if (!hasDeliveredSession && firstValidSessionStartUtc > DateTime.UtcNow)
-            return ApiResponse<List<int>>.Fail("Chưa thể phát hành bài tập trước khi buổi học đầu tiên của lớp bắt đầu.", HttpStatusCode.Conflict);
+        var enrollmentCutoffUtc = cohort.EnrollmentClosesAtUtc.HasValue
+            ? BusinessDateHelper.EnsureUtc(cohort.EnrollmentClosesAtUtc.Value)
+            : firstValidSessionStartUtc;
+        if (!hasDeliveredSession
+            && !cohort.EnrollmentClosedAtUtc.HasValue
+            && enrollmentCutoffUtc > DateTime.UtcNow
+            && firstValidSessionStartUtc > DateTime.UtcNow)
+        {
+            return ApiResponse<List<int>>.Fail("Lớp học chưa mở; chưa thể giao bài tập.", HttpStatusCode.Conflict);
+        }
 
         List<(int LearnerId, int CourseId)> recipients;
         string scope;

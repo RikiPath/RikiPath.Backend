@@ -85,7 +85,8 @@ namespace RikiPath.Application.Responses.MockTests
         MockAttemptScoringSummary? Scoring = null,
         string AttemptKind = "MockTest",
         string? AssessedJlptLevelName = null,
-        string? RecommendedTargetJlptLevelName = null);
+        string? RecommendedTargetJlptLevelName = null,
+        bool HasSkillBreakdown = true);
 
     public sealed record ExamHistoryStatsResponse(
         int TotalAttempts,

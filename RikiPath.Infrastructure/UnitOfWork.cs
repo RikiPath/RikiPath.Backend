@@ -20,6 +20,7 @@ namespace RikiPath.Infrastructure
         public IGenericRepository<CohortScheduleRequest> CohortScheduleRequests { get; }
         public IGenericRepository<CohortMentorReview> CohortMentorReviews { get; }
         public IGenericRepository<CohortComplaint> CohortComplaints { get; }
+        public IGenericRepository<CohortLearningFeedback> CohortLearningFeedback { get; }
         public IGenericRepository<JlptExamSchedule> JlptExamSchedules { get; }
         public IGenericRepository<AdminAuditLog> AdminAuditLogs { get; }
 
@@ -125,6 +126,7 @@ namespace RikiPath.Infrastructure
             CohortScheduleRequests = new GenericRepository<CohortScheduleRequest>(_context);
             CohortMentorReviews = new GenericRepository<CohortMentorReview>(_context);
             CohortComplaints = new GenericRepository<CohortComplaint>(_context);
+            CohortLearningFeedback = new GenericRepository<CohortLearningFeedback>(_context);
             JlptExamSchedules = new GenericRepository<JlptExamSchedule>(_context);
             AdminAuditLogs = new GenericRepository<AdminAuditLog>(_context);
 

@@ -1,6 +1,17 @@
 # RikiPath.Backend — EF Core Migration & Database Safety Standards
 
-Canonical operational rules for schema changes, EF Core migrations, QA verification, and shared database reconciliation across all `RikiPath.Backend` branches.
+## Class lifecycle with direct transitions
+
+Scheduled dates remain planning and conflict-check inputs. Authorized Mentors can close enrollment after at least one confirmed enrollment, start the next valid session, mark attendance, and end it without waiting for scheduled time. No mode flag, environment switch or special time control is used. PayOS verification and financial expiry remain unchanged. Existing automatic enrollment-deadline processing remains active.
+
+Legacy minimum-enrollment/preparation fields remain in stored policy revisions for compatibility but are no longer operational timing gates or editable controls. Effective proposal preview values are zero; checkout hold minutes and all financial policy fields remain active.
+
+- Mentor endpoints: POST `/api/study-courses/cohorts/{cohortId}/close-enrollment`, POST `/api/study-courses/cohorts/{cohortId}/sessions/{sessionId}/start` and `/end`. Session IDs come from the cohort API, not individual learner attendance IDs. Capabilities in the API drive Web controls. Ownership, class/schedule locks, sequence, one live session per Mentor and outbox idempotency are enforced.
+- Migration `20261129090000_PersistClassSessionLifecycle` adds nullable `Status`, `ActualStartedAtUtc`, `ActualEndedAtUtc` to `StudyCohortSessions`; existing scheduled dates and relationships are preserved. Completed backfill requires final attendance for every current confirmed enrollment. Cancelled cohorts backfill remaining sessions as Cancelled. Ambiguous, partially attended or rescheduled legacy histories retain null; actual timestamps are never invented. Review unresolved history individually before advancing past those sessions. New sessions start as Scheduled.
+- When the Mentor explicitly ends the final required valid session, the class lock protects automatic class/enrollment completion and review eligibility. All required sessions and roster attendance must be completed; no Admin confirmation, homework completion, feedback, review or complaint is required. No background time-skip operation writes attendance or completes classes.
+- Direct attendance does not require Meeting joins. A started class session permits early room access, direct attendance and homework. Absent and ExcusedAbsent are valid final attendance; no attendance/grade is generated automatically. Homework due dates and submission policies remain independent.
+- Before release, verify build/analyzers and offline model parity; rehearse this migration on clean and representative isolated QA databases with a verified backup. No migration is applied by startup. Server migration, restart and deployment each require separate approval. Export lifecycle evidence before any approved rollback because Down removes the new fields.
+- The operator will review each Stage through the UI after deployment. Full automated end-to-end acceptance is not a prerequisite for this handoff. Migration rehearsal already succeeded on a clean isolated database (25 migrations, including idempotent replay) and a restored local-data clone (76 to 77 history rows); existing class, enrollment, schedule and attendance fingerprints were preserved. The clone's 22 unresolved historical sessions retained null lifecycle status and actual timestamps. Server identity/history and backup/restore still require preflight before an approved server migration.
 
 ## Core Safety Rules
 
@@ -49,3 +60,13 @@ Canonical operational rules for schema changes, EF Core migrations, QA verificat
   See [`Docs/MigrationReleaseReadiness.md`](Docs/MigrationReleaseReadiness.md).
 - **Security, Code Quality, CI/CD & Branch Protection Standards:**
   See [`Docs/BACKEND_SECURITY_AND_ENGINEERING_STANDARDS.md`](Docs/BACKEND_SECURITY_AND_ENGINEERING_STANDARDS.md).
+
+## Feedback, official reviews and complaints
+
+- Private learning feedback uses `CohortLearningFeedback`; the existing star-based content feedback cannot represent this workflow. Only its learner and the current class Mentor can read it or download private evidence. New feedback closes after completion; history and pending replies remain available.
+- Official class ratings require a completed, paid/partially-refunded enrollment and class, and existing attendance eligibility. Creation locks the enrollment and permits one review per enrollment. Historical rows are retained; only one eligible visible row per enrollment contributes to aggregates. Existing public-comment moderation policy is preserved.
+- Complaints reuse `CohortComplaints` and append-only events. Admin explicitly grants a redacted Mentor prompt and optional access to the original evidence. Supplements remain private to the learner and Admin. No grant is backfilled for historical complaints. `NeedsInformation` and `Withdrawn` extend existing statuses without rewriting history.
+- Enrollment/payment support is available from My Courses before the class workspace opens, including payments under review. It does not grant class access or reconcile/approve payment.
+- Migration `20261129110000_AddLearningFeedbackAndComplaintWorkflow` depends on the existing chain including `20261129090000_PersistClassSessionLifecycle`. It adds a separate feedback table and nullable complaint metadata; existing rows, subscriptions, attendance and ratings are retained. Down refuses rollback if new workflow data exists.
+- This change was reviewed statically only at the user's instruction: no build, lint, typecheck, tests, migration generation/apply, runtime API or database checks. The designer/snapshot were prepared in source and are not a verified EF-generated artifact. Do not deploy or commit migrations until build/analyzers, model-drift, migration source review, clean and populated isolated QA rehearsals pass.
+- Deployment preflight must identify the target and migration history, verify a database plus private-evidence backup/restore, inspect pending DDL and confirm branch parity. Apply only through the separately approved deployment process. After deployment manually verify each role's ownership, duplicate requests, scoped evidence, notification delivery, terminal complaints and final-session completion. Prefer a forward correction; do not downgrade to an old app unable to understand new statuses or manually edit migration history.
