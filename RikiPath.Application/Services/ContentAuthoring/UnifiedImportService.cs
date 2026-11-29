@@ -191,7 +191,6 @@ public sealed partial class UnifiedImportService(
                 }
 
                 var entity = QuestionBankService.BuildPassageEntity(pDto, pVal.ContentFingerprint, actorUserId);
-                entity.SourceType = NormalizeSourceType(request.SourceFormat);
                 entity.PublishStatus = ContentStatus.Draft;
                 await unitOfWork.ContentPassages.AddAsync(entity, token);
                 await unitOfWork.SaveChangesAsync(token);
@@ -212,11 +211,9 @@ public sealed partial class UnifiedImportService(
                     Status = ContentApprovalStatus.Draft,
                     SubmittedByUserId = actorUserId,
                     SubmittedAt = now,
-                    SourceType = entity.SourceType,
                     SourceReference = entity.SourceReference,
-                    RightsStatus = entity.RightsStatus,
-                    CertificateLevelId = entity.CertificateLevelId,
-                    LanguageSkillId = entity.LanguageSkillId,
+                    CertificateLevelId = pDto.CertificateLevelId,
+                    LanguageSkillId = pDto.LanguageSkillId,
                     IdempotencyKey = !idempotencyApplied && !string.IsNullOrWhiteSpace(request.IdempotencyKey) ? request.IdempotencyKey.Trim() : null,
                 };
                 idempotencyApplied = true;
@@ -252,9 +249,11 @@ public sealed partial class UnifiedImportService(
                         qDto.Passage.SkillName = qDto.SkillName;
                         var pVal = CanonicalQuestionValidator.ValidatePassage(qDto.Passage, false);
                         linkedPassage = QuestionBankService.BuildPassageEntity(qDto.Passage, pVal.ContentFingerprint, actorUserId);
-                        linkedPassage.SourceType = NormalizeSourceType(request.SourceFormat);
                         await unitOfWork.ContentPassages.AddAsync(linkedPassage, token);
                         await unitOfWork.SaveChangesAsync(token);
+                        await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.Passage,
+                            $"passage:{linkedPassage.Id}", linkedPassage.Id,
+                            JsonSerializer.Serialize(qDto.Passage, JsonOpts), ContentApprovalStatus.Draft, token);
                         passageByCode[key] = linkedPassage;
                         result.PassagesDrafted++;
                     }
@@ -281,12 +280,14 @@ public sealed partial class UnifiedImportService(
                     QuestionIdentity = Guid.NewGuid(),
                     Version = 1,
                     PublishStatus = ContentStatus.Draft,
-                    AuthorUserId = actorUserId,
                 };
                 qDto.SourceType = NormalizeSourceType(request.SourceFormat);
                 QuestionBankService.ApplyQuestionDtoToEntity(qEntity, qDto, qVal.ContentFingerprint, passageId);
                 await unitOfWork.QuestionBankItems.AddAsync(qEntity, token);
                 await unitOfWork.SaveChangesAsync(token);
+                await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank,
+                    $"question:{qEntity.Id}", qEntity.Id,
+                    JsonSerializer.Serialize(qDto, JsonOpts), ContentApprovalStatus.Draft, token);
 
                 createdQuestions.Add((qEntity, qDto, qDto.GroupSortOrder > 0 ? qDto.GroupSortOrder : rowOrder));
 
@@ -339,10 +340,8 @@ public sealed partial class UnifiedImportService(
                     PublishStatus = ContentStatus.Draft,
                     Version = Math.Max(1, bp.Version),
                     IsManagedWorkflow = true,
-                    AuthorUserId = actorUserId,
                     SourceType = NormalizeSourceType(request.SourceFormat),
                     SourceReference = bp.SourceReference?.Trim(),
-                    RightsStatus = bp.RightsStatus?.Trim(),
                     IncludedSkillsJson = bp.IncludedSkills.Count > 0 ? JsonSerializer.Serialize(bp.IncludedSkills, JsonOpts) : null,
                     BlueprintPolicyJson = JsonSerializer.Serialize(new
                     {
@@ -410,6 +409,10 @@ public sealed partial class UnifiedImportService(
 
                 await unitOfWork.MockTests.AddAsync(mockTest, token);
                 await unitOfWork.SaveChangesAsync(token);
+                await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId,
+                    examKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet,
+                    $"exam:{mockTest.Id}", mockTest.Id,
+                    JsonSerializer.Serialize(bp, JsonOpts), ContentApprovalStatus.Draft, token);
                 result.ExamDraftId = mockTest.Id;
 
                 var examApproval = new ContentApprovalRequest
@@ -427,7 +430,6 @@ public sealed partial class UnifiedImportService(
                     SubmittedAt = now,
                     SourceType = mockTest.SourceType ?? "Import",
                     SourceReference = mockTest.SourceReference,
-                    RightsStatus = mockTest.RightsStatus,
                     CertificateLevelId = mockTest.CertificateLevelId,
                     IdempotencyKey = !idempotencyApplied && !string.IsNullOrWhiteSpace(request.IdempotencyKey) ? request.IdempotencyKey.Trim() : null,
                 };

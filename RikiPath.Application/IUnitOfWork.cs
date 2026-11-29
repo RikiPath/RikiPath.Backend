@@ -91,10 +91,12 @@ namespace RikiPath.Application
         void AddMentorOutboxEvent(MentorOutboxEvent outboxEvent);
 
         IContentApprovalRequestRepository ContentApprovalRequests { get; }
+        IGenericRepository<ContentBankItem> ContentBankItems { get; }
 
         IContentAiReviewRepository ContentAiReviews { get; }
         IGenericRepository<ContentPassage> ContentPassages { get; }
-        IGenericRepository<QuestionBankItem> QuestionBankItems { get; }
+        // Compatibility name during the QuestionBankItem -> MockQuestion migration.
+        IGenericRepository<MockQuestion> QuestionBankItems { get; }
         IStudyCourseRepository StudyCourses { get; }
         IGenericRepository<StudyCoursePlan> StudyCoursePlans { get; }
         IGenericRepository<StudyCohort> StudyCohorts { get; }

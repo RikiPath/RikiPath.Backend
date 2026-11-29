@@ -29,6 +29,7 @@ public sealed class QuestionBankService(
             .Include(q => q.LanguageSkill)
             .Include(q => q.Passage)
             .Where(q => !q.IsDeleted);
+        var ownedQuestionIds = ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.QuestionBank);
 
         if (!filter.IncludeArchived)
             query = query.Where(q => !q.IsArchivedVersion);
@@ -36,12 +37,12 @@ public sealed class QuestionBankService(
         if (!isAdmin)
         {
             query = filter.OnlyMine
-                ? query.Where(q => q.AuthorUserId == actorUserId)
-                : query.Where(q => q.PublishStatus == ContentStatus.Published || q.AuthorUserId == actorUserId);
+                ? query.Where(q => ownedQuestionIds.Contains(q.Id))
+                : query.Where(q => q.PublishStatus == ContentStatus.Published || ownedQuestionIds.Contains(q.Id));
         }
         else if (filter.OnlyMine)
         {
-            query = query.Where(q => q.AuthorUserId == actorUserId);
+            query = query.Where(q => ownedQuestionIds.Contains(q.Id));
         }
 
         if (filter.CertificateLevelId.HasValue)
@@ -82,7 +83,9 @@ public sealed class QuestionBankService(
             .Take(pageSize)
             .ToListAsync(ct);
 
-        var mapped = items.Select(i => MapToDto(i, includeTranscript: isAdmin || i.AuthorUserId == actorUserId)).ToList();
+        var itemIds = items.Select(item => item.Id).ToArray();
+        var ownedIds = (await ownedQuestionIds.Where(id => itemIds.Contains(id)).ToListAsync(ct)).ToHashSet();
+        var mapped = items.Select(i => MapToDto(i, includeTranscript: isAdmin || ownedIds.Contains(i.Id))).ToList();
         return ApiResponse<PagedResult<CanonicalQuestionDto>>.Success(new PagedResult<CanonicalQuestionDto>
         {
             Page = page,
@@ -105,11 +108,21 @@ public sealed class QuestionBankService(
         if (item is null)
             return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy câu hỏi.");
 
-        var isOwner = item.AuthorUserId == actorUserId;
+        var isOwner = await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank, item.Id, ct);
         if (!isAdmin && !isOwner && item.PublishStatus != ContentStatus.Published)
             return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn không có quyền xem câu hỏi chưa xuất bản này.");
 
-        return ApiResponse<CanonicalQuestionDto>.Success(MapToDto(item, includeTranscript: isAdmin || isOwner));
+        var dto = MapToDto(item, includeTranscript: isAdmin || isOwner);
+        var review = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+            .Where(request => !request.IsDeleted && request.EntityType == ImportEntityType.QuestionBank &&
+                request.TargetEntityId == item.Id)
+            .OrderByDescending(request => request.Id)
+            .Select(request => new { request.ReviewNote, request.ReviewedByName, request.ReviewedAt })
+            .FirstOrDefaultAsync(ct);
+        dto.ReviewNote = review?.ReviewNote;
+        dto.ReviewedByName = review?.ReviewedByName;
+        dto.ReviewedAt = review?.ReviewedAt;
+        return ApiResponse<CanonicalQuestionDto>.Success(dto);
     }
 
     public async Task<ApiResponse<CanonicalQuestionDto>> SaveDraftAsync(
@@ -134,6 +147,9 @@ public sealed class QuestionBankService(
                 .FirstOrDefaultAsync(p => p.Id == request.PassageId.Value && !p.IsDeleted, ct);
             if (passage is null)
                 return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy đoạn đọc/nhóm nghe liên kết.");
+            if (passage.PublishStatus != ContentStatus.Published &&
+                !await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.Passage, passage.Id, ct))
+                return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn không có quyền dùng passage chưa xuất bản này.");
         }
         else if (request.Passage is not null && (!string.IsNullOrWhiteSpace(request.Passage.Title) || !string.IsNullOrWhiteSpace(request.Passage.PassageText)))
         {
@@ -148,6 +164,10 @@ public sealed class QuestionBankService(
             passage = BuildPassageEntity(request.Passage, pVal.ContentFingerprint, actorUserId);
             await unitOfWork.ContentPassages.AddAsync(passage, ct);
             await unitOfWork.SaveChangesAsync(ct);
+            await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.Passage,
+                $"passage:{passage.Id}", passage.Id, JsonSerializer.Serialize(request.Passage, JsonOpts),
+                ContentApprovalStatus.Draft, ct);
+            await unitOfWork.SaveChangesAsync(ct);
         }
 
         QuestionBankItem entity;
@@ -157,7 +177,7 @@ public sealed class QuestionBankService(
                 .FirstOrDefaultAsync(q => q.Id == request.Id.Value && !q.IsDeleted, ct);
             if (existing is null)
                 return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy câu hỏi cần cập nhật.");
-            if (existing.AuthorUserId.HasValue && existing.AuthorUserId != actorUserId)
+            if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank, existing.Id, ct))
                 return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn không thể chỉnh sửa câu hỏi của tác giả khác.");
             if (existing.PublishStatus == ContentStatus.Published)
                 return ApiResponse<CanonicalQuestionDto>.Conflict(
@@ -179,13 +199,15 @@ public sealed class QuestionBankService(
                 QuestionIdentity = Guid.NewGuid(),
                 Version = 1,
                 PublishStatus = ContentStatus.Draft,
-                AuthorUserId = actorUserId,
             };
             ApplyQuestionDtoToEntity(entity, request, validation.ContentFingerprint, passage?.Id);
             AppendHistory(entity, "CreateDraft", null, ContentStatus.Draft.ToString(), actorUserId, "Author", null, false);
             await unitOfWork.QuestionBankItems.AddAsync(entity, ct);
         }
 
+        await unitOfWork.SaveChangesAsync(ct);
+        await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank,
+            $"question:{entity.Id}", entity.Id, JsonSerializer.Serialize(request, JsonOpts), ContentApprovalStatus.Draft, ct);
         await unitOfWork.SaveChangesAsync(ct);
         return await GetDetailAsync(entity.Id, actorUserId, isAdmin: false, ct);
     }
@@ -225,12 +247,14 @@ public sealed class QuestionBankService(
             Version = maxVersion + 1,
             ParentQuestionId = source.Id,
             PublishStatus = ContentStatus.Draft,
-            AuthorUserId = actorUserId,
         };
         ApplyQuestionDtoToEntity(newVersion, clonedDto, validation.ContentFingerprint, clonedDto.PassageId ?? source.PassageId);
         AppendHistory(newVersion, "CreateVersion", source.PublishStatus.ToString(), ContentStatus.Draft.ToString(), actorUserId, "Author", $"Phiên bản mới từ v{source.Version}", false);
 
         await unitOfWork.QuestionBankItems.AddAsync(newVersion, ct);
+        await unitOfWork.SaveChangesAsync(ct);
+        await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank,
+            $"question:{newVersion.Id}", newVersion.Id, JsonSerializer.Serialize(clonedDto, JsonOpts), ContentApprovalStatus.Draft, ct);
         await unitOfWork.SaveChangesAsync(ct);
         return await GetDetailAsync(newVersion.Id, actorUserId, isAdmin: false, ct);
     }
@@ -245,7 +269,7 @@ public sealed class QuestionBankService(
             .FirstOrDefaultAsync(q => q.Id == id && !q.IsDeleted, ct);
         if (item is null)
             return ApiResponse<CanonicalQuestionDto>.NotFound("Không tìm thấy câu hỏi.");
-        if (item.AuthorUserId.HasValue && item.AuthorUserId != actorUserId)
+        if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank, item.Id, ct))
             return ApiResponse<CanonicalQuestionDto>.Forbidden("Bạn chỉ có thể gửi duyệt câu hỏi của chính mình.");
         if (item.PublishStatus == ContentStatus.Published)
             return ApiResponse<CanonicalQuestionDto>.Conflict("Câu hỏi này đã được xuất bản.");
@@ -260,7 +284,7 @@ public sealed class QuestionBankService(
 
         var prev = item.PublishStatus.ToString();
         item.PublishStatus = ContentStatus.PendingReview;
-        item.SubmittedAt = DateTime.UtcNow;
+        var submittedAt = DateTime.UtcNow;
         AppendHistory(item, "Submit", prev, ContentStatus.PendingReview.ToString(), actorUserId, "Author", null, false);
 
         var approval = new ContentApprovalRequest
@@ -275,7 +299,7 @@ public sealed class QuestionBankService(
             SourceFileName = item.SourceType == "Manual" ? "Manual Question Editor" : item.SourceType,
             Status = ContentApprovalStatus.PendingReview,
             SubmittedByUserId = actorUserId,
-            SubmittedAt = item.SubmittedAt.Value,
+            SubmittedAt = submittedAt,
             SourceType = item.SourceType,
             SourceReference = item.SourceReference,
             RightsStatus = item.RightsStatus,
@@ -286,6 +310,14 @@ public sealed class QuestionBankService(
         };
 
         await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
+        var bankItem = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(entry =>
+            !entry.IsDeleted && entry.OwnerUserId == actorUserId && entry.EntityType == ImportEntityType.QuestionBank &&
+            entry.TargetEntityId == item.Id, ct);
+        if (bankItem is not null)
+        {
+            bankItem.Status = ContentApprovalStatus.PendingReview;
+            bankItem.LatestBatchId = approval.BatchId;
+        }
         await unitOfWork.SaveChangesAsync(ct);
         if (sidebarNotifier is not null)
         {
@@ -302,12 +334,16 @@ public sealed class QuestionBankService(
             .FirstOrDefaultAsync(q => q.Id == id && !q.IsDeleted, ct);
         if (item is null)
             return ApiResponse.NotFound("Không tìm thấy câu hỏi.");
-        if (!isAdmin && item.AuthorUserId != actorUserId)
+        if (!isAdmin && !await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank, item.Id, ct))
             return ApiResponse.Forbidden("Không có quyền xóa câu hỏi này.");
         if (item.PublishStatus == ContentStatus.Published)
             return ApiResponse.Conflict("Không thể xóa câu hỏi đã xuất bản. Quản trị viên có thể chuyển sang trạng thái Ngừng xuất bản.");
 
         item.IsDeleted = true;
+        var bank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(entry => !entry.IsDeleted &&
+            entry.OwnerUserId == actorUserId && entry.EntityType == ImportEntityType.QuestionBank &&
+            entry.TargetEntityId == item.Id, ct);
+        if (bank is not null) bank.IsDeleted = true;
         unitOfWork.QuestionBankItems.Update(item);
         await unitOfWork.SaveChangesAsync(ct);
         return ApiResponse.Success();
@@ -383,27 +419,33 @@ public sealed class QuestionBankService(
     {
         var query = unitOfWork.ContentPassages.Query()
             .AsNoTracking()
-            .Include(p => p.CertificateLevel)
-            .Include(p => p.LanguageSkill)
+            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
+                .ThenInclude(q => q.CertificateLevel)
+            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
+                .ThenInclude(q => q.LanguageSkill)
             .Where(p => !p.IsDeleted && !p.IsArchivedVersion);
 
         if (!isAdmin)
-            query = query.Where(p => p.PublishStatus == ContentStatus.Published || p.AuthorUserId == actorUserId);
+            query = query.Where(p => p.PublishStatus == ContentStatus.Published ||
+                ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.Passage).Contains(p.Id));
         if (levelId.HasValue)
-            query = query.Where(p => p.CertificateLevelId == levelId.Value);
+            query = query.Where(p => p.Questions!.Any(q => !q.IsDeleted && q.CertificateLevelId == levelId.Value));
         if (skillId.HasValue)
-            query = query.Where(p => p.LanguageSkillId == skillId.Value);
+            query = query.Where(p => p.Questions!.Any(q => !q.IsDeleted && q.LanguageSkillId == skillId.Value));
         if (status.HasValue)
             query = query.Where(p => p.PublishStatus == status.Value);
         if (!string.IsNullOrWhiteSpace(keyword))
         {
             var kw = keyword.Trim().ToLower();
-            query = query.Where(p => p.Title.ToLower().Contains(kw) || (p.Topic != null && p.Topic.ToLower().Contains(kw)));
+            query = query.Where(p => p.Title.ToLower().Contains(kw));
         }
 
         var rows = await query.OrderByDescending(p => p.ModifiedDate ?? p.CreatedDate).Take(100).ToListAsync(ct);
+        var passageIds = rows.Select(row => row.Id).ToArray();
+        var ownedPassageIds = (await ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.Passage)
+            .Where(id => passageIds.Contains(id)).ToListAsync(ct)).ToHashSet();
         return ApiResponse<List<CanonicalPassageDto>>.Success(rows
-            .Select(p => MapPassageToDto(p, isAdmin || p.AuthorUserId == actorUserId))
+            .Select(p => MapPassageToDto(p, isAdmin || ownedPassageIds.Contains(p.Id)))
             .ToList());
     }
 
@@ -412,8 +454,6 @@ public sealed class QuestionBankService(
     {
         var passage = await unitOfWork.ContentPassages.Query()
             .AsNoTracking()
-            .Include(p => p.CertificateLevel)
-            .Include(p => p.LanguageSkill)
             .Include(p => p.Questions!.Where(q => !q.IsDeleted))
                 .ThenInclude(q => q.CertificateLevel)
             .Include(p => p.Questions!.Where(q => !q.IsDeleted))
@@ -423,7 +463,7 @@ public sealed class QuestionBankService(
         if (passage is null)
             return ApiResponse<CanonicalPassageWithQuestionsDto>.NotFound("Không tìm thấy đoạn đọc hoặc nhóm nghe.");
 
-        var isOwner = passage.AuthorUserId == actorUserId;
+        var isOwner = await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.Passage, passage.Id, ct);
         if (!isAdmin && !isOwner && passage.PublishStatus != ContentStatus.Published)
             return ApiResponse<CanonicalPassageWithQuestionsDto>.Forbidden("Không có quyền truy cập nội dung chưa xuất bản.");
 
@@ -473,6 +513,10 @@ public sealed class QuestionBankService(
         }
 
         ContentPassage passageEntity = null!;
+        if (request.Passage.Id is > 0 &&
+            !await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.Passage,
+                request.Passage.Id.Value, ct))
+            return ApiResponse<CanonicalPassageWithQuestionsDto>.Forbidden("Bạn không thể chỉnh sửa nhóm câu hỏi của tác giả khác.");
         await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
             if (request.Passage.Id is > 0)
@@ -520,7 +564,6 @@ public sealed class QuestionBankService(
                         QuestionIdentity = Guid.NewGuid(),
                         Version = 1,
                         PublishStatus = ContentStatus.Draft,
-                        AuthorUserId = actorUserId,
                     };
                     ApplyQuestionDtoToEntity(qEntity, qDto, qVal.ContentFingerprint, passageEntity.Id);
                     qEntity.GroupSortOrder = i + 1;
@@ -536,6 +579,16 @@ public sealed class QuestionBankService(
             }
 
             await unitOfWork.SaveChangesAsync(token);
+            await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.Passage,
+                $"passage:{passageEntity.Id}", passageEntity.Id,
+                JsonSerializer.Serialize(request, JsonOpts), ContentApprovalStatus.Draft, token);
+            var activeChildren = await unitOfWork.QuestionBankItems.Query()
+                .Where(q => q.PassageId == passageEntity.Id && !q.IsDeleted).ToListAsync(token);
+            foreach (var child in activeChildren)
+                await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank,
+                    $"question:{child.Id}", child.Id, JsonSerializer.Serialize(new { child.Id, child.QuestionText }, JsonOpts),
+                    ContentApprovalStatus.Draft, token);
+            await unitOfWork.SaveChangesAsync(token);
         }, ct);
 
         return await GetPassageGroupDetailAsync(passageEntity.Id, actorUserId, isAdmin: false, ct);
@@ -545,13 +598,14 @@ public sealed class QuestionBankService(
         int passageId, int actorUserId, CancellationToken ct)
     {
         var passage = await unitOfWork.ContentPassages.Query()
-            .Include(p => p.CertificateLevel)
-            .Include(p => p.LanguageSkill)
             .Include(p => p.Questions!.Where(q => !q.IsDeleted))
+                .ThenInclude(q => q.CertificateLevel)
+            .Include(p => p.Questions!.Where(q => !q.IsDeleted))
+                .ThenInclude(q => q.LanguageSkill)
             .FirstOrDefaultAsync(p => p.Id == passageId && !p.IsDeleted, ct);
         if (passage is null)
             return ApiResponse<CanonicalPassageWithQuestionsDto>.NotFound("Không tìm thấy nhóm/đoạn.");
-        if (passage.AuthorUserId.HasValue && passage.AuthorUserId != actorUserId)
+        if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.Passage, passage.Id, ct))
             return ApiResponse<CanonicalPassageWithQuestionsDto>.Forbidden("Chỉ tác giả sở hữu mới có thể gửi duyệt.");
 
         var passageDto = MapPassageToDto(passage, includeTranscript: true);
@@ -567,8 +621,6 @@ public sealed class QuestionBankService(
         var mappedQuestions = new List<CanonicalQuestionDto>();
         foreach (var child in childQuestions)
         {
-            child.CertificateLevel = passage.CertificateLevel;
-            child.LanguageSkill = passage.LanguageSkill;
             child.Passage = passage;
             var qDto = MapToDto(child, includeTranscript: true);
             var qVal = CanonicalQuestionValidator.ValidateQuestion(qDto, forSubmitOrPublish: true, allowed);
@@ -579,11 +631,9 @@ public sealed class QuestionBankService(
 
         var now = DateTime.UtcNow;
         passage.PublishStatus = ContentStatus.PendingReview;
-        passage.SubmittedAt = now;
         foreach (var child in childQuestions)
         {
             child.PublishStatus = ContentStatus.PendingReview;
-            child.SubmittedAt = now;
         }
 
         var payload = new CanonicalPassageWithQuestionsDto
@@ -602,19 +652,35 @@ public sealed class QuestionBankService(
             RowKey = $"{passageDto.CertificateLevelCode} · {passageDto.SkillName} · {passage.Title}",
             PayloadJson = JsonSerializer.Serialize(payload, JsonOpts),
             SourceRowNumber = 1,
-            SourceFileName = passage.SourceType == "Manual" ? "Manual Group Editor" : passage.SourceType,
             Status = ContentApprovalStatus.PendingReview,
             SubmittedByUserId = actorUserId,
             SubmittedAt = now,
-            SourceType = passage.SourceType,
             SourceReference = passage.SourceReference,
-            RightsStatus = passage.RightsStatus,
-            CertificateLevelId = passage.CertificateLevelId,
-            LanguageSkillId = passage.LanguageSkillId,
+            CertificateLevelId = passageDto.CertificateLevelId,
+            LanguageSkillId = passageDto.LanguageSkillId,
             AiProvenanceJson = passage.AiProvenanceJson,
         };
 
         await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
+        var passageBank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(entry => !entry.IsDeleted &&
+            entry.OwnerUserId == actorUserId && entry.EntityType == ImportEntityType.Passage &&
+            entry.TargetEntityId == passage.Id, ct);
+        if (passageBank is not null)
+        {
+            passageBank.Status = ContentApprovalStatus.PendingReview;
+            passageBank.LatestBatchId = approval.BatchId;
+        }
+        var childIds = childQuestions.Select(child => child.Id).ToArray();
+        var childBankItems = await unitOfWork.ContentBankItems.Query()
+            .Where(entry => !entry.IsDeleted && entry.OwnerUserId == actorUserId &&
+                entry.EntityType == ImportEntityType.QuestionBank && entry.TargetEntityId.HasValue &&
+                childIds.Contains(entry.TargetEntityId.Value))
+            .ToListAsync(ct);
+        foreach (var childBankItem in childBankItems)
+        {
+            childBankItem.Status = ContentApprovalStatus.PendingReview;
+            childBankItem.LatestBatchId = approval.BatchId;
+        }
         await unitOfWork.SaveChangesAsync(ct);
         if (sidebarNotifier is not null)
         {
@@ -655,7 +721,6 @@ public sealed class QuestionBankService(
             SkillMetadata = meta,
             Options = options,
             AudioUrl = e.AudioUrl ?? e.Passage?.AudioUrl,
-            AudioDurationSeconds = e.AudioDurationSeconds ?? e.Passage?.AudioDurationSeconds,
             AudioTranscript = includeTranscript ? (e.AudioTranscript ?? e.Passage?.AudioTranscript) : null,
             PlaybackPolicy = playback ?? DeserializeOrDefault<ListeningPlaybackPolicyDto>(e.Passage?.PlaybackPolicyJson),
             ImageUrl = e.ImageUrl ?? e.Passage?.ImageUrl,
@@ -669,9 +734,6 @@ public sealed class QuestionBankService(
             AiProvenance = aiProv,
             PublishStatus = e.PublishStatus,
             ContentFingerprint = e.ContentFingerprint,
-            ReviewNote = e.ReviewNote,
-            ReviewedByName = e.ReviewedByName,
-            ReviewedAt = e.ReviewedAt,
         };
     }
 
@@ -680,23 +742,27 @@ public sealed class QuestionBankService(
         Id = p.Id,
         PassageIdentity = p.PassageIdentity,
         PassageCode = p.PassageCode,
-        CertificateLevelId = p.CertificateLevelId,
-        CertificateLevelCode = p.CertificateLevel?.Code ?? string.Empty,
-        LanguageSkillId = p.LanguageSkillId,
-        SkillName = p.LanguageSkill?.Name ?? string.Empty,
+        CertificateLevelId = p.Questions?.OrderBy(q => q.GroupSortOrder)
+            .Select(q => q.CertificateLevelId)
+            .FirstOrDefault(id => id > 0) ?? 0,
+        CertificateLevelCode = p.Questions?.OrderBy(q => q.GroupSortOrder)
+            .Select(q => q.CertificateLevel?.Code)
+            .FirstOrDefault(code => !string.IsNullOrWhiteSpace(code)) ?? string.Empty,
+        LanguageSkillId = p.Questions?.OrderBy(q => q.GroupSortOrder)
+            .Select(q => q.LanguageSkillId)
+            .FirstOrDefault(id => id > 0) ?? 0,
+        SkillName = p.Questions?.OrderBy(q => q.GroupSortOrder)
+            .Select(q => q.LanguageSkill?.Name)
+            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? string.Empty,
         Title = p.Title,
-        Topic = p.Topic,
         PassageText = p.PassageText,
         Instructions = p.Instructions,
         ListeningSection = p.ListeningSection,
         AudioUrl = p.AudioUrl,
-        AudioDurationSeconds = p.AudioDurationSeconds,
         AudioTranscript = includeTranscript ? p.AudioTranscript : null,
         ImageUrl = p.ImageUrl,
         PlaybackPolicy = DeserializeOrDefault<ListeningPlaybackPolicyDto>(p.PlaybackPolicyJson),
-        SourceType = p.SourceType,
         SourceReference = p.SourceReference,
-        RightsStatus = p.RightsStatus,
         AiProvenance = DeserializeOrDefault<AiProvenanceDto>(p.AiProvenanceJson),
         PublishStatus = p.PublishStatus,
         Version = p.Version,
@@ -783,7 +849,6 @@ public sealed class QuestionBankService(
             }), JsonOpts)
             : null;
         e.AudioUrl = dto.AudioUrl?.Trim();
-        e.AudioDurationSeconds = dto.AudioDurationSeconds;
         e.AudioTranscript = dto.AudioTranscript?.Trim();
         e.PlaybackPolicyJson = dto.PlaybackPolicy is null ? null : JsonSerializer.Serialize(dto.PlaybackPolicy, JsonOpts);
         e.ImageUrl = dto.ImageUrl?.Trim();
@@ -844,40 +909,30 @@ public sealed class QuestionBankService(
     {
         PassageIdentity = Guid.NewGuid(),
         PassageCode = string.IsNullOrWhiteSpace(dto.PassageCode) ? $"PSG-{Guid.NewGuid():N}"[..12] : dto.PassageCode.Trim(),
-        CertificateLevelId = dto.CertificateLevelId,
-        LanguageSkillId = dto.LanguageSkillId,
         Title = dto.Title.Trim(),
-        Topic = dto.Topic?.Trim(),
         PassageText = dto.PassageText?.Trim(),
         Instructions = dto.Instructions?.Trim(),
         ListeningSection = dto.ListeningSection?.Trim(),
         AudioUrl = dto.AudioUrl?.Trim(),
-        AudioDurationSeconds = dto.AudioDurationSeconds,
         AudioTranscript = dto.AudioTranscript?.Trim(),
         ImageUrl = dto.ImageUrl?.Trim(),
         PlaybackPolicyJson = dto.PlaybackPolicy is null ? null : JsonSerializer.Serialize(dto.PlaybackPolicy, JsonOpts),
-        SourceType = string.IsNullOrWhiteSpace(dto.SourceType) ? "Manual" : dto.SourceType.Trim(),
         SourceReference = dto.SourceReference?.Trim(),
-        RightsStatus = dto.RightsStatus?.Trim(),
         AiProvenanceJson = dto.AiProvenance is null ? null : JsonSerializer.Serialize(dto.AiProvenance, JsonOpts),
         ContentFingerprint = fingerprint,
-        AuthorUserId = authorId,
     };
 
     private static void UpdatePassageEntity(ContentPassage e, CanonicalPassageDto dto, string fingerprint)
     {
         e.Title = dto.Title.Trim();
-        e.Topic = dto.Topic?.Trim();
         e.PassageText = dto.PassageText?.Trim();
         e.Instructions = dto.Instructions?.Trim();
         e.ListeningSection = dto.ListeningSection?.Trim();
         e.AudioUrl = dto.AudioUrl?.Trim();
-        e.AudioDurationSeconds = dto.AudioDurationSeconds;
         e.AudioTranscript = dto.AudioTranscript?.Trim();
         e.ImageUrl = dto.ImageUrl?.Trim();
         e.PlaybackPolicyJson = dto.PlaybackPolicy is null ? null : JsonSerializer.Serialize(dto.PlaybackPolicy, JsonOpts);
         e.SourceReference = dto.SourceReference?.Trim();
-        e.RightsStatus = dto.RightsStatus?.Trim();
         e.ContentFingerprint = fingerprint;
     }
 
@@ -885,19 +940,7 @@ public sealed class QuestionBankService(
         QuestionBankItem item, string action, string? fromStatus, string toStatus,
         int actorId, string actorName, string? note, bool rightsConfirmed)
     {
-        var history = DeserializeOrDefault<List<ReviewHistoryEntryDto>>(item.ReviewHistoryJson) ?? [];
-        history.Add(new ReviewHistoryEntryDto
-        {
-            Action = action,
-            FromStatus = fromStatus,
-            ToStatus = toStatus,
-            ActorUserId = actorId,
-            ActorName = actorName,
-            AtUtc = DateTime.UtcNow,
-            Note = note,
-            RightsConfirmed = rightsConfirmed,
-        });
-        item.ReviewHistoryJson = JsonSerializer.Serialize(history, JsonOpts);
+        // Review history is written to ContentApprovalRequest by the moderation service.
     }
 
     private static T? DeserializeOrDefault<T>(string? json)

@@ -222,7 +222,7 @@ namespace RikiPath.Application.Services
                         && !q.MockTestSection.IsDeleted
                         && !q.MockTestSection.MockTest.IsDeleted
                         && !q.MockTestSection.MockTest.IsArchivedVersion
-                        && (!q.QuestionBankItemId.HasValue || !linkedMockIds.Contains(q.QuestionBankItemId.Value))
+                        && (!q.SourceQuestionId.HasValue || !linkedMockIds.Contains(q.SourceQuestionId.Value))
                         && (q.MockTestSection.MockTest.PublishStatus == Domain.Enums.ContentStatus.Published
                             || (!q.MockTestSection.MockTest.IsManagedWorkflow && approvedTestIds.Contains(q.MockTestSection.MockTestId))));
 

@@ -10,11 +10,39 @@ using RikiPath.Domain.Enums;
 
 namespace RikiPath.Application.Services;
 
+public sealed record ContentBankEntry(int Id, ImportEntityType EntityType, string NaturalKey,
+    int? TargetEntityId, ContentApprovalStatus Status, Guid? LatestBatchId, DateTime? UpdatedAt);
+
 public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, IContentApprovalNotifierService? notifier = null,
     IContentAudioTranscriptionService? audioTranscriptions = null, ISidebarCounterNotifier? sidebarNotifier = null)
 {
     private const string ManualSource = "Nhập tay";
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
+    public async Task<IReadOnlyList<ContentBankEntry>> ListContentBankAsync(ImportEntityType? type,
+        ContentApprovalStatus? status, int page, int pageSize, CancellationToken ct)
+    {
+        var userId = claims.GetUserClaim().Id;
+        return await uow.ContentBankItems.Query().AsNoTracking()
+            .Where(item => !item.IsDeleted && item.OwnerUserId == userId &&
+                (!type.HasValue || item.EntityType == type.Value) &&
+                (!status.HasValue || item.Status == status.Value))
+            .OrderByDescending(item => item.ModifiedDate ?? item.CreatedDate)
+            .ThenByDescending(item => item.Id)
+            .Skip((Math.Max(1, page) - 1) * Math.Clamp(pageSize, 1, 100))
+            .Take(Math.Clamp(pageSize, 1, 100))
+            .Select(item => new ContentBankEntry(item.Id, item.EntityType, item.NaturalKey,
+                item.TargetEntityId, item.Status, item.LatestBatchId,
+                item.ModifiedDate ?? item.CreatedDate))
+            .ToListAsync(ct);
+    }
+
+    public Task<ContentBankItem?> GetContentBankItemAsync(int id, CancellationToken ct)
+    {
+        var userId = claims.GetUserClaim().Id;
+        return uow.ContentBankItems.Query().AsNoTracking().FirstOrDefaultAsync(item =>
+            !item.IsDeleted && item.OwnerUserId == userId && item.Id == id, ct);
+    }
 
     public async Task<IReadOnlyList<ManualContentItem>> ListAsync(ImportEntityType? type, ContentApprovalStatus? status,
         CancellationToken ct, Guid? batchId = null)
@@ -109,6 +137,8 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         try
         {
             var source = id is null ? null : await FindMineAsync(id.Value, ct);
+            var previousNaturalKey = source is not null && source.Status != ContentApprovalStatus.Approved
+                ? ContentBankKey.From(source.EntityType, source.RowKey, source.PayloadJson) : null;
             if (id.HasValue && (source is null || source.EntityType != type))
                 return ApiResponse<int>.NotFound("Không tìm thấy nội dung.");
             if (source?.Status == ContentApprovalStatus.PendingReview)
@@ -169,6 +199,25 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             item.ReviewedAt = null;
             item.ReviewedByName = null;
             item.ReviewNote = null;
+            var naturalKey = ContentBankKey.From(type, rowKey, item.PayloadJson);
+            if (previousNaturalKey is not null && previousNaturalKey != naturalKey)
+            {
+                var previousBankItem = await uow.ContentBankItems.Query().FirstOrDefaultAsync(x =>
+                    !x.IsDeleted && x.OwnerUserId == userId && x.EntityType == type &&
+                    x.NaturalKey == previousNaturalKey, ct);
+                if (previousBankItem is not null) previousBankItem.IsDeleted = true;
+            }
+            var bankItem = await uow.ContentBankItems.Query().FirstOrDefaultAsync(x =>
+                !x.IsDeleted && x.OwnerUserId == userId && x.EntityType == type && x.NaturalKey == naturalKey, ct);
+            if (bankItem is null)
+            {
+                bankItem = new ContentBankItem { OwnerUserId = userId, EntityType = type, NaturalKey = naturalKey };
+                await uow.ContentBankItems.AddAsync(bankItem, ct);
+            }
+            bankItem.PayloadJson = item.PayloadJson;
+            bankItem.TargetEntityId = item.TargetEntityId;
+            bankItem.Status = ContentApprovalStatus.Draft;
+            bankItem.LatestBatchId = item.BatchId;
             if (audioTranscriptions is not null)
                 await audioTranscriptions.QueuePayloadAsync(JsonSerializer.SerializeToElement(payload), userId, ct);
             await uow.SaveChangesAsync(ct);
@@ -202,6 +251,11 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             }
             item.IsDeleted = true;
             item.ModifiedDate = DateTime.UtcNow;
+            var naturalKey = ContentBankKey.From(item.EntityType, item.RowKey, item.PayloadJson);
+            var bankItem = await uow.ContentBankItems.Query().FirstOrDefaultAsync(x =>
+                !x.IsDeleted && x.OwnerUserId == userId && x.EntityType == item.EntityType && x.NaturalKey == naturalKey,
+                token);
+            if (bankItem is not null) bankItem.IsDeleted = true;
             await uow.SaveChangesAsync(token);
             result = ApiResponse<bool>.Success(true);
         }, ct);
@@ -341,6 +395,18 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(item => item.Status, ContentApprovalStatus.PendingReview)
                 .SetProperty(item => item.SubmittedAt, now), ct);
+
+        if (updatedCount == drafts.Count)
+        {
+            var keys = drafts.Select(item => ContentBankKey.From(item.EntityType, item.RowKey, item.PayloadJson))
+                .Distinct().ToArray();
+            var types = drafts.Select(item => item.EntityType).Distinct().ToArray();
+            await uow.ContentBankItems.Query()
+                .Where(item => !item.IsDeleted && item.OwnerUserId == drafts[0].SubmittedByUserId &&
+                    keys.Contains(item.NaturalKey) && types.Contains(item.EntityType))
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status,
+                    ContentApprovalStatus.PendingReview), ct);
+        }
 
         return updatedCount == drafts.Count
             ? ApiResponse<int>.Success(updatedCount)
