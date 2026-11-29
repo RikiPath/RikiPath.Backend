@@ -42,6 +42,24 @@ public sealed class ManualContentController(ManualContentService service, IUnitO
     [HttpGet("import-batches")]
     public async Task<IActionResult> ImportBatches(CancellationToken ct) => Ok(await service.GetImportBatchesAsync(ct));
 
+    [HttpGet("content-bank")]
+    public async Task<IActionResult> ContentBank([FromQuery] ImportEntityType? type,
+        [FromQuery] ContentApprovalStatus? status, [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50, CancellationToken ct = default)
+        => Ok(await service.ListContentBankAsync(type, status, page, pageSize, ct));
+
+    [HttpGet("content-bank/{id:int}")]
+    public async Task<IActionResult> ContentBankItem(int id, CancellationToken ct)
+    {
+        var item = await service.GetContentBankItemAsync(id, ct);
+        return item is null ? NotFound() : Ok(new
+        {
+            item.Id, item.EntityType, item.NaturalKey, item.TargetEntityId,
+            item.Status, item.LatestBatchId, item.PayloadJson,
+            UpdatedAt = item.ModifiedDate ?? item.CreatedDate
+        });
+    }
+
     [HttpGet("import-batches/{batchId:guid}")]
     public async Task<IActionResult> ImportBatch(Guid batchId, CancellationToken ct)
     {

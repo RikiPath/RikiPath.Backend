@@ -140,11 +140,111 @@ namespace RikiPath.Application.Services
                 }
 
                 await AttachLessonRelatedContentAsync(requests, responseList, cancellationToken);
+                await AttachMockTestPassagesAsync(requests, responseList, cancellationToken);
                 return ApiResponse<List<PendingApprovalItemResponse>>.Success(responseList);
             }
             catch (Exception ex)
             {
                 return ApiResponse<List<PendingApprovalItemResponse>>.Fail($"Không thể lấy danh sách chờ duyệt: {ex.Message}");
+            }
+        }
+
+        private async Task AttachMockTestPassagesAsync(
+            IReadOnlyList<ContentApprovalRequest> requests,
+            List<PendingApprovalItemResponse> responses,
+            CancellationToken ct)
+        {
+            var responseByRequestId = responses
+                .Where(item => item.EntityType == ImportEntityType.MockTest)
+                .ToDictionary(item => item.RequestId);
+            if (responseByRequestId.Count == 0) return;
+
+            var fallbackExamIds = new HashSet<int>();
+            foreach (var request in requests.Where(item => responseByRequestId.ContainsKey(item.Id)))
+            {
+                try
+                {
+                    var test = JsonSerializer.Deserialize<MockTestImportPayloadResponse>(request.PayloadJson, JsonOptions);
+                    if (test is not null)
+                    {
+                        foreach (var section in test.Sections ?? [])
+                        {
+                            foreach (var passage in section.Passages ?? [])
+                            {
+                                responseByRequestId[request.Id].RelatedMockPassages.Add(new PendingMockPassageResponse
+                                {
+                                    SectionCode = section.CertificateSectionCode ?? string.Empty,
+                                    SectionTitle = section.Title,
+                                    SkillName = section.LanguageSkillName,
+                                    SectionSortOrder = section.SortOrder,
+                                    PassageCode = passage.PassageCode,
+                                    Title = passage.Title,
+                                    PassageText = passage.PassageText,
+                                    Instructions = passage.Instructions,
+                                    ListeningSection = passage.ListeningSection,
+                                    AudioUrl = passage.AudioUrl,
+                                    AudioTranscript = passage.AudioTranscript,
+                                    ImageUrl = passage.ImageUrl,
+                                    SortOrder = passage.SortOrder,
+                                    SourceReference = passage.SourceReference,
+                                    QuestionSortOrders = (section.Questions ?? [])
+                                        .Where(question => string.Equals(question.PassageCode, passage.PassageCode,
+                                            StringComparison.OrdinalIgnoreCase))
+                                        .Select(question => question.SortOrder).OrderBy(order => order).ToList(),
+                                });
+                            }
+                        }
+                    }
+                }
+                catch (JsonException) { }
+
+                // Exam Builder requests reference an existing exam and store a different payload shape.
+                if (responseByRequestId[request.Id].RelatedMockPassages.Count == 0 &&
+                    request.SourceFileName?.StartsWith("Exam Builder", StringComparison.OrdinalIgnoreCase) == true &&
+                    request.TargetEntityId is > 0)
+                    fallbackExamIds.Add(request.TargetEntityId.Value);
+            }
+
+            if (fallbackExamIds.Count == 0) return;
+            var sections = await unitOfWork.MockTestSections.Query().AsNoTracking()
+                .Where(section => fallbackExamIds.Contains(section.MockTestId) && !section.IsDeleted)
+                .Include(section => section.CertificateSection)
+                .Include(section => section.LanguageSkill)
+                .Include(section => section.Passages!.Where(passage => !passage.IsDeleted))
+                .Include(section => section.Questions!.Where(question => !question.IsDeleted))
+                .AsSplitQuery().OrderBy(section => section.SortOrder).ToListAsync(ct);
+
+            foreach (var request in requests.Where(item => item.EntityType == ImportEntityType.MockTest &&
+                         item.TargetEntityId is > 0 && fallbackExamIds.Contains(item.TargetEntityId.Value)))
+            {
+                var related = responseByRequestId[request.Id].RelatedMockPassages;
+                foreach (var section in sections.Where(item => item.MockTestId == request.TargetEntityId))
+                {
+                    foreach (var passage in (section.Passages ?? []).OrderBy(item => item.SortOrder))
+                    {
+                        related.Add(new PendingMockPassageResponse
+                        {
+                            SectionCode = section.CertificateSection?.Code ?? string.Empty,
+                            SectionTitle = section.Title,
+                            SkillName = section.LanguageSkill?.Name ?? string.Empty,
+                            SectionSortOrder = section.SortOrder,
+                            PassageId = passage.Id,
+                            PassageCode = passage.PassageCode,
+                            Title = passage.Title,
+                            PassageText = passage.PassageText,
+                            Instructions = passage.Instructions,
+                            ListeningSection = passage.ListeningSection,
+                            AudioUrl = passage.AudioUrl,
+                            AudioTranscript = passage.AudioTranscript,
+                            ImageUrl = passage.ImageUrl,
+                            SortOrder = passage.SortOrder,
+                            SourceReference = passage.SourceReference,
+                            QuestionSortOrders = (section.Questions ?? [])
+                                .Where(question => question.PassageId == passage.Id)
+                                .Select(question => question.SortOrder).OrderBy(order => order).ToList(),
+                        });
+                    }
+                }
             }
         }
 
@@ -706,6 +806,7 @@ namespace RikiPath.Application.Services
                 req.Status = ContentApprovalStatus.Rejected;
                 req.ReviewNote = reviewNote;
                 req.ReviewedAt = DateTime.UtcNow;
+                await SyncContentBankAsync(req, cancellationToken);
                 return;
             }
 
@@ -717,6 +818,7 @@ namespace RikiPath.Application.Services
                     if (lesson.TopicId.HasValue || lesson.TopicTitle is not null)
                     {
                         await ApplyLessonTopicApprovalAsync(req, reviewNote, cancellationToken);
+                        await SyncContentBankAsync(req, cancellationToken);
                         return;
                     }
                     await ApplyLessonApprovalAsync(req, lesson, cancellationToken);
@@ -742,6 +844,29 @@ namespace RikiPath.Application.Services
             }
 
             MarkApproved(req, reviewNote);
+            await SyncContentBankAsync(req, cancellationToken);
+        }
+
+        private async Task SyncContentBankAsync(ContentApprovalRequest request, CancellationToken ct)
+        {
+            var naturalKey = ContentBankKey.From(request.EntityType, request.RowKey, request.PayloadJson);
+            var entry = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
+                !item.IsDeleted && item.OwnerUserId == request.SubmittedByUserId &&
+                item.EntityType == request.EntityType && item.NaturalKey == naturalKey, ct);
+            if (entry is null)
+            {
+                entry = new ContentBankItem
+                {
+                    OwnerUserId = request.SubmittedByUserId,
+                    EntityType = request.EntityType,
+                    NaturalKey = naturalKey
+                };
+                await unitOfWork.ContentBankItems.AddAsync(entry, ct);
+            }
+            entry.TargetEntityId = request.TargetEntityId;
+            entry.PayloadJson = request.PayloadJson;
+            entry.Status = request.Status;
+            entry.LatestBatchId = request.BatchId;
         }
 
         private static void MarkApproved(ContentApprovalRequest request, string? reviewNote)
@@ -1397,35 +1522,10 @@ namespace RikiPath.Application.Services
                     TimeLimitMinutes = p.TimeLimitMinutes,
                     CertificateLevelId = p.CertificateLevelId,
                     ExamKind = resolvedKind,
+                    RightsStatus = req.RightsStatus,
                     PublishStatus = ContentStatus.Published,
                     PublishedAt = DateTime.UtcNow,
-                    Sections = p.Sections!.Select(s => new MockTestSection
-                    {
-                        Title = s.Title,
-                        SortOrder = s.SortOrder,
-                        LanguageSkillId = s.LanguageSkillId,
-                        CertificateSectionId = sectionIdByCode[s.CertificateSectionCode!.Trim()],
-                        Questions = s.Questions.Select(q => new MockQuestion
-                        {
-                            QuestionText = q.QuestionText,
-                            QuestionType = NormalizeMockQuestionType(q.QuestionType),
-                            InteractionDataJson = q.InteractionData?.GetRawText(),
-                            AnswerKeyJson = q.AnswerKey?.GetRawText(),
-                            AudioUrl = q.AudioUrl,
-                            AudioTranscript = q.AudioTranscript,
-                            ImageUrl = q.ImageUrl,
-                            Explanation = q.Explanation,
-                            SortOrder = q.SortOrder,
-                            Options = q.Options.Select(o => new MockQuestionOption
-                            {
-                                OptionText = o.OptionText,
-                                ImageUrl = o.ImageUrl,
-                                Explanation = o.Explanation,
-                                IsCorrect = o.IsCorrect,
-                                SortOrder = o.SortOrder
-                            }).ToList()
-                        }).ToList()
-                    }).ToList()
+                    Sections = p.Sections!.Select(s => CreateImportedSection(s, sectionIdByCode, p.CertificateLevelId)).ToList()
                 };
 
                 // Transcription is asynchronous. Do not enqueue/read audio inside
@@ -1444,6 +1544,7 @@ namespace RikiPath.Application.Services
                 test.Description = p.Description;
                 test.TimeLimitMinutes = p.TimeLimitMinutes;
                 test.CertificateLevelId = p.CertificateLevelId;
+                if (req.RightsStatus is not null) test.RightsStatus = req.RightsStatus;
                 if (p.IsPlacementAssessment)
                     test.ExamKind = ExamKind.Placement;
                 else if (req.EntityType == ImportEntityType.PracticeSet)
@@ -1475,39 +1576,70 @@ namespace RikiPath.Application.Services
                         }
                     }
 
-                    var replacementSections = p.Sections.Select(section => new MockTestSection
-                    {
-                        Title = section.Title,
-                        SortOrder = section.SortOrder,
-                        LanguageSkillId = section.LanguageSkillId,
-                        CertificateSectionId = sectionIdByCode[section.CertificateSectionCode!.Trim()],
-                        Questions = section.Questions.Select(question => new MockQuestion
-                        {
-                            QuestionText = question.QuestionText,
-                            QuestionType = NormalizeMockQuestionType(question.QuestionType),
-                            InteractionDataJson = question.InteractionData?.GetRawText(),
-                            AnswerKeyJson = question.AnswerKey?.GetRawText(),
-                            AudioUrl = question.AudioUrl,
-                            AudioTranscript = question.AudioTranscript,
-                            ImageUrl = question.ImageUrl,
-                            Explanation = question.Explanation,
-                            SortOrder = question.SortOrder,
-                            Options = question.Options.Select(option => new MockQuestionOption
-                            {
-                                OptionText = option.OptionText,
-                                ImageUrl = option.ImageUrl,
-                                Explanation = option.Explanation,
-                                IsCorrect = option.IsCorrect,
-                                SortOrder = option.SortOrder
-                            }).ToList()
-                        }).ToList()
-                    }).ToList();
+                    var replacementSections = p.Sections.Select(section =>
+                        CreateImportedSection(section, sectionIdByCode, p.CertificateLevelId)).ToList();
                     (test.Sections ??= []).AddRange(replacementSections);
                 }
 
                 // Transcription is asynchronous; do not enqueue/write ContentAudioTranscriptions inside approval tx.
                 unitOfWork.MockTests.Update(test);
             }
+        }
+
+        private static MockTestSection CreateImportedSection(MockTestSectionPayloadResponse source,
+            IReadOnlyDictionary<string, int> sectionIdsByCode, int levelId)
+        {
+            var passageEntities = source.Passages.Select(passage => new ContentPassage
+            {
+                PassageCode = passage.PassageCode,
+                Title = passage.Title,
+                PassageText = passage.PassageText,
+                Instructions = passage.Instructions,
+                ListeningSection = passage.ListeningSection,
+                AudioUrl = passage.AudioUrl,
+                AudioTranscript = passage.AudioTranscript,
+                ImageUrl = passage.ImageUrl,
+                SortOrder = passage.SortOrder,
+                PublishStatus = ContentStatus.Published,
+                PublishedAt = DateTime.UtcNow,
+                SourceReference = passage.SourceReference ?? "ImportExcel"
+            }).ToList();
+            var byCode = passageEntities.ToDictionary(p => p.PassageCode, StringComparer.OrdinalIgnoreCase);
+            return new MockTestSection
+            {
+                Title = source.Title,
+                SortOrder = source.SortOrder,
+                LanguageSkillId = source.LanguageSkillId,
+                CertificateSectionId = sectionIdsByCode[source.CertificateSectionCode!.Trim()],
+                Passages = passageEntities,
+                Questions = source.Questions.Select(question => new MockQuestion
+                {
+                    CertificateLevelId = levelId,
+                    LanguageSkillId = source.LanguageSkillId,
+                    QuestionText = question.QuestionText,
+                    QuestionType = NormalizeMockQuestionType(question.QuestionType),
+                    InteractionDataJson = question.InteractionData?.GetRawText(),
+                    AnswerKeyJson = question.AnswerKey?.GetRawText(),
+                    AudioUrl = question.AudioUrl,
+                    AudioTranscript = question.AudioTranscript,
+                    ImageUrl = question.ImageUrl,
+                    Explanation = question.Explanation,
+                    SortOrder = question.SortOrder,
+                    GroupSortOrder = question.GroupSortOrder,
+                    Passage = question.PassageCode is { Length: > 0 } code ? byCode[code] : null,
+                    PublishStatus = ContentStatus.Published,
+                    PublishedAt = DateTime.UtcNow,
+                    SourceType = "ImportExcel",
+                    Options = question.Options.Select(option => new MockQuestionOption
+                    {
+                        OptionText = option.OptionText,
+                        ImageUrl = option.ImageUrl,
+                        Explanation = option.Explanation,
+                        IsCorrect = option.IsCorrect,
+                        SortOrder = option.SortOrder
+                    }).ToList()
+                }).ToList()
+            };
         }
         #endregion
 

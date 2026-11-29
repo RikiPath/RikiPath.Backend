@@ -18,6 +18,7 @@ namespace RikiPath.Domain.Entities
         public int? DurationMinutes { get; set; }
         public string? Instructions { get; set; }
         public string? SectionPolicyJson { get; set; }
+        public List<ContentPassage>? Passages { get; set; }
         public List<MockQuestion>? Questions { get; set; }
         public List<MockTestSectionResult>? SectionResults { get; set; }
     }
