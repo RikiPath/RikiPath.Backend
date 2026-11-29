@@ -11,30 +11,24 @@ public class ContentPassageConfig : IEntityTypeConfiguration<ContentPassage>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.PassageCode).IsRequired().HasMaxLength(80);
         builder.Property(x => x.Title).IsRequired().HasMaxLength(300);
-        builder.Property(x => x.Topic).HasMaxLength(200);
         builder.Property(x => x.Instructions).HasMaxLength(1000);
         builder.Property(x => x.ListeningSection).HasMaxLength(120);
         builder.Property(x => x.AudioTranscript).HasColumnType("text");
         builder.Property(x => x.PlaybackPolicyJson).HasColumnType("jsonb");
-        builder.Property(x => x.SourceType).IsRequired().HasMaxLength(40).HasDefaultValue("Manual");
         builder.Property(x => x.SourceReference).HasMaxLength(300);
-        builder.Property(x => x.RightsStatus).HasMaxLength(100);
         builder.Property(x => x.AiProvenanceJson).HasColumnType("jsonb");
         builder.Property(x => x.ContentFingerprint).IsRequired().HasMaxLength(64);
-        builder.Property(x => x.ReviewHistoryJson).HasColumnType("jsonb");
 
-        builder.HasOne(x => x.LanguageSkill)
-            .WithMany()
-            .HasForeignKey(x => x.LanguageSkillId)
-            .OnDelete(DeleteBehavior.Restrict);
-
-        builder.HasOne(x => x.CertificateLevel)
-            .WithMany()
-            .HasForeignKey(x => x.CertificateLevelId)
-            .OnDelete(DeleteBehavior.Restrict);
+        // ContentPassage chỉ có hai quan hệ:
+        // MockTestSection (1) -> ContentPassage (N),
+        // ContentPassage (1) -> MockQuestion (N).
+        builder.HasOne(x => x.MockTestSection)
+            .WithMany(x => x.Passages)
+            .HasForeignKey(x => x.MockTestSectionId)
+            .OnDelete(DeleteBehavior.SetNull);
 
         builder.HasIndex(x => x.PassageIdentity);
         builder.HasIndex(x => x.ContentFingerprint);
-        builder.HasIndex(x => new { x.CertificateLevelId, x.LanguageSkillId, x.PublishStatus });
+        builder.HasIndex(x => x.MockTestSectionId);
     }
 }

@@ -35,7 +35,12 @@ public sealed class ExamBuilderService(
             .Where(t => !t.IsDeleted && t.ExamKind != ExamKind.Placement);
 
         if (!isAdmin)
-            query = query.Where(t => t.AuthorUserId == actorUserId || t.PublishStatus == ContentStatus.Published);
+        {
+            var ownedMockIds = ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.MockTest);
+            var ownedPracticeIds = ContentBankOwnership.TargetIds(unitOfWork, actorUserId, ImportEntityType.PracticeSet);
+            query = query.Where(t => ownedMockIds.Contains(t.Id) || ownedPracticeIds.Contains(t.Id) ||
+                t.PublishStatus == ContentStatus.Published);
+        }
 
         if (examKind.HasValue)
             query = query.Where(t => t.ExamKind == examKind.Value);
@@ -93,11 +98,22 @@ public sealed class ExamBuilderService(
         if (test is null)
             return ApiResponse<ExamBuilderDto>.NotFound("Không tìm thấy bộ đề hoặc đề thi.");
 
-        var isOwner = test.AuthorUserId == actorUserId;
+        var isOwner = await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId,
+            test.ExamKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet, test.Id, ct);
         if (!isAdmin && !isOwner && test.PublishStatus != ContentStatus.Published)
             return ApiResponse<ExamBuilderDto>.Forbidden("Bạn không có quyền xem đề chưa xuất bản này.");
 
         var dto = MapFullDto(test, includeProtectedTranscript: isAdmin || isOwner);
+        var review = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+            .Where(request => !request.IsDeleted &&
+                (request.EntityType == ImportEntityType.MockTest || request.EntityType == ImportEntityType.PracticeSet) &&
+                request.TargetEntityId == test.Id)
+            .OrderByDescending(request => request.Id)
+            .Select(request => new { request.ReviewNote, request.ReviewedByName, request.ReviewedAt })
+            .FirstOrDefaultAsync(ct);
+        dto.ReviewNote = review?.ReviewNote;
+        dto.ReviewedByName = review?.ReviewedByName;
+        dto.ReviewedAt = review?.ReviewedAt;
         return ApiResponse<ExamBuilderDto>.Success(dto);
     }
 
@@ -168,7 +184,8 @@ public sealed class ExamBuilderService(
                 {
                     if (!bankItemsMap.TryGetValue(slot.QuestionBankItemId.Value, out var bankItem))
                         return ApiResponse<ExamBuilderDto>.Fail($"Không tìm thấy câu hỏi #{slot.QuestionBankItemId} trong Ngân hàng câu hỏi.");
-                    if (bankItem.AuthorUserId != actorUserId && bankItem.PublishStatus != ContentStatus.Published)
+                    if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId,
+                            ImportEntityType.QuestionBank, bankItem.Id, ct) && bankItem.PublishStatus != ContentStatus.Published)
                         return ApiResponse<ExamBuilderDto>.Forbidden($"Câu hỏi #{bankItem.Id} chưa xuất bản và không thuộc quyền sở hữu của bạn.");
 
                     var canonical = QuestionBankService.MapToDto(bankItem, includeTranscript: true);
@@ -193,6 +210,7 @@ public sealed class ExamBuilderService(
         }
 
         MockTest exam = null!;
+        var createdInlineQuestions = new List<QuestionBankItem>();
         await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
             if (request.Id is > 0)
@@ -203,7 +221,8 @@ public sealed class ExamBuilderService(
                     .FirstOrDefaultAsync(t => t.Id == request.Id.Value && !t.IsDeleted, token)
                     ?? throw new InvalidOperationException("Không tìm thấy đề cần cập nhật.");
 
-                if (existing.AuthorUserId.HasValue && existing.AuthorUserId != actorUserId)
+                var existingType = existing.ExamKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet;
+                if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, existingType, existing.Id, token))
                     throw new UnauthorizedAccessException("Bạn không thể sửa đề của tác giả khác.");
                 if (existing.PublishStatus == ContentStatus.Published)
                     throw new InvalidOperationException("Đề đã xuất bản không được sửa trực tiếp. Hãy tạo phiên bản mới.");
@@ -224,7 +243,6 @@ public sealed class ExamBuilderService(
                 exam = new MockTest
                 {
                     Version = 1,
-                    AuthorUserId = actorUserId,
                     IsManagedWorkflow = true,
                     PublishStatus = ContentStatus.Draft,
                     Sections = [],
@@ -282,11 +300,11 @@ public sealed class ExamBuilderService(
                             QuestionIdentity = Guid.NewGuid(),
                             Version = 1,
                             PublishStatus = ContentStatus.Draft,
-                            AuthorUserId = actorUserId,
                         };
                         QuestionBankService.ApplyQuestionDtoToEntity(bankRef, qDto, qVal.ContentFingerprint, qDto.PassageId);
                         await unitOfWork.QuestionBankItems.AddAsync(bankRef, token);
                         await unitOfWork.SaveChangesAsync(token);
+                        createdInlineQuestions.Add(bankRef);
                     }
 
                     sectionEntity.Questions.Add(BuildLinkedMockQuestion(bankRef, qDto, qCounter++));
@@ -297,6 +315,15 @@ public sealed class ExamBuilderService(
             }
 
             await unitOfWork.SaveChangesAsync(token);
+            var examType = exam.ExamKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet;
+            await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, examType,
+                $"exam:{exam.Id}", exam.Id, JsonSerializer.Serialize(request, JsonOpts), ContentApprovalStatus.Draft, token);
+            foreach (var inlineQuestion in createdInlineQuestions)
+                await ContentBankOwnership.UpsertAsync(unitOfWork, actorUserId, ImportEntityType.QuestionBank,
+                    $"question:{inlineQuestion.Id}", inlineQuestion.Id,
+                    JsonSerializer.Serialize(new { inlineQuestion.Id, inlineQuestion.QuestionText }, JsonOpts),
+                    ContentApprovalStatus.Draft, token);
+            await unitOfWork.SaveChangesAsync(token);
         }, ct);
 
         return await GetDetailAsync(exam.Id, actorUserId, isAdmin: false, ct);
@@ -304,7 +331,7 @@ public sealed class ExamBuilderService(
 
     public async Task<ApiResponse<ExamBuilderDto>> CreateNewVersionAsync(int sourceExamId, int actorUserId, CancellationToken ct)
     {
-        var sourceRes = await GetDetailAsync(sourceExamId, actorUserId, isAdmin: true, ct);
+        var sourceRes = await GetDetailAsync(sourceExamId, actorUserId, isAdmin: false, ct);
         if (!sourceRes.IsSuccess || sourceRes.Result is null)
             return sourceRes;
 
@@ -387,7 +414,9 @@ public sealed class ExamBuilderService(
 
         if (test is null)
             return ApiResponse<ExamBuilderDto>.NotFound("Không tìm thấy đề.");
-        if (test.AuthorUserId.HasValue && test.AuthorUserId != actorUserId)
+        if (!await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId,
+                test.ExamKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet,
+                test.Id, ct))
             return ApiResponse<ExamBuilderDto>.Forbidden("Chỉ tác giả sở hữu mới có thể gửi duyệt.");
         if (test.PublishStatus == ContentStatus.Published)
             return ApiResponse<ExamBuilderDto>.Conflict("Đề này đã xuất bản.");
@@ -406,7 +435,6 @@ public sealed class ExamBuilderService(
 
         var now = DateTime.UtcNow;
         test.PublishStatus = ContentStatus.PendingReview;
-        test.SubmittedAt = now;
 
         var payloadDto = MapFullDto(test, includeProtectedTranscript: true);
         var entityType = test.ExamKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet;
@@ -433,6 +461,25 @@ public sealed class ExamBuilderService(
         };
 
         await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
+        var examBank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(entry => !entry.IsDeleted &&
+            entry.OwnerUserId == actorUserId && entry.EntityType == entityType && entry.TargetEntityId == test.Id, ct);
+        if (examBank is not null)
+        {
+            examBank.Status = ContentApprovalStatus.PendingReview;
+            examBank.LatestBatchId = approval.BatchId;
+        }
+        var examQuestionIds = (test.Sections ?? []).SelectMany(section => section.Questions ?? [])
+            .Select(question => question.Id).ToArray();
+        var questionBankEntries = await unitOfWork.ContentBankItems.Query()
+            .Where(entry => !entry.IsDeleted && entry.OwnerUserId == actorUserId &&
+                entry.EntityType == ImportEntityType.QuestionBank && entry.TargetEntityId.HasValue &&
+                examQuestionIds.Contains(entry.TargetEntityId.Value))
+            .ToListAsync(ct);
+        foreach (var entry in questionBankEntries)
+        {
+            entry.Status = ContentApprovalStatus.PendingReview;
+            entry.LatestBatchId = approval.BatchId;
+        }
         await unitOfWork.SaveChangesAsync(ct);
         if (sidebarNotifier is not null)
         {
@@ -447,11 +494,16 @@ public sealed class ExamBuilderService(
     {
         var test = await unitOfWork.MockTests.Query().FirstOrDefaultAsync(t => t.Id == examId && !t.IsDeleted, ct);
         if (test is null) return ApiResponse.NotFound("Không tìm thấy đề.");
-        if (!isAdmin && test.AuthorUserId != actorUserId) return ApiResponse.Forbidden("Không có quyền xóa.");
+        var type = test.ExamKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet;
+        if (!isAdmin && !await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, type, test.Id, ct))
+            return ApiResponse.Forbidden("Không có quyền xóa.");
         if (test.PublishStatus == ContentStatus.Published)
             return ApiResponse.Conflict("Không thể xóa đề đã xuất bản.");
 
         test.IsDeleted = true;
+        var examBankEntry = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(entry => !entry.IsDeleted &&
+            entry.OwnerUserId == actorUserId && entry.EntityType == type && entry.TargetEntityId == test.Id, ct);
+        if (examBankEntry is not null) examBankEntry.IsDeleted = true;
         unitOfWork.MockTests.Update(test);
         await unitOfWork.SaveChangesAsync(ct);
         return ApiResponse.Success();
@@ -461,14 +513,8 @@ public sealed class ExamBuilderService(
     {
         var res = new ExamBlueprintValidationResponse();
         if (JlptBlueprintPolicy.IsRightsBlocked(test.RightsStatus))
-        {
-            res.Issues.Add(new(
-                "rightsStatus",
-                null,
-                "Error",
-                "PUBLISH_BLOCKED_RIGHTS",
+            res.Issues.Add(new("rightsStatus", null, "Error", "PUBLISH_BLOCKED_RIGHTS",
                 $"Nội dung có trạng thái bản quyền '{JlptBlueprintPolicy.NormalizeRightsStatus(test.RightsStatus)}' nên bị chặn gửi duyệt/xuất bản."));
-        }
 
         var levelCode = test.CertificateLevel?.Code?.Trim().ToUpperInvariant() ?? string.Empty;
         if (!allowedLevels.Contains(levelCode))
@@ -586,9 +632,8 @@ public sealed class ExamBuilderService(
             PlaybackPolicy = playback,
             ImageUrl = q.ImageUrl ?? q.Passage?.ImageUrl,
             Explanation = q.Explanation,
-            SourceType = q.Passage?.SourceType ?? test.SourceType ?? "Manual",
             SourceReference = q.Passage?.SourceReference ?? test.SourceReference,
-            RightsStatus = q.Passage?.RightsStatus ?? test.RightsStatus,
+            RightsStatus = test.RightsStatus,
             Options = (q.Options ?? [])
                 .Where(o => !o.IsDeleted)
                 .OrderBy(o => o.SortOrder).ThenBy(o => o.Id)
@@ -652,9 +697,6 @@ public sealed class ExamBuilderService(
             RightsStatus = t.RightsStatus,
             BlueprintPolicy = TryDeserialize<ExamBlueprintPolicyDto>(t.BlueprintPolicyJson),
             AiProvenance = TryDeserialize<AiProvenanceDto>(t.AiProvenanceJson),
-            ReviewNote = t.ReviewNote,
-            ReviewedByName = t.ReviewedByName,
-            ReviewedAt = t.ReviewedAt,
             PublishedAt = t.PublishedAt,
             Sections = (t.Sections ?? []).OrderBy(s => s.SortOrder).Select(s => new ExamSectionBuilderDto
             {
@@ -697,9 +739,6 @@ public sealed class ExamBuilderService(
         RightsStatus = t.RightsStatus,
         BlueprintPolicy = TryDeserialize<ExamBlueprintPolicyDto>(t.BlueprintPolicyJson),
         AiProvenance = TryDeserialize<AiProvenanceDto>(t.AiProvenanceJson),
-        ReviewNote = t.ReviewNote,
-        ReviewedByName = t.ReviewedByName,
-        ReviewedAt = t.ReviewedAt,
         PublishedAt = t.PublishedAt,
         Sections = (t.Sections ?? []).Where(s => !s.IsDeleted).OrderBy(s => s.SortOrder).Select(s => new ExamSectionBuilderDto
         {

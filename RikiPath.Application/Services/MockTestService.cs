@@ -1,4 +1,4 @@
-﻿using RikiPath.Application.Helpers;
+using RikiPath.Application.Helpers;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -335,7 +335,7 @@ namespace RikiPath.Application.Services
                 Version = test.Version,
                 TimeLimitMinutes = test.TimeLimitMinutes,
                 EnforceStrictTimer = !IsPracticeExamKind(test.ExamKind),
-                PublishedAt = test.PublishedAt ?? test.ReviewedAt ?? test.CreatedDate,
+                PublishedAt = test.PublishedAt ?? test.CreatedDate,
                 IncludedSkills = includedSkills,
                 Sections = (test.Sections ?? []).Where(section => !section.IsDeleted)
                     .OrderBy(section => section.SortOrder).ThenBy(section => section.Id)
@@ -357,7 +357,7 @@ namespace RikiPath.Application.Services
         private async Task<bool> IsApprovedForLearnersAsync(MockTest test, CancellationToken cancellationToken)
         {
             if (test.IsDeleted || test.IsArchivedVersion) return false;
-            if (ContentAuthoring.JlptBlueprintPolicy.IsRightsBlockedForLegacyOrManaged(test.RightsStatus, test.IsManagedWorkflow))
+            if (ContentAuthoring.JlptBlueprintPolicy.IsRightsBlockedForLegacyOrManaged(test.IsManagedWorkflow))
                 return false;
             if (test.PublishStatus is ContentStatus.PendingReview or ContentStatus.Rejected or ContentStatus.ChangesRequested or ContentStatus.Unpublished)
                 return false;
@@ -1794,7 +1794,6 @@ namespace RikiPath.Application.Services
                     .Select(request => new { request.TargetEntityId, request.RowKey })
                     .ToListAsync(cancellationToken);
                 var result = tests.Where(test => IsLearnerReady(test) &&
-                        !ContentAuthoring.JlptBlueprintPolicy.IsRightsBlockedForLegacyOrManaged(test.RightsStatus, test.IsManagedWorkflow) &&
                         ((test.IsManagedWorkflow && test.PublishStatus == ContentStatus.Published) ||
                          (!test.IsManagedWorkflow && test.PublishStatus != ContentStatus.Unpublished &&
                           (test.PublishStatus == ContentStatus.Published ||
@@ -1857,8 +1856,7 @@ namespace RikiPath.Application.Services
                 }
 
                 var result = tests.Where(test =>
-                        IsLearnerReady(test) &&
-                        !ContentAuthoring.JlptBlueprintPolicy.IsRightsBlockedForLegacyOrManaged(test.RightsStatus, test.IsManagedWorkflow))
+                        IsLearnerReady(test))
                     .Select(ToTestSummary)
                     .ToList();
 
