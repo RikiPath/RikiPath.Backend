@@ -36,6 +36,29 @@ namespace RikiPath.Application.Responses.Content
 
         /// <summary>Requests nội dung có cùng Lesson, phục vụ admin xem và duyệt chung.</summary>
         public List<PendingLessonContentResponse> RelatedLessonContent { get; set; } = new();
+
+        /// <summary>Đoạn đọc/nhóm nghe của đề MockTest đang chờ duyệt, lấy từ payload gửi duyệt.</summary>
+        public List<PendingMockPassageResponse> RelatedMockPassages { get; set; } = new();
+    }
+
+    public sealed class PendingMockPassageResponse
+    {
+        public string SectionCode { get; set; } = string.Empty;
+        public string SectionTitle { get; set; } = string.Empty;
+        public string SkillName { get; set; } = string.Empty;
+        public int SectionSortOrder { get; set; }
+        public int? PassageId { get; set; }
+        public string PassageCode { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public string? PassageText { get; set; }
+        public string? Instructions { get; set; }
+        public string? ListeningSection { get; set; }
+        public string? AudioUrl { get; set; }
+        public string? AudioTranscript { get; set; }
+        public string? ImageUrl { get; set; }
+        public int SortOrder { get; set; }
+        public string? SourceReference { get; set; }
+        public List<int> QuestionSortOrders { get; set; } = new();
     }
 
     public sealed class PendingLessonContentResponse

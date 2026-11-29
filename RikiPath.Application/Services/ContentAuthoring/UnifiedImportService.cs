@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.DTOs.ContentAuthoring;
 using RikiPath.Application.Helpers;
 using RikiPath.Application.IServices;
+using RikiPath.Application.Responses.Content;
 using RikiPath.Application.Responses;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
@@ -150,294 +151,200 @@ public sealed partial class UnifiedImportService(
             }
         }
 
-        var levels = await unitOfWork.CertificateLevels.Query().Where(l => !l.IsDeleted).ToListAsync(ct);
-        var skills = await unitOfWork.LanguageSkills.Query().Where(s => !s.IsDeleted).ToListAsync(ct);
-        var certSections = await unitOfWork.CertificateSections.Query().Where(c => !c.IsDeleted).ToListAsync(ct);
-        var allowedLevels = levels
-            .Where(l => !string.IsNullOrWhiteSpace(l.Code) && CanonicalQuestionValidator.SupportedJlptLevelCodes.Contains(l.Code.Trim().ToUpperInvariant()))
-            .Select(l => l.Code.Trim().ToUpperInvariant())
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var blueprint = request.ExamBlueprint;
+        if (blueprint is null || blueprint.Sections.Count == 0)
+            return ApiResponse<ConfirmUnifiedImportResponse>.Fail(
+                "Gói nhập đề cần ExamBlueprint và các MockTestSection; không tạo câu hỏi độc lập.");
+        if (blueprint.Sections.Any(section => section.QuestionBankItemIds.Count > 0))
+            return ApiResponse<ConfirmUnifiedImportResponse>.Fail(
+                "Không còn hỗ trợ QuestionBankItemIds. Hãy đặt câu hỏi trực tiếp trong section của đề.");
+
+        var level = await unitOfWork.CertificateLevels.Query().AsNoTracking().FirstOrDefaultAsync(
+            l => !l.IsDeleted && l.Code == blueprint.CertificateLevelCode, ct);
+        if (level is null)
+            return ApiResponse<ConfirmUnifiedImportResponse>.Fail("Không tìm thấy cấp độ của đề thi.");
+        var skills = await unitOfWork.LanguageSkills.Query().AsNoTracking().Where(s => !s.IsDeleted).ToListAsync(ct);
+        var certificateSections = await unitOfWork.CertificateSections.Query().AsNoTracking()
+            .Where(section => !section.IsDeleted && section.CertificateLevelId == level.Id).ToListAsync(ct);
+        var allowedLevels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { level.Code };
+        var payload = new MockTestImportPayloadResponse
+        {
+            Title = blueprint.Title.Trim(),
+            Description = blueprint.Description,
+            TimeLimitMinutes = blueprint.TimeLimitMinutes,
+            CertificateLevelId = level.Id,
+            CertificateLevelCode = level.Code,
+            IsPlacementAssessment = ExamKindCompatibility.TryParse(blueprint.ExamKind, out var parsedKind) &&
+                parsedKind == ExamKind.Placement,
+        };
+        if (string.IsNullOrWhiteSpace(payload.Title) || payload.TimeLimitMinutes <= 0)
+            return ApiResponse<ConfirmUnifiedImportResponse>.Fail("Đề thi cần tiêu đề và thời gian làm bài hợp lệ.");
+
+        foreach (var section in blueprint.Sections.OrderBy(s => s.SortOrder))
+        {
+            var normalized = CanonicalQuestionValidator.NormalizeSkillName(section.SkillName);
+            var skill = skills.FirstOrDefault(s => CanonicalQuestionValidator.NormalizeSkillName(s.Name)
+                .Equals(normalized, StringComparison.OrdinalIgnoreCase));
+            if (skill is null)
+                return ApiResponse<ConfirmUnifiedImportResponse>.Fail($"Không tìm thấy kỹ năng của phần '{section.Title}'.");
+            var certificateSection = certificateSections.FirstOrDefault(c =>
+                c.Code.Equals(section.CertificateSectionCode?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (certificateSection is null)
+                return ApiResponse<ConfirmUnifiedImportResponse>.Fail(
+                    $"SectionCode '{section.CertificateSectionCode}' không thuộc cấp độ {level.Code}.");
+            payload.Sections.Add(new MockTestSectionPayloadResponse
+            {
+                Title = section.Title,
+                SortOrder = section.SortOrder,
+                LanguageSkillId = skill.Id,
+                LanguageSkillName = skill.Name,
+                CertificateSectionCode = certificateSection.Code,
+                DurationMinutes = section.DurationMinutes,
+                Instructions = section.Instructions,
+            });
+        }
+        if (payload.Sections.GroupBy(section => section.LanguageSkillId).Any(group => group.Count() > 1))
+            return ApiResponse<ConfirmUnifiedImportResponse>.Fail(
+                "Có nhiều section cùng kỹ năng; file cần xác định section cụ thể cho từng câu hỏi trước khi import.");
+
+        var passageCount = 0;
+        foreach (var row in request.Rows.Where(row => row.PassagePayload is not null))
+        {
+            var dto = row.PassagePayload!;
+            RewriteMediaUrl(dto, uploadedMediaMap);
+            var section = payload.Sections.FirstOrDefault(s =>
+                CanonicalQuestionValidator.NormalizeSkillName(s.LanguageSkillName).Equals(
+                    CanonicalQuestionValidator.NormalizeSkillName(dto.SkillName), StringComparison.OrdinalIgnoreCase));
+            if (section is null)
+                return ApiResponse<ConfirmUnifiedImportResponse>.Fail($"Dòng {row.RowNumber}: passage không khớp section nào.");
+            var validation = CanonicalQuestionValidator.ValidatePassage(dto, false,
+                requireListeningAudio: IsExcelSource(request.SourceFormat));
+            if (!validation.CanSaveDraft)
+                return ApiResponse<ConfirmUnifiedImportResponse>.Fail(
+                    $"Dòng {row.RowNumber}: {string.Join(" ", validation.Errors.Select(error => error.Message))}");
+            var code = string.IsNullOrWhiteSpace(dto.PassageCode) ? $"PASSAGE-{row.RowNumber}" : dto.PassageCode.Trim();
+            if (section.Passages.Any(passage => passage.PassageCode.Equals(code, StringComparison.OrdinalIgnoreCase)))
+                return ApiResponse<ConfirmUnifiedImportResponse>.Fail($"Dòng {row.RowNumber}: trùng PassageCode '{code}'.");
+            section.Passages.Add(new MockPassageImportPayloadResponse
+            {
+                PassageCode = code, Title = dto.Title, PassageText = dto.PassageText,
+                Instructions = dto.Instructions, ListeningSection = dto.ListeningSection,
+                AudioUrl = dto.AudioUrl, AudioTranscript = dto.AudioTranscript, ImageUrl = dto.ImageUrl,
+                SortOrder = passageCount + 1, SourceReference = dto.SourceReference
+            });
+            passageCount++;
+        }
+
+        var questionCount = 0;
+        foreach (var row in request.Rows.Where(row => row.QuestionPayload is not null))
+        {
+            var dto = row.QuestionPayload!;
+            RewriteMediaUrl(dto, uploadedMediaMap);
+            var section = payload.Sections.FirstOrDefault(s =>
+                CanonicalQuestionValidator.NormalizeSkillName(s.LanguageSkillName).Equals(
+                    CanonicalQuestionValidator.NormalizeSkillName(dto.SkillName), StringComparison.OrdinalIgnoreCase));
+            if (section is null)
+                return ApiResponse<ConfirmUnifiedImportResponse>.Fail($"Dòng {row.RowNumber}: câu hỏi không khớp section nào.");
+            if (dto.Passage is not null && !string.IsNullOrWhiteSpace(dto.Passage.PassageCode) &&
+                section.Passages.All(passage => !passage.PassageCode.Equals(dto.Passage.PassageCode, StringComparison.OrdinalIgnoreCase)))
+            {
+                RewriteMediaUrl(dto.Passage, uploadedMediaMap);
+                section.Passages.Add(new MockPassageImportPayloadResponse
+                {
+                    PassageCode = dto.Passage.PassageCode, Title = dto.Passage.Title,
+                    PassageText = dto.Passage.PassageText, Instructions = dto.Passage.Instructions,
+                    ListeningSection = dto.Passage.ListeningSection, AudioUrl = dto.Passage.AudioUrl,
+                    AudioTranscript = dto.Passage.AudioTranscript, ImageUrl = dto.Passage.ImageUrl,
+                    SortOrder = section.Passages.Count + 1, SourceReference = dto.Passage.SourceReference
+                });
+                passageCount++;
+            }
+            if (!string.IsNullOrWhiteSpace(dto.PassageCode) &&
+                section.Passages.All(passage => !passage.PassageCode.Equals(dto.PassageCode, StringComparison.OrdinalIgnoreCase)))
+                return ApiResponse<ConfirmUnifiedImportResponse>.Fail(
+                    $"Dòng {row.RowNumber}: không tìm thấy PassageCode '{dto.PassageCode}' trong section.");
+            dto.CertificateLevelId = level.Id;
+            dto.CertificateLevelCode = level.Code;
+            dto.LanguageSkillId = section.LanguageSkillId;
+            dto.SkillName = section.LanguageSkillName;
+            var validation = CanonicalQuestionValidator.ValidateQuestion(dto, false, allowedLevels,
+                row.RowNumber, requireListeningAudio: IsExcelSource(request.SourceFormat));
+            if (!validation.CanSaveDraft)
+                return ApiResponse<ConfirmUnifiedImportResponse>.Fail(
+                    $"Dòng {row.RowNumber}: {string.Join(" ", validation.Errors.Select(error => error.Message))}");
+            var interaction = QuestionBankService.BuildInteractionDataJson(dto);
+            var answer = QuestionBankService.BuildAnswerKeyJson(dto);
+            section.Questions.Add(new MockQuestionPayloadResponse
+            {
+                SortOrder = ++questionCount,
+                GroupSortOrder = dto.GroupSortOrder,
+                QuestionText = dto.QuestionText,
+                QuestionType = dto.QuestionType,
+                InteractionData = string.IsNullOrWhiteSpace(interaction) ? null : JsonSerializer.Deserialize<JsonElement>(interaction),
+                AnswerKey = string.IsNullOrWhiteSpace(answer) ? null : JsonSerializer.Deserialize<JsonElement>(answer),
+                AudioUrl = dto.AudioUrl,
+                AudioTranscript = dto.AudioTranscript,
+                ImageUrl = dto.ImageUrl,
+                Explanation = dto.Explanation,
+                PassageCode = dto.PassageCode ?? dto.Passage?.PassageCode,
+                Options = dto.Options.Select((option, index) => new ImportOptionPayloadResponse
+                {
+                    SortOrder = option.SortOrder > 0 ? option.SortOrder : index + 1,
+                    OptionText = option.OptionText, ImageUrl = option.ImageUrl,
+                    Explanation = option.Explanation,
+                    IsCorrect = option.IsCorrect
+                }).ToList()
+            });
+        }
+        if (questionCount == 0)
+            return ApiResponse<ConfirmUnifiedImportResponse>.Fail("Đề thi chưa có câu hỏi trong section.");
 
         var batchId = Guid.NewGuid();
-        var now = DateTime.UtcNow;
-        var passageRows = request.Rows.Where(r => r.PassagePayload is not null).ToList();
-        var questionRows = request.Rows.Where(r => r.QuestionPayload is not null).ToList();
-
-        if (passageRows.Count == 0 && questionRows.Count == 0 && request.ExamBlueprint is null)
-            return ApiResponse<ConfirmUnifiedImportResponse>.Fail("Không có dòng hợp lệ nào để xác nhận nhập.");
-
-        var validationFailures = new List<string>();
-        var result = new ConfirmUnifiedImportResponse { BatchId = batchId, ResultingStatus = ContentStatus.Draft };
-        var idempotencyApplied = false;
-        var requireListeningAudio = IsExcelSource(request.SourceFormat);
-
-        await unitOfWork.ExecuteInTransactionAsync(async token =>
+        var entityType = ExamKindCompatibility.TryParse(blueprint.ExamKind, out var kind) &&
+            kind != ExamKind.FullMockTest && kind != ExamKind.Placement
+                ? ImportEntityType.PracticeSet : ImportEntityType.MockTest;
+        var payloadJson = JsonSerializer.Serialize(payload, JsonOpts);
+        var validationError = ExcelContentImportService.ValidateMockTestPayload(payloadJson,
+            skills.ToDictionary(skill => skill.Id, skill => skill.Name),
+            new Dictionary<int, string> { [level.Id] = level.Code },
+            requireFullCoverage: entityType == ImportEntityType.MockTest);
+        if (validationError is not null)
+            return ApiResponse<ConfirmUnifiedImportResponse>.Fail(validationError);
+        var naturalKey = ContentBankKey.From(entityType, $"{payload.Title} / {level.Code}", payloadJson);
+        var bank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
+            !item.IsDeleted && item.OwnerUserId == actorUserId && item.EntityType == entityType &&
+            item.NaturalKey == naturalKey, ct);
+        if (bank is null)
         {
-            var passageByCode = new Dictionary<string, ContentPassage>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var pRow in passageRows)
-            {
-                var pDto = pRow.PassagePayload!;
-                RewriteMediaUrl(pDto, uploadedMediaMap);
-                ResolveLevelSkillOnPassage(pDto, levels, skills);
-                var pVal = CanonicalQuestionValidator.ValidatePassage(
-                    pDto,
-                    forSubmitOrPublish: false,
-                    requireListeningAudio: requireListeningAudio);
-                if (!pVal.CanSaveDraft)
-                {
-                    validationFailures.Add($"Nhóm/Đoạn '{pDto.Title}': {string.Join(" ", pVal.Errors.Select(e => e.Message))}");
-                    continue;
-                }
-
-                var entity = QuestionBankService.BuildPassageEntity(pDto, pVal.ContentFingerprint, actorUserId);
-                entity.SourceType = NormalizeSourceType(request.SourceFormat);
-                entity.PublishStatus = ContentStatus.Draft;
-                await unitOfWork.ContentPassages.AddAsync(entity, token);
-                await unitOfWork.SaveChangesAsync(token);
-
-                if (!string.IsNullOrWhiteSpace(pDto.PassageCode))
-                    passageByCode[pDto.PassageCode.Trim()] = entity;
-
-                var pApproval = new ContentApprovalRequest
-                {
-                    BatchId = batchId,
-                    EntityType = ImportEntityType.Passage,
-                    Action = ImportRowAction.New,
-                    TargetEntityId = entity.Id,
-                    RowKey = $"{pDto.CertificateLevelCode} · {pDto.SkillName} · {pDto.Title}",
-                    PayloadJson = JsonSerializer.Serialize(pDto, JsonOpts),
-                    SourceRowNumber = pRow.RowNumber,
-                    SourceFileName = request.SourceFileName,
-                    Status = ContentApprovalStatus.Draft,
-                    SubmittedByUserId = actorUserId,
-                    SubmittedAt = now,
-                    SourceType = entity.SourceType,
-                    SourceReference = entity.SourceReference,
-                    RightsStatus = entity.RightsStatus,
-                    CertificateLevelId = entity.CertificateLevelId,
-                    LanguageSkillId = entity.LanguageSkillId,
-                    IdempotencyKey = !idempotencyApplied && !string.IsNullOrWhiteSpace(request.IdempotencyKey) ? request.IdempotencyKey.Trim() : null,
-                };
-                idempotencyApplied = true;
-                await unitOfWork.ContentApprovalRequests.AddAsync(pApproval, token);
-                result.PassagesDrafted++;
-            }
-
-            var createdQuestions = new List<(QuestionBankItem Entity, CanonicalQuestionDto Dto, int SectionOrder)>();
-            var rowOrder = 1;
-            foreach (var qRow in questionRows)
-            {
-                var qDto = qRow.QuestionPayload!;
-                RewriteMediaUrl(qDto, uploadedMediaMap);
-                ResolveLevelSkillOnQuestion(qDto, levels, skills);
-
-                int? passageId = qDto.PassageId;
-                ContentPassage? linkedPassage = null;
-                if (!passageId.HasValue && !string.IsNullOrWhiteSpace(qDto.PassageCode) &&
-                    passageByCode.TryGetValue(qDto.PassageCode.Trim(), out linkedPassage))
-                {
-                    passageId = linkedPassage.Id;
-                    if (string.IsNullOrWhiteSpace(qDto.AudioUrl) && !string.IsNullOrWhiteSpace(linkedPassage.AudioUrl))
-                        qDto.AudioUrl = linkedPassage.AudioUrl;
-                }
-                else if (qDto.Passage is not null && !string.IsNullOrWhiteSpace(qDto.Passage.PassageText) && !passageId.HasValue)
-                {
-                    var key = !string.IsNullOrWhiteSpace(qDto.Passage.PassageCode) ? qDto.Passage.PassageCode : qDto.Passage.Title;
-                    if (!passageByCode.TryGetValue(key, out linkedPassage))
-                    {
-                        qDto.Passage.CertificateLevelId = qDto.CertificateLevelId;
-                        qDto.Passage.CertificateLevelCode = qDto.CertificateLevelCode;
-                        qDto.Passage.LanguageSkillId = qDto.LanguageSkillId;
-                        qDto.Passage.SkillName = qDto.SkillName;
-                        var pVal = CanonicalQuestionValidator.ValidatePassage(qDto.Passage, false);
-                        linkedPassage = QuestionBankService.BuildPassageEntity(qDto.Passage, pVal.ContentFingerprint, actorUserId);
-                        linkedPassage.SourceType = NormalizeSourceType(request.SourceFormat);
-                        await unitOfWork.ContentPassages.AddAsync(linkedPassage, token);
-                        await unitOfWork.SaveChangesAsync(token);
-                        passageByCode[key] = linkedPassage;
-                        result.PassagesDrafted++;
-                    }
-                    passageId = linkedPassage.Id;
-                }
-
-                var qVal = CanonicalQuestionValidator.ValidateQuestion(
-                    qDto,
-                    forSubmitOrPublish: false,
-                    allowedLevels,
-                    qRow.RowNumber,
-                    requireListeningAudio: requireListeningAudio);
-                if (!qVal.CanSaveDraft)
-                {
-                    validationFailures.Add($"Dòng {qRow.RowNumber}: {string.Join(" ", qVal.Errors.Select(e => e.Message))}");
-                    continue;
-                }
-
-                if (qVal.IncompleteMedia)
-                    result.Warnings.Add($"Dòng {qRow.RowNumber}: Thiếu file audio Nghe hiểu — lưu Draft chưa hoàn chỉnh.");
-
-                var qEntity = new QuestionBankItem
-                {
-                    QuestionIdentity = Guid.NewGuid(),
-                    Version = 1,
-                    PublishStatus = ContentStatus.Draft,
-                    AuthorUserId = actorUserId,
-                };
-                qDto.SourceType = NormalizeSourceType(request.SourceFormat);
-                QuestionBankService.ApplyQuestionDtoToEntity(qEntity, qDto, qVal.ContentFingerprint, passageId);
-                await unitOfWork.QuestionBankItems.AddAsync(qEntity, token);
-                await unitOfWork.SaveChangesAsync(token);
-
-                createdQuestions.Add((qEntity, qDto, qDto.GroupSortOrder > 0 ? qDto.GroupSortOrder : rowOrder));
-
-                var approval = new ContentApprovalRequest
-                {
-                    BatchId = batchId,
-                    EntityType = ImportEntityType.QuestionBank,
-                    Action = ImportRowAction.New,
-                    TargetEntityId = qEntity.Id,
-                    RowKey = $"{qDto.CertificateLevelCode} · {qDto.SkillName} · {(qDto.QuestionText.Length > 45 ? qDto.QuestionText[..45] + "…" : qDto.QuestionText)}",
-                    PayloadJson = JsonSerializer.Serialize(qDto, JsonOpts),
-                    SourceRowNumber = qRow.RowNumber > 0 ? qRow.RowNumber : rowOrder,
-                    SourceFileName = request.SourceFileName,
-                    Status = ContentApprovalStatus.Draft,
-                    SubmittedByUserId = actorUserId,
-                    SubmittedAt = now,
-                    SourceType = qEntity.SourceType,
-                    SourceReference = qEntity.SourceReference,
-                    RightsStatus = qEntity.RightsStatus,
-                    CertificateLevelId = qEntity.CertificateLevelId,
-                    LanguageSkillId = qEntity.LanguageSkillId,
-                    ValidationSummaryJson = JsonSerializer.Serialize(qVal, JsonOpts),
-                    IdempotencyKey = !idempotencyApplied && !string.IsNullOrWhiteSpace(request.IdempotencyKey) ? request.IdempotencyKey.Trim() : null,
-                };
-                idempotencyApplied = true;
-                await unitOfWork.ContentApprovalRequests.AddAsync(approval, token);
-                result.QuestionsDrafted++;
-                rowOrder++;
-            }
-
-            if (validationFailures.Count > 0)
-                throw new InvalidOperationException(string.Join(" | ", validationFailures.Take(5)));
-
-            if (request.ExamBlueprint is not null)
-            {
-                var bp = request.ExamBlueprint;
-                var bpLevel = levels.FirstOrDefault(l => l.Code.Equals(bp.CertificateLevelCode?.Trim(), StringComparison.OrdinalIgnoreCase))
-                    ?? throw new InvalidOperationException($"Không tìm thấy cấp độ '{bp.CertificateLevelCode}'.");
-
-                var examKind = Enum.TryParse<ExamKind>(bp.ExamKind, true, out var parsedKind)
-                    ? parsedKind : ExamKind.FullMockTest;
-
-                var mockTest = new MockTest
-                {
-                    Title = bp.Title.Trim(),
-                    Description = bp.Description?.Trim(),
-                    TimeLimitMinutes = Math.Max(1, bp.TimeLimitMinutes),
-                    CertificateLevelId = bpLevel.Id,
-                    ExamKind = examKind,
-                    PublishStatus = ContentStatus.Draft,
-                    Version = Math.Max(1, bp.Version),
-                    IsManagedWorkflow = true,
-                    AuthorUserId = actorUserId,
-                    SourceType = NormalizeSourceType(request.SourceFormat),
-                    SourceReference = bp.SourceReference?.Trim(),
-                    RightsStatus = bp.RightsStatus?.Trim(),
-                    IncludedSkillsJson = bp.IncludedSkills.Count > 0 ? JsonSerializer.Serialize(bp.IncludedSkills, JsonOpts) : null,
-                    BlueprintPolicyJson = JsonSerializer.Serialize(new
-                    {
-                        examKind = examKind.ToString(),
-                        showAnswersAfterSubmit = true,
-                        showExplanationsAfterSubmit = true,
-                    }, JsonOpts),
-                    Sections = [],
-                };
-
-                var secList = bp.Sections.Count > 0
-                    ? bp.Sections
-                    : [new UnifiedImportSectionPreviewDto
-                    {
-                        SortOrder = 1,
-                        Title = bp.Title,
-                        SkillName = createdQuestions.FirstOrDefault().Dto?.SkillName ?? "Vocabulary",
-                    }];
-
-                foreach (var sec in secList.OrderBy(s => s.SortOrder))
-                {
-                    var skillNorm = CanonicalQuestionValidator.NormalizeSkillName(sec.SkillName);
-                    var skill = skills.FirstOrDefault(s => CanonicalQuestionValidator.NormalizeSkillName(s.Name).Equals(skillNorm, StringComparison.OrdinalIgnoreCase))
-                        ?? skills.First();
-                    var certSec = (!string.IsNullOrWhiteSpace(sec.CertificateSectionCode)
-                        ? certSections.FirstOrDefault(c => c.Code.Equals(sec.CertificateSectionCode.Trim(), StringComparison.OrdinalIgnoreCase))
-                        : null)
-                        ?? certSections.FirstOrDefault(c => c.CertificateLevelId == bpLevel.Id)
-                        ?? throw new InvalidOperationException($"Chưa cấu hình CertificateSection cho cấp độ {bpLevel.Code}.");
-
-                    var mockSection = new MockTestSection
-                    {
-                        Title = sec.Title.Trim(),
-                        SortOrder = sec.SortOrder,
-                        LanguageSkillId = skill.Id,
-                        CertificateSectionId = certSec.Id,
-                        DurationMinutes = sec.DurationMinutes,
-                        Instructions = sec.Instructions?.Trim(),
-                        Questions = [],
-                    };
-
-                    // Liên kết các câu hỏi mới tạo cùng section hoặc từ ngân hàng câu hỏi sẵn có
-                    var matchingCreated = secList.Count == 1
-                        ? createdQuestions
-                        : createdQuestions.Where(c => c.Dto.GroupSortOrder == sec.SortOrder ||
-                            CanonicalQuestionValidator.NormalizeSkillName(c.Dto.SkillName).Equals(skillNorm, StringComparison.OrdinalIgnoreCase)).ToList();
-
-                    var qOrder = 1;
-                    foreach (var (bankEntity, qDto, _) in matchingCreated)
-                    {
-                        mockSection.Questions.Add(CreateLinkedMockQuestion(bankEntity, qOrder++));
-                    }
-
-                    if (sec.QuestionBankItemIds.Count > 0)
-                    {
-                        var referencedItems = await unitOfWork.QuestionBankItems.Query()
-                            .Where(q => !q.IsDeleted && sec.QuestionBankItemIds.Contains(q.Id))
-                            .ToListAsync(token);
-                        foreach (var bankItem in referencedItems)
-                            mockSection.Questions.Add(CreateLinkedMockQuestion(bankItem, qOrder++));
-                    }
-
-                    mockTest.Sections.Add(mockSection);
-                }
-
-                await unitOfWork.MockTests.AddAsync(mockTest, token);
-                await unitOfWork.SaveChangesAsync(token);
-                result.ExamDraftId = mockTest.Id;
-
-                var examApproval = new ContentApprovalRequest
-                {
-                    BatchId = batchId,
-                    EntityType = examKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet,
-                    Action = ImportRowAction.New,
-                    TargetEntityId = mockTest.Id,
-                    RowKey = $"{mockTest.Title} / {bpLevel.Code} (v{mockTest.Version})",
-                    PayloadJson = JsonSerializer.Serialize(bp, JsonOpts),
-                    SourceRowNumber = 1,
-                    SourceFileName = request.SourceFileName,
-                    Status = ContentApprovalStatus.Draft,
-                    SubmittedByUserId = actorUserId,
-                    SubmittedAt = now,
-                    SourceType = mockTest.SourceType ?? "Import",
-                    SourceReference = mockTest.SourceReference,
-                    RightsStatus = mockTest.RightsStatus,
-                    CertificateLevelId = mockTest.CertificateLevelId,
-                    IdempotencyKey = !idempotencyApplied && !string.IsNullOrWhiteSpace(request.IdempotencyKey) ? request.IdempotencyKey.Trim() : null,
-                };
-                idempotencyApplied = true;
-                await unitOfWork.ContentApprovalRequests.AddAsync(examApproval, token);
-            }
-
-            await unitOfWork.SaveChangesAsync(token);
-        }, ct);
-
+            bank = new ContentBankItem { OwnerUserId = actorUserId, EntityType = entityType, NaturalKey = naturalKey };
+            await unitOfWork.ContentBankItems.AddAsync(bank, ct);
+        }
+        else if (bank.Status == ContentApprovalStatus.PendingReview)
+            return ApiResponse<ConfirmUnifiedImportResponse>.Conflict("Đề này đang chờ admin duyệt.");
+        bank.PayloadJson = payloadJson;
+        bank.Status = ContentApprovalStatus.Draft;
+        bank.LatestBatchId = batchId;
+        var approval = new ContentApprovalRequest
+        {
+            BatchId = batchId, EntityType = entityType,
+            Action = bank.TargetEntityId.HasValue ? ImportRowAction.Modified : ImportRowAction.New,
+            TargetEntityId = bank.TargetEntityId,
+            RowKey = $"{payload.Title} / {level.Code}", PayloadJson = payloadJson,
+            SourceRowNumber = 1, SourceFileName = request.SourceFileName,
+            Status = ContentApprovalStatus.Draft, SubmittedByUserId = actorUserId,
+            SubmittedAt = DateTime.UtcNow, SourceType = NormalizeSourceType(request.SourceFormat),
+            SourceReference = blueprint.SourceReference, RightsStatus = blueprint.RightsStatus,
+            CertificateLevelId = level.Id,
+            IdempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim()
+        };
+        await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
+        await unitOfWork.SaveChangesAsync(ct);
+        var result = new ConfirmUnifiedImportResponse
+        {
+            BatchId = batchId, ExamDraftId = null, PassagesDrafted = passageCount,
+            QuestionsDrafted = questionCount, ResultingStatus = ContentStatus.Draft,
+            Warnings = ["Đã lưu bản nháp trong Content Bank; các bảng đề thi chỉ được ghi sau khi admin duyệt."]
+        };
         return ApiResponse<ConfirmUnifiedImportResponse>.Success(result);
     }
 
@@ -1444,47 +1351,6 @@ public sealed partial class UnifiedImportService(
             SummaryText = qDto.QuestionText,
             QuestionPayload = qDto,
         });
-    }
-
-    private static MockQuestion CreateLinkedMockQuestion(QuestionBankItem bank, int sortOrder)
-    {
-        var opts = new List<MockQuestionOption>();
-        if (!string.IsNullOrWhiteSpace(bank.OptionsJson))
-        {
-            try
-            {
-                var parsed = JsonSerializer.Deserialize<List<CanonicalOptionDto>>(bank.OptionsJson, JsonOpts) ?? [];
-                opts = parsed.Select((o, idx) => new MockQuestionOption
-                {
-                    SortOrder = o.SortOrder > 0 ? o.SortOrder : idx + 1,
-                    OptionText = o.OptionText,
-                    ImageUrl = o.ImageUrl,
-                    IsCorrect = o.IsCorrect,
-                }).ToList();
-            }
-            catch (JsonException) { }
-        }
-
-        return new MockQuestion
-        {
-            QuestionBankItemId = bank.Id,
-            QuestionVersion = bank.Version,
-            PassageId = bank.PassageId,
-            TemplateKind = bank.TemplateKind,
-            QuestionGroupTitle = bank.QuestionGroupTitle,
-            PlaybackPolicyJson = bank.PlaybackPolicyJson,
-            SkillMetadataJson = bank.SkillMetadataJson,
-            QuestionText = bank.QuestionText,
-            QuestionType = bank.QuestionType,
-            InteractionDataJson = bank.InteractionDataJson,
-            AnswerKeyJson = bank.AnswerKeyJson,
-            AudioUrl = bank.AudioUrl,
-            AudioTranscript = bank.AudioTranscript,
-            ImageUrl = bank.ImageUrl,
-            Explanation = bank.Explanation,
-            SortOrder = sortOrder,
-            Options = opts,
-        };
     }
 
     private static void ResolveLevelSkillOnPassage(

@@ -143,12 +143,9 @@ public static class JlptBlueprintPolicy
         return BlockedValues.Contains(trimmed) || !AuthorizedValues.Contains(trimmed);
     }
 
-    public static bool IsRightsBlockedForLegacyOrManaged(string? rightsStatus, bool isManagedWorkflow)
+    public static bool IsRightsBlockedForLegacyOrManaged(bool isManagedWorkflow)
     {
-        if (string.IsNullOrWhiteSpace(rightsStatus))
-            return isManagedWorkflow;
-
-        return IsRightsBlocked(rightsStatus);
+        return true;
     }
 
     public static (bool Blocked, HttpStatusCode StatusCode, string? Message) CheckPublishRights(params string?[] statuses)

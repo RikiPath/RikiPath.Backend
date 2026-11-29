@@ -109,13 +109,15 @@ namespace RikiPath.Infrastructure
         public IGenericRepository<MentorAttendanceRecord> MentorAttendanceRecords { get; }
         public void AddMentorOutboxEvent(MentorOutboxEvent outboxEvent) => _context.MentorOutboxEvents.Add(outboxEvent);
         public IContentApprovalRequestRepository ContentApprovalRequests { get; }
+        public IGenericRepository<ContentBankItem> ContentBankItems { get; }
 
         public IContentAiReviewRepository ContentAiReviews { get; }
         public IGenericRepository<ContentPassage> ContentPassages { get; }
-        public IGenericRepository<QuestionBankItem> QuestionBankItems { get; }
+        public IGenericRepository<MockQuestion> QuestionBankItems { get; }
         public UnitOfWork(AppDbContext context)
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
+            ContentBankItems = new GenericRepository<ContentBankItem>(_context);
             StudyCourses = new StudyCourseRepository(_context);
             StudyCoursePlans = new GenericRepository<StudyCoursePlan>(_context);
             StudyCohorts = new GenericRepository<StudyCohort>(_context);
@@ -209,7 +211,7 @@ namespace RikiPath.Infrastructure
 
             ContentAiReviews = new ContentAiReviewRepository(_context);
             ContentPassages = new GenericRepository<ContentPassage>(_context);
-            QuestionBankItems = new GenericRepository<QuestionBankItem>(_context);
+            QuestionBankItems = new GenericRepository<MockQuestion>(_context);
         }
 
         public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

@@ -149,6 +149,12 @@ namespace RikiPath.Application.Responses.PlacementTests
         [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
         public string? ImageUrl { get; set; }
 
+        public int? PassageId { get; set; }
+        public string? PassageTitle { get; set; }
+        public string? PassageText { get; set; }
+        public string? PassageInstructions { get; set; }
+        public string? PassageImageUrl { get; set; }
+
         public List<PlacementTestOptionResponse> Options { get; set; } = [];
     }
 

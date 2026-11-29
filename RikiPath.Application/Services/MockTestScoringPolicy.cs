@@ -87,8 +87,7 @@ public static class MockTestScoringPolicy
         };
 
     public static bool IsPracticeExamKind(string? examKind) =>
-        string.Equals(examKind, nameof(ExamKind.PracticeSet), StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(examKind, nameof(ExamKind.MixedPractice), StringComparison.OrdinalIgnoreCase);
+        ExamKindCompatibility.IsLegacyPractice(examKind);
 
     public static JlptMockSpec? TryGetMockSpec(string? levelCode) =>
         string.IsNullOrWhiteSpace(levelCode) ? null : MockSpecs.GetValueOrDefault(levelCode.Trim());
@@ -99,7 +98,7 @@ public static class MockTestScoringPolicy
     public static double ResolveQuestionWeight(MockQuestion question)
     {
         var w = TryParseWeightFromJson(question.SkillMetadataJson)
-            ?? TryParseWeightFromJson(question.QuestionBankItem?.SkillMetadataJson);
+            ?? TryParseWeightFromJson(question?.SkillMetadataJson);
         return w is > 0 and < 10_000 ? w.Value : 1d;
     }
 
