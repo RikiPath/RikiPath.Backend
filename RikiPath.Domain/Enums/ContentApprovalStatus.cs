@@ -8,5 +8,6 @@ namespace RikiPath.Domain.Enums
         Approved,
         Rejected,
         ChangesRequested,
+        Unpublished,
     }
 }

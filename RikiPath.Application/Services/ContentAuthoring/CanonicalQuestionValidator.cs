@@ -88,16 +88,6 @@ public static partial class CanonicalQuestionValidator
         ValidateSkillSpecificRules(question, skill, forSubmitOrPublish, requireListeningAudio, result, rowNumber);
         ValidateMediaUrls(question, result, rowNumber);
 
-        if (forSubmitOrPublish && JlptBlueprintPolicy.IsRightsBlocked(question.RightsStatus))
-        {
-            result.Errors.Add(Issue(
-                "rightsStatus",
-                rowNumber,
-                "Error",
-                "PUBLISH_BLOCKED_RIGHTS",
-                $"Câu hỏi có trạng thái bản quyền '{JlptBlueprintPolicy.NormalizeRightsStatus(question.RightsStatus)}' nên chưa thể gửi duyệt/xuất bản."));
-        }
-
         result.ContentFingerprint = ComputeQuestionFingerprint(question);
         result.CanSaveDraft = result.Errors.Count == 0;
         result.CanPublish = result.Errors.Count == 0 && !result.IncompleteMedia;

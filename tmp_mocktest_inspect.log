@@ -1,0 +1,727 @@
+{"kind":"workbook","id":"wb/xk62g8","sheets":8,"tables":7}
+{"kind":"sheet","id":"ws/ueclos","name":"Kanji","index":0,"range":"A1:H51","address":"A1:H51","tables":1}
+{"kind":"table","sheet":"Kanji","address":"A1:H51","rows":51,"cols":8,"values":[["Character","Sino Vietnamese","Meaning","On Yomi","Kun Yomi","Stroke Count","Certificate Level Code","Lesson Title"],["日","NHẬT","Ngày, mặt trời, Nhật Bản","ニチ, ジツ","ひ, -び, -か",4,"N5","Bài 1: Chào hỏi & Hán tự"],["本","BỔN","Sách, gốc, ngọn","ホン","もと",5,"N5","Bài 1: Chào hỏi & Hán tự"],["人","NHÂN","Người","ジン, ニン","ひと, -り, -と",2,"N5",null],["月","NGUYỆT","Trăng, tháng","ゲツ, ガツ","つき",4,"N5",null],["火","HỎA","Lửa","カ","ひ, -び, ほ-",4,"N5",null],["水","THỦY","Nước","スイ","みず, みず-",4,"N5",null],["木","MỘC","Cây, gỗ","モク, ボク","き, こ-",4,"N5",null],["金","KIM","Vàng, tiền","キン, コン","かね, かな-",8,"N5",null],["土","THỔ","Đất","ド, ト","つち",3,"N5",null],["山","SƠN","Núi","サン, セン","やま",3,"N5",null],["川","XUYÊN","Sông","セン","かわ",3,"N5",null],["田","ĐIỀN","Ruộng","デン","た",5,"N5",null],["学","HỌC","Học, học vấn","ガク","まな.ぶ",8,"N5",null],["校","HIỆU","Trường học","コウ","-",10,"N5",null],["生","SINH","Sống, sinh ra, học sinh","セイ, ショウ","い.きる, う.まれる, なま",5,"N5",null],["先","TIÊN","Trước, tiên","セン","さき, まず",6,"N5",null],["私","TƯ","Tôi, riêng tư","シ","わたし, わたくし",7,"N5",null],["大","ĐẠI","Lớn, to","ダイ, タイ","おお.きい, おお-",3,"N5",null],["小","TIỂU","Nhỏ, bé","ショウ","ちい.さい, こ-, お-",3,"N5",null],["中","TRUNG","Trong, giữa","チュウ","なか",4,"N5",null],["年","NIÊN","Năm, tuổi","ネン","とし",6,"N5",null],["上","THƯỢNG","Trên, ở trên","ジョウ, ショウ","うえ, あ.がる, のぼ.る",3,"N5",null],["下","HẠ","Dưới, ở dưới","カ, ゲ","した, さ.がる, くだ.る",3,"N5",null],["行","HÀNH","Đi, thực hiện","コウ, ギョウ","い.く, おこな.う",6,"N5",null],["来","LAI","Đến","ライ","く.る, き.たる",7,"N5",null],["見","KIẾN","Nhìn, xem","ケン","み.る, み.える",7,"N5",null],["食","THỰC","Ăn, thực phẩm","ショク, ジキ","た.べる, く.う",9,"N5",null],["飲","ẨM","Uống","イン","の.む",12,"N5",null],["車","XA","Xe","シャ","くるま",7,"N5",null],["円","VIÊN","Đồng Yên, tròn","エン","まる.い",4,"N5",null],["子","TỬ","Con, đứa trẻ","シ, ス","こ",3,"N5",null],["女","NỮ","Phụ nữ, con gái","ジョ, ニョ","おんな, め",3,"N5",null],["男","NAM","Đàn ông, con trai","ダン, ナン","おとこ",7,"N5",null],["目","MỤC","Mắt, mục","モク, ボク","め, -め",5,"N5",null],["口","KHẨU","Miệng, cổng","コウ, ク","くち",3,"N5",null],["耳","NHĨ","Tai","ジ","みみ",6,"N5",null],["手","THỦ","Tay","シュ, ズ","て, て-",4,"N5",null],["足","TÚC","Chân, đầy đủ","ソク","あし, た.りる",7,"N5",null],["天","THIÊN","Trời, thiên nhiên","テン","あまつ, あめ",4,"N5",null],["気","KHÍ","Khí chất, tinh thần","キ, ケ","いき",6,"N5",null],["会","HỘI","Gặp gỡ, hội họp","カイ, エ","あ.う",6,"N4",null],["同","ĐỒNG","Giống nhau, cùng","ドウ","おな.じ",6,"N4",null],["事","SỰ","Việc, sự việc","ジ, ズ","こと",8,"N4",null],["自","TỰ","Tự bản thân","ジ, シ","みずか.ら",6,"N4",null],["社","XÃ","Công ty, xã hội","シャ","やしろ",7,"N4",null],["発","PHÁT","Phát xuất, khởi hành","ハツ, ホツ","た.つ",9,"N4",null],["者","GIẢ","Người (chỉ đối tượng)","シャ","もの",8,"N4",null],["地","ĐỊA","Đất, trái đất","チ, ジ","-",6,"N4",null],["業","NGHIỆP","Nghề nghiệp, công nghiệp","ギョウ, ゴウ","わざ",13,"N4",null],["方","PHƯƠNG","Phương hướng, người","ホウ","かた, -かた",4,"N4",null]]}
+{"kind":"sheet","id":"ws/l0gc1i","name":"Grammar Pattern","index":1,"range":"A1:G26","address":"A1:G26","tables":1}
+{"kind":"table","sheet":"Grammar Pattern","address":"A1:G26","rows":26,"cols":7,"values":[["Title","Structure","UsageNotes","Example Sentence","Example Sentence Meaning","Certificate Level Code","Lesson Title"],["~てはいけない","V-て + はいけない / はいけません","Dùng để diễn tả sự cấm đoán, không được phép làm gì.","ここで写真を撮ってはいけません。","Không được chụp ảnh ở đây.","N5","Bài 2: Quy tắc phòng học"],["~ほうがいい","V-た / V-ない + ほうがいい","Dùng để đưa ra lời khuyên nên hoặc không nên làm gì.","毎日運動したほうがいいですよ。","Mọi người nên tập thể dục mỗi ngày.","N5",null],["~なければならない","V-ない (bỏ い) + なければならない","Diễn tả nghĩa bắt buộc phải làm gì đó.","明日、試験があるので勉強しなければならない。","Vì ngày mai có bài thi nên tôi phải học bài.","N5",null],["~ことができる","V-辞書形 + ことができる","Diễn tả khả năng hay năng lực làm việc gì.","日本語で話すことができます。","Tôi có thể nói chuyện bằng tiếng Nhật.","N5",null],["~つもりだ","V-辞書形 / V-ない + つもりだ","Diễn tả dự định, ý định làm gì trong tương lai.","来年日本へ行くつもりです。","Tôi dự định năm sau sẽ đi Nhật Bản.","N5",null],["~たことがある","V-た + ことがある","Diễn tả kinh nghiệm đã từng làm gì trong quá khứ.","富士山に登ったことがありますか。","Bạn đã từng leo núi Phú Sĩ chưa?","N5",null],["~たい","V-ます (bỏ ます) + たい","Diễn tả mong muốn của bản thân muốn làm gì.","新しい車を買いたいです。","Tôi muốn mua một chiếc xe hơi mới.","N5",null],["~ながら","V-ます (bỏ ます) + ながら","Diễn tả hai hành động diễn ra song song cùng lúc.","音楽を聞きながら勉強します。","Tôi vừa nghe nhạc vừa học bài.","N5",null],["~でしょう","Động từ / Tính từ / Danh từ + でしょう","Dùng để dự đoán hoặc hỏi ý kiến xác nhận nhẹ nhàng.","明日は雨が降るでしょう。","Ngày mai có lẽ trời sẽ mưa.","N5",null],["~まえに","V-辞書形 / N の + まえに","Diễn tả hành động làm gì đó trước một sự việc.","寝る前に、薬を飲みます。","Uống thuốc trước khi đi ngủ.","N5",null],["~そうです (Truyền đạt)","Thể thông thường + そうだ / そうです","Dùng để truyền đạt lại thông tin nghe được từ nguồn khác.","天気予報によると、明日は雨が降るそうです。","Theo dự báo thời tiết thì nghe nói ngày mai trời sẽ mưa.","N4",null],["~ために","V-辞書形 / N の + ために","Diễn tả mục đích (để/cho) hoặc nguyên nhân."," we 日本留学のために、日本語を勉強しています。","Tôi đang học tiếng Nhật để đi du học Nhật Bản.","N4",null],["~ようにする","V-辞書形 / V-ない + ようにする","Thói quen cố gắng/nỗ lực làm gì đó thường xuyên.","毎日野菜を食べるようにしています。","Tôi luôn cố gắng ăn rau mỗi ngày.","N4",null],["~はずだ","Thể thông thường + はずだ / はずです","Thể hiện phán đoán chắc chắn dựa trên căn cứ (chắc chắn là...).","彼はもうすぐ着くはずです。","Anh ấy chắc chắn sắp đến nơi rồi.","N4",null],["~てしまう","V-て + しまう / しまいました","Diễn tả hành động hoàn thành trọn vẹn hoặc hối tiếc.","宿題を忘れてしまいました。","Tôi lỡ quên làm bài tập mất rồi.","N4",null],["~やすい / ~にくい","V-ます (bỏ ます) + やすい / にくい","Diễn tả tính chất dễ hoặc khó làm việc gì.","この Pen は書きやすいです。","Cây bút này rất dễ viết.","N4",null],["~すぎる","V-ます (bỏ ます) / A-い (bỏ い) + すぎる","Diễn tả việc gì đó quá mức cho phép.","昨晩は酒を飲みすぎました。","Tối qua tôi đã uống quá nhiều rượu.","N4",null],["~たら","V-た / A-かった / N-だった + ら","Diễn tả điều kiện 'Nếu... thì...' hoặc giả định.","安かったら、買います。","Nếu rẻ thì tôi sẽ mua.","N4",null],["~について","N + について / についての + N","Diễn tả chủ đề, đối tượng 'Về...', 'Liên quan đến...'","日本の culture について nghiên cứu しています。","Tôi đang nghiên cứu về văn hóa Nhật Bản.","N3",null],["~に関して","N + に関して / に関する + N","Thể hiện sự liên quan đến chủ đề (Trang trọng hơn について).","この問題に関して、ご ý kiến はありますか。","Liên quan đến vấn đề này, quý vị có ý kiến gì không?","N3",null],["~に違いない","Thể thông thường (N/A-な bỏ だ) + に違いない","Phán đoán mang tính khẳng định mạnh mẽ (Nhất định là.../Không thể sai...)","彼が犯人に違いない。","Anh ta nhất định là thủ phạm.","N3",null],["~おかげで","Thể thông thường / N の + おかげで","Nhờ có... (Diễn tả nguyên nhân dẫn đến kết quả tốt đẹp).","先生のおかげで、N3に合格しました。","Nhờ có thầy/cô mà em đã đỗ N3.","N3",null],["~せいで","Thể thông thường / N の + せいで","Tại.../Tại vì... (Diễn tả nguyên nhân dẫn đến kết quả xấu).","雨のせいで、試合が中止になった。","Tại vì trời mưa nên trận đấu đã bị hủy.","N3",null],["~とおりに","V-辞書形 / V-た / N の + とおりに","Theo như..., Đúng như... (Làm theo chỉ dẫn/mẫu).","説明書の通りに組み立ててください。","Hãy lắp ráp đúng theo như sách hướng dẫn.","N3",null],["~ように","V-辞書形 / V-ない + ように","Để sao cho... (Mục đích đạt trạng thái mong muốn).","忘れないように、ノートにメモします。","Tôi ghi chép vào sổ tay để không bị quên.","N3",null]]}
+{"kind":"sheet","id":"ws/l6c8lu","name":"Vocabulary","index":2,"range":"A1:G26","address":"A1:G26","tables":1}
+{"kind":"table","sheet":"Vocabulary","address":"A1:G26","rows":26,"cols":7,"values":[["Word","Reading","Meaning","ExampleSentence","ExampleSentenceMeaning","CertificateLevelCode","Lesson Title"],["私","わたし","Tôi Đây kkkkkkkk","私は学生です。","Tôi là học sinh.","N5","Bài 1: Chào hỏi & Hán tự"],["学校","がっこう","Trường học","毎朝、学校へ行きます。","Mỗi sáng tôi đều đến trường.","N5",null],["食べる","たべる","Ăn","朝ご飯を食べます。","Tôi ăn cơm sáng.","N5",null],["飲む","のむ","Uống","水を飲みます。","Tôi uống nước.","N5",null],["本","ほん","Sách","図書館で本を借りました。","Tôi đã mượn sách ở thư viện.","N5",null],["先生","せんせい","Thầy / Cô giáo","田中先生はとても親切です。","Thầy Tanaka rất thân thiện.","N5",null],["友達","ともだち","Bạn bè","週末、友達と映画を見ました。","Cuối tuần tôi đã đi xem phim cùng bạn.","N5",null],["行く","いく","Đi","明日、東京へ行きます。","Ngày mai tôi sẽ đi Tokyo.","N5",null],["来る","くる","Đến","友達が家へ来ました。","Bạn tôi đã đến nhà tôi.","N5",null],["見る","みる","Nhìn, xem","テレビを見ます。","Tôi xem tivi.","N5",null],["準備","じゅんび","Chuẩn bị","旅行の準備をします。","Tôi chuẩn bị cho chuyến du lịch.","N4",null],["経験","けいけん","Kinh nghiệm","日本での生活はいい経験になりました。","Cuộc sống ở Nhật Bản là một kinh nghiệm tốt.","N4",null],["約束","やくそく","Lời hứa, cuộc hẹn","友達と約束があります。","Tôi có cuộc hẹn với bạn.","N4",null],["世界","せかい","Thế giới","世界中を旅行したいです。","Tôi muốn đi du lịch vòng quanh thế giới.","N4",null],["質問","しつもん","Câu hỏi","何か質問はありますか。","Mọi người có câu hỏi gì không?","N4",null],["注意","ちゅうい","Chú ý, cẩn thận","車に注意してください。","Hãy chú ý xe cộ.","N4",null],["紹介","しょうかい","Giới thiệu","自己紹介をしてください。","Hãy giới thiệu bản thân.","N4",null],["理由","りゆう","Lý do","遅刻した理由を説明してください。","Hãy giải thích lý do đi muộn.","N4",null],["意識","いしき","Ý thức, nhận thức","環境問題への意識が高まっています。","Nhận thức về vấn đề môi trường đang nâng cao.","N3",null],["効率","こうりつ","Hiệu suất, hiệu quả","仕事の効率を上げることが大切です。","Việc nâng cao hiệu suất công việc là rất quan trọng.","N3",null],["解決","かいけつ","Giải quyết","問題を無事に解決できました。","Chúng tôi đã giải quyết vấn đề suôn sẻ.","N3",null],["影響","えいきょう","Ảnh hưởng","大雨が交通に影響を与えました。","Mưa lớn đã gây ảnh hưởng đến giao thông.","N3",null],["態度","たいど","Thái độ","彼の真面目な態度が好きです。","Tôi thích thái độ nghiêm túc của anh ấy.","N3",null],["提案","ていあん","Đề xuất, phương án","新しいプロジェクトの提案を提出しました。","Tôi đã nộp đề xuất cho dự án mới.","N3",null],["環境","かんきょう","Môi trường","自然環境を守る必要があります。","Chúng ta cần bảo vệ môi trường tự nhiên.","N3",null]]}
+{"kind":"sheet","id":"ws/0gb8in","name":"Practice Exercise","index":3,"range":"A1:M6","address":"A1:M6","tables":1}
+{"kind":"table","sheet":"Practice Exercise","address":"A1:M6","rows":6,"cols":13,"values":[["Exercise Title","Exercise Description","Lesson Title","Language Skill Code","Exercise Sort Order","Question Sort Order","Question Text","Option 1","Option 2","Option 3","Option 4","Correct Option Number","Explanation"],["Luyện tập Từ vựng - Bài 1 (N5)","Bài tập rèn luyện từ vựng chào hỏi và giới thiệu bản ","Bài 1: Chào hỏi & Hán tự","VOCABULARY",1,1,"「はじめまして」の意味は何ですか。","Xin chào","Rất hân hạnh được gặp bạn","Cảm ơn","Tạm biệt",2,"はじめまして nghĩa là 'Rất hân hạnh được gặp bạn' dùng khi chào lần đầu gặp mặt."],["Luyện tập Từ vựng - Bài 1 (N5)","Bài tập rèn luyện từ vựng chào hỏi và giới thiệu bản thân","Bài 2: Quy tắc phòng học","VOCABULARY",1,2,"「学生」の読み方はどれですか。","せんせい","がくせい","いしゃ","かいしゃいん",2,"学生 (Học sinh/Sinh viên) đọc là がくせい."],["Luyện tập Ngữ pháp - Bài 2 (N5)","Bài tập chia thể động từ V-て và cấu trúc cấm đoán","Bài 2: Quy tắc phòng học","GRAMMAR",1,1,"「書く」のて形は何ですか。","かいて","かきて","かくの","かいた",1,"Động từ nhóm 1 đuôi く chuyển thành いで -> 書いて."],["Luyện tập Ngữ pháp - Bài 2 (N5)","Bài tập chia thể động từ V-て và cấu trúc cấm đoán","Bài 2: Quy tắc phòng học","GRAMMAR",1,2,"図書館で大声で話して（　）いけません。","は","が","を","に",1,"Cấu trúc cấm đoán: V-て + はいけない."],["Luyện tập Đọc hiểu - Bài 5 (N4)","Bài tập đọc đoạn văn ngắn trả lời câu hỏi","Bài 5: Đọc hiểu văn bản","READING",1,1,"田中さんは昨日どこへ行きましたか。","デパート","映画館","病院","学校",2,"Đoạn văn viết: 田中さんは昨日、友達と映画館へ行きました."]]}
+{"kind":"sheet","id":"ws/v4n688","name":"Lesson","index":4,"range":"A1:E6","address":"A1:E6","tables":1}
+{"kind":"table","sheet":"Lesson","address":"A1:E6","rows":6,"cols":5,"values":[["LessonTitle","Description","Certificate Level Code","Language Skill Name","Sort Order"],["Bài 1: Chào hỏi & Hán tự","Bài học mở đầu về các câu chào hỏi cơ bản","N5","VOCABULARY",1],["Bài 2: Quy tắc phòng học","Cấu trúc ngữ pháp V-て và các quy tắc cấm đoán","N5","GRAMMAR",2],["Bài 3: Luyện nghe N5","Nghe hiểu các đoạn hội thoại ngắn thường ngày","N5","LISTENING",3],["Bài 4: Chữ Hán cơ bản 1","Học 20 chữ Hán đầu tiên chỉ số đếm và ngày tháng","N5","KANJI",4],["Bài 5: Đọc hiểu văn bản","Luyện tập kỹ năng đọc hiểu đoạn văn thư tín","N4","READING",5]]}
+{"kind":"sheet","id":"ws/uxywv4","name":"Mock Test","index":5,"range":"A1:AE81","address":"A1:AE81","tables":1}
+{"kind":"table","sheet":"Mock Test","address":"A1:AE81","rows":81,"cols":31,"values":[["MockTestTitle","MockTestDescription","TimeLimitMinutes","CertificateLevelCode","SectionTitle","QuestionSortOrder","QuestionText","AudioUrl","AudioText","ImageUrl","Explanation","Option1","ExplanationOption1","Option2","ExplanationOption2","Option3","ExplanationOption3","Option4","ExplanationOption4","CorrectOptionNumber","QuestionType","CorrectOptionNumbers","InteractionDataJson","AnswerKeyJson","IsPlacementAssessment","SectionCode","Language Skill Name","Option1ImageUrl","Option2ImageUrl","Option3ImageUrl","Option4ImageUrl"],["Đề thi thử JLPT N5 - Đề số 1","Đề luyện N5 theo cấu trúc JLPT",90,"N5","Kiến thức ngôn ngữ (Từ vựng)",1,"「山」の読み方はどれですか。",null,null,null,"Chữ 山 (Sơn) có cách đọc âm Kun là やま.","やま",null,"かわ",null,"うみ",null,"そら",null,1,"SingleChoice",null,null,null,"false","N5_VOCABULARY","VOCABULARY",null,null,null,null],["Đề thi thử JLPT N5 - Đề số 1","Đề luyện N5 theo cấu trúc JLPT",90,"N5","Kiến thức ngôn ngữ (Từ vựng)",2,"「水」の読み方はどれですか。",null,null,null,"Chữ 水 (Thủy) đọc là みず.","き",null,"みず",null,"ひ",null,"かね",null,2,"SingleChoice",null,null,null,"false","N5_VOCABULARY","VOCABULARY",null,null,null,null],["Đề thi thử JLPT N5 - Đề số 1","Đề luyện N5 theo cấu trúc JLPT",90,"N5","Kiến thức ngôn ngữ (Ngữ pháp)",3,"わたしは毎日学校（　）行きます。",null,null,null,"Động từ 行きます chỉ phương hướng đi đến đâu dùng trợ từ へ hoặc に.","を",null,"で",null,"へ",null,"が",null,3,"SingleChoice",null,null,null,"false","N5_GRAMMAR","GRAMMAR",null,null,null,null],["Đề thi thử JLPT N5 - Đề số 1","Đề luyện N5 theo cấu trúc JLPT",90,"N5","Kiến thức ngôn ngữ (Ngữ pháp)",4,"ここで写真を撮って（　）いけません。",null,null,null,"Cấu trúc cấm đoán: V-て + はいけない.","は",null,"が",null,"を",null,"に",null,1,"SingleChoice",null,null,null,"false","N5_GRAMMAR","GRAMMAR",null,null,null,null],["Đề thi thử JLPT N5 - Đề số 1","Đề luyện N5 theo cấu trúc JLPT",90,"N5","Đọc hiểu",5,"【東京駅で会った人】ケイティ・ワン\n先週、私は友達の家に遊びに行きました。行くときに、東京駅で電車を乗り換えなければならなかったのですが、東京駅は広すぎて、乗り換える電車の場所がわかりませんでした。それで、メモを持って駅の中を行ったり来たりしていました。\n「①どうしよう。」と思って困っていたとき、山田さんという女...",null,null,null,"Giải thích đọc hiểu: Nhìn thấy tác giả đi đi lại lại trong ga (「私」が行ったり来たりしているのを見たから)..","「私」が行ったり来たりしているのを見たから",null,"「私」と一緒にお茶を飲みたいと思ったから",null,"「私」を山田さんの友達と間違えたから",null,"「私」が落としたメモを拾ったから",null,1,"Reading",null,null,null,"false","N5_READING","READING",null,null,null,null],["Đề thi thử JLPT N5 - Đề số 1","Đề luyện N5 theo cấu trúc JLPT",90,"N5","Nghe hiểu (Choukai)",5,"男の人と女の人が話しています。男の人はどこへ行きますか。","https://cdn.rikipath.com/mock/audio/n5_q5.mp3",null,"https://cdn.rikipath.com/mock/img/n5_q5.png","Trong đoạn băng, người đàn ông nói sẽ đi thư viện (図書館).","スーパー",null,"図書館",null,"銀行",null,"郵便局",null,2,"Listening",null,null,null,"false","N5_LISTENING","LISTENING",null,null,null,null],["Đề thi thử JLPT N4 - Đề số 1","Đề luyện N4 theo cấu trúc JLPT",115,"N4","Kiến thức ngôn ngữ (Từ vựng)",1,"「経験」の読み方はどれですか。",null,null,null,"Từ 経験 (Kinh nghiệm) đọc là けいけん.","けいけん",null,"けいかん",null,"けんけん",null,"けいこう",null,1,"SingleChoice",null,null,null,"false","N4_VOCABULARY","VOCABULARY",null,null,null,null],["Đề thi thử JLPT N4 - Đề số 1","Đề luyện N4 theo cấu trúc JLPT",115,"N4","Kiến thức ngôn ngữ (Ngữ pháp)",2,"天気予報によると、明日は雨が降る（　）。",null,null,null,"Cấu trúc truyền đạt thông tin nghe được: Thể thông thường + そうだ/そうです.","そうです",null,"ようです",null,"らしいです",null,"つもりです",null,1,"SingleChoice",null,null,null,"false","N4_GRAMMAR","GRAMMAR",null,null,null,null],["Đề thi thử JLPT N4 - Đề số 1","Đề luyện N4 theo cấu trúc JLPT",115,"N4","Kiến thức ngôn ngữ (Từ vựng)",3,"今日はとても楽しかったですね。",null,null,null,"Cách đọc chuẩn là: たのしかった (Lạc / Vui vẻ).","いそがしかった",null,"すずしかった",null,"たのしかった",null,"かなしかった",null,3,"SingleChoice",null,null,null,"false","N4_VOCABULARY","VOCABULARY",null,null,null,null]],"valuesTruncated":true,"valuesPreviewRows":10,"valuesPreviewCols":31,"valuesPreviewAddress":"A1:AE10"}
+{"kind":"sheet","id":"ws/39xbqq","name":"Mock Passage","index":6,"range":"A1:K1","address":"A1:K1","tables":1}
+{"kind":"table","sheet":"Mock Passage","address":"A1:K1","rows":1,"cols":11,"values":[["SectionTitle","PassageCode","Title ","Topic","PassageText","Instructions","ListeningSection","AudioUrl","AudioTranscript","ImageUrl","SectionTitle"]]}
+{"kind":"sheet","id":"ws/as8dan","name":"MockQuestion","index":7}
+---SHEET Kanji---
+{
+  "address": "A1:H51",
+  "values": [
+    [
+      "Character",
+      "Sino Vietnamese",
+      "Meaning",
+      "On Yomi",
+      "Kun Yomi",
+      "Stroke Count",
+      "Certificate Level Code",
+      "Lesson Title"
+    ],
+    [
+      "日",
+      "NHẬT",
+      "Ngày, mặt trời, Nhật Bản",
+      "ニチ, ジツ",
+      "ひ, -び, -か",
+      4,
+      "N5",
+      "Bài 1: Chào hỏi & Hán tự"
+    ],
+    [
+      "本",
+      "BỔN",
+      "Sách, gốc, ngọn",
+      "ホン",
+      "もと",
+      5,
+      "N5",
+      "Bài 1: Chào hỏi & Hán tự"
+    ],
+    [
+      "人",
+      "NHÂN",
+      "Người",
+      "ジン, ニン",
+      "ひと, -り, -と",
+      2,
+      "N5",
+      null
+    ],
+    [
+      "月",
+      "NGUYỆT",
+      "Trăng, tháng",
+      "ゲツ, ガツ",
+      "つき",
+      4,
+      "N5",
+      null
+    ],
+    [
+      "火",
+      "HỎA",
+      "Lửa",
+      "カ",
+      "ひ, -び, ほ-",
+      4,
+      "N5",
+      null
+    ],
+    [
+      "水",
+      "THỦY",
+      "Nước",
+      "スイ",
+      "みず, みず-",
+      4,
+      "N5",
+      null
+    ],
+    [
+      "木",
+      "MỘC",
+      "Cây, gỗ",
+      "モク, ボク",
+      "き, こ-",
+      4,
+      "N5",
+      null
+    ]
+  ]
+}
+---SHEET Grammar Pattern---
+{
+  "address": "A1:G26",
+  "values": [
+    [
+      "Title",
+      "Structure",
+      "UsageNotes",
+      "Example Sentence",
+      "Example Sentence Meaning",
+      "Certificate Level Code",
+      "Lesson Title"
+    ],
+    [
+      "~てはいけない",
+      "V-て + はいけない / はいけません",
+      "Dùng để diễn tả sự cấm đoán, không được phép làm gì.",
+      "ここで写真を撮ってはいけません。",
+      "Không được chụp ảnh ở đây.",
+      "N5",
+      "Bài 2: Quy tắc phòng học"
+    ],
+    [
+      "~ほうがいい",
+      "V-た / V-ない + ほうがいい",
+      "Dùng để đưa ra lời khuyên nên hoặc không nên làm gì.",
+      "毎日運動したほうがいいですよ。",
+      "Mọi người nên tập thể dục mỗi ngày.",
+      "N5",
+      null
+    ],
+    [
+      "~なければならない",
+      "V-ない (bỏ い) + なければならない",
+      "Diễn tả nghĩa bắt buộc phải làm gì đó.",
+      "明日、試験があるので勉強しなければならない。",
+      "Vì ngày mai có bài thi nên tôi phải học bài.",
+      "N5",
+      null
+    ],
+    [
+      "~ことができる",
+      "V-辞書形 + ことができる",
+      "Diễn tả khả năng hay năng lực làm việc gì.",
+      "日本語で話すことができます。",
+      "Tôi có thể nói chuyện bằng tiếng Nhật.",
+      "N5",
+      null
+    ],
+    [
+      "~つもりだ",
+      "V-辞書形 / V-ない + つもりだ",
+      "Diễn tả dự định, ý định làm gì trong tương lai.",
+      "来年日本へ行くつもりです。",
+      "Tôi dự định năm sau sẽ đi Nhật Bản.",
+      "N5",
+      null
+    ],
+    [
+      "~たことがある",
+      "V-た + ことがある",
+      "Diễn tả kinh nghiệm đã từng làm gì trong quá khứ.",
+      "富士山に登ったことがありますか。",
+      "Bạn đã từng leo núi Phú Sĩ chưa?",
+      "N5",
+      null
+    ],
+    [
+      "~たい",
+      "V-ます (bỏ ます) + たい",
+      "Diễn tả mong muốn của bản thân muốn làm gì.",
+      "新しい車を買いたいです。",
+      "Tôi muốn mua một chiếc xe hơi mới.",
+      "N5",
+      null
+    ]
+  ]
+}
+---SHEET Vocabulary---
+{
+  "address": "A1:G26",
+  "values": [
+    [
+      "Word",
+      "Reading",
+      "Meaning",
+      "ExampleSentence",
+      "ExampleSentenceMeaning",
+      "CertificateLevelCode",
+      "Lesson Title"
+    ],
+    [
+      "私",
+      "わたし",
+      "Tôi Đây kkkkkkkk",
+      "私は学生です。",
+      "Tôi là học sinh.",
+      "N5",
+      "Bài 1: Chào hỏi & Hán tự"
+    ],
+    [
+      "学校",
+      "がっこう",
+      "Trường học",
+      "毎朝、学校へ行きます。",
+      "Mỗi sáng tôi đều đến trường.",
+      "N5",
+      null
+    ],
+    [
+      "食べる",
+      "たべる",
+      "Ăn",
+      "朝ご飯を食べます。",
+      "Tôi ăn cơm sáng.",
+      "N5",
+      null
+    ],
+    [
+      "飲む",
+      "のむ",
+      "Uống",
+      "水を飲みます。",
+      "Tôi uống nước.",
+      "N5",
+      null
+    ],
+    [
+      "本",
+      "ほん",
+      "Sách",
+      "図書館で本を借りました。",
+      "Tôi đã mượn sách ở thư viện.",
+      "N5",
+      null
+    ],
+    [
+      "先生",
+      "せんせい",
+      "Thầy / Cô giáo",
+      "田中先生はとても親切です。",
+      "Thầy Tanaka rất thân thiện.",
+      "N5",
+      null
+    ],
+    [
+      "友達",
+      "ともだち",
+      "Bạn bè",
+      "週末、友達と映画を見ました。",
+      "Cuối tuần tôi đã đi xem phim cùng bạn.",
+      "N5",
+      null
+    ]
+  ]
+}
+---SHEET Practice Exercise---
+{
+  "address": "A1:M6",
+  "values": [
+    [
+      "Exercise Title",
+      "Exercise Description",
+      "Lesson Title",
+      "Language Skill Code",
+      "Exercise Sort Order",
+      "Question Sort Order",
+      "Question Text",
+      "Option 1",
+      "Option 2",
+      "Option 3",
+      "Option 4",
+      "Correct Option Number",
+      "Explanation"
+    ],
+    [
+      "Luyện tập Từ vựng - Bài 1 (N5)",
+      "Bài tập rèn luyện từ vựng chào hỏi và giới thiệu bản ",
+      "Bài 1: Chào hỏi & Hán tự",
+      "VOCABULARY",
+      1,
+      1,
+      "「はじめまして」の意味は何ですか。",
+      "Xin chào",
+      "Rất hân hạnh được gặp bạn",
+      "Cảm ơn",
+      "Tạm biệt",
+      2,
+      "はじめまして nghĩa là 'Rất hân hạnh được gặp bạn' dùng khi chào lần đầu gặp mặt."
+    ],
+    [
+      "Luyện tập Từ vựng - Bài 1 (N5)",
+      "Bài tập rèn luyện từ vựng chào hỏi và giới thiệu bản thân",
+      "Bài 2: Quy tắc phòng học",
+      "VOCABULARY",
+      1,
+      2,
+      "「学生」の読み方はどれですか。",
+      "せんせい",
+      "がくせい",
+      "いしゃ",
+      "かいしゃいん",
+      2,
+      "学生 (Học sinh/Sinh viên) đọc là がくせい."
+    ],
+    [
+      "Luyện tập Ngữ pháp - Bài 2 (N5)",
+      "Bài tập chia thể động từ V-て và cấu trúc cấm đoán",
+      "Bài 2: Quy tắc phòng học",
+      "GRAMMAR",
+      1,
+      1,
+      "「書く」のて形は何ですか。",
+      "かいて",
+      "かきて",
+      "かくの",
+      "かいた",
+      1,
+      "Động từ nhóm 1 đuôi く chuyển thành いで -> 書いて."
+    ],
+    [
+      "Luyện tập Ngữ pháp - Bài 2 (N5)",
+      "Bài tập chia thể động từ V-て và cấu trúc cấm đoán",
+      "Bài 2: Quy tắc phòng học",
+      "GRAMMAR",
+      1,
+      2,
+      "図書館で大声で話して（　）いけません。",
+      "は",
+      "が",
+      "を",
+      "に",
+      1,
+      "Cấu trúc cấm đoán: V-て + はいけない."
+    ],
+    [
+      "Luyện tập Đọc hiểu - Bài 5 (N4)",
+      "Bài tập đọc đoạn văn ngắn trả lời câu hỏi",
+      "Bài 5: Đọc hiểu văn bản",
+      "READING",
+      1,
+      1,
+      "田中さんは昨日どこへ行きましたか。",
+      "デパート",
+      "映画館",
+      "病院",
+      "学校",
+      2,
+      "Đoạn văn viết: 田中さんは昨日、友達と映画館へ行きました."
+    ]
+  ]
+}
+---SHEET Lesson---
+{
+  "address": "A1:H6",
+  "values": [
+    [
+      "LessonTitle",
+      "Description",
+      "Certificate Level Code",
+      "Language Skill Name",
+      "Sort Order",
+      null,
+      null,
+      null
+    ],
+    [
+      "Bài 1: Chào hỏi & Hán tự",
+      "Bài học mở đầu về các câu chào hỏi cơ bản",
+      "N5",
+      "VOCABULARY",
+      1,
+      null,
+      null,
+      null
+    ],
+    [
+      "Bài 2: Quy tắc phòng học",
+      "Cấu trúc ngữ pháp V-て và các quy tắc cấm đoán",
+      "N5",
+      "GRAMMAR",
+      2,
+      null,
+      null,
+      null
+    ],
+    [
+      "Bài 3: Luyện nghe N5",
+      "Nghe hiểu các đoạn hội thoại ngắn thường ngày",
+      "N5",
+      "LISTENING",
+      3,
+      null,
+      null,
+      null
+    ],
+    [
+      "Bài 4: Chữ Hán cơ bản 1",
+      "Học 20 chữ Hán đầu tiên chỉ số đếm và ngày tháng",
+      "N5",
+      "KANJI",
+      4,
+      null,
+      null,
+      null
+    ],
+    [
+      "Bài 5: Đọc hiểu văn bản",
+      "Luyện tập kỹ năng đọc hiểu đoạn văn thư tín",
+      "N4",
+      "READING",
+      5,
+      null,
+      null,
+      null
+    ]
+  ]
+}
+---SHEET Mock Test---
+{
+  "address": "A1:AE81",
+  "values": [
+    [
+      "MockTestTitle",
+      "MockTestDescription",
+      "TimeLimitMinutes",
+      "CertificateLevelCode",
+      "SectionTitle",
+      "QuestionSortOrder",
+      "QuestionText",
+      "AudioUrl",
+      "AudioText",
+      "ImageUrl",
+      "Explanation",
+      "Option1",
+      "ExplanationOption1",
+      "Option2",
+      "ExplanationOption2",
+      "Option3",
+      "ExplanationOption3",
+      "Option4",
+      "ExplanationOption4",
+      "CorrectOptionNumber",
+      "QuestionType",
+      "CorrectOptionNumbers",
+      "InteractionDataJson",
+      "AnswerKeyJson",
+      "IsPlacementAssessment",
+      "SectionCode",
+      "Language Skill Name",
+      "Option1ImageUrl",
+      "Option2ImageUrl",
+      "Option3ImageUrl",
+      "Option4ImageUrl"
+    ],
+    [
+      "Đề thi thử JLPT N5 - Đề số 1",
+      "Đề luyện N5 theo cấu trúc JLPT",
+      90,
+      "N5",
+      "Kiến thức ngôn ngữ (Từ vựng)",
+      1,
+      "「山」の読み方はどれですか。",
+      null,
+      null,
+      null,
+      "Chữ 山 (Sơn) có cách đọc âm Kun là やま.",
+      "やま",
+      null,
+      "かわ",
+      null,
+      "うみ",
+      null,
+      "そら",
+      null,
+      1,
+      "SingleChoice",
+      null,
+      null,
+      null,
+      "false",
+      "N5_VOCABULARY",
+      "VOCABULARY",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "Đề thi thử JLPT N5 - Đề số 1",
+      "Đề luyện N5 theo cấu trúc JLPT",
+      90,
+      "N5",
+      "Kiến thức ngôn ngữ (Từ vựng)",
+      2,
+      "「水」の読み方はどれですか。",
+      null,
+      null,
+      null,
+      "Chữ 水 (Thủy) đọc là みず.",
+      "き",
+      null,
+      "みず",
+      null,
+      "ひ",
+      null,
+      "かね",
+      null,
+      2,
+      "SingleChoice",
+      null,
+      null,
+      null,
+      "false",
+      "N5_VOCABULARY",
+      "VOCABULARY",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "Đề thi thử JLPT N5 - Đề số 1",
+      "Đề luyện N5 theo cấu trúc JLPT",
+      90,
+      "N5",
+      "Kiến thức ngôn ngữ (Ngữ pháp)",
+      3,
+      "わたしは毎日学校（　）行きます。",
+      null,
+      null,
+      null,
+      "Động từ 行きます chỉ phương hướng đi đến đâu dùng trợ từ へ hoặc に.",
+      "を",
+      null,
+      "で",
+      null,
+      "へ",
+      null,
+      "が",
+      null,
+      3,
+      "SingleChoice",
+      null,
+      null,
+      null,
+      "false",
+      "N5_GRAMMAR",
+      "GRAMMAR",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "Đề thi thử JLPT N5 - Đề số 1",
+      "Đề luyện N5 theo cấu trúc JLPT",
+      90,
+      "N5",
+      "Kiến thức ngôn ngữ (Ngữ pháp)",
+      4,
+      "ここで写真を撮って（　）いけません。",
+      null,
+      null,
+      null,
+      "Cấu trúc cấm đoán: V-て + はいけない.",
+      "は",
+      null,
+      "が",
+      null,
+      "を",
+      null,
+      "に",
+      null,
+      1,
+      "SingleChoice",
+      null,
+      null,
+      null,
+      "false",
+      "N5_GRAMMAR",
+      "GRAMMAR",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "Đề thi thử JLPT N5 - Đề số 1",
+      "Đề luyện N5 theo cấu trúc JLPT",
+      90,
+      "N5",
+      "Đọc hiểu",
+      5,
+      "【東京駅で会った人】ケイティ・ワン\n先週、私は友達の家に遊びに行きました。行くときに、東京駅で電車を乗り換えなければならなかったのですが、東京駅は広すぎて、乗り換える電車の場所がわかりませんでした。それで、メモを持って駅の中を行ったり来たりしていました。\n「①どうしよう。」と思って困っていたとき、山田さんという女の人が声をかけてくれました。山田さんは駅の中にある喫茶店でお茶を飲みながら、私が行ったり来たりしているのを見ていたそうです。\n「どうしたんですか。」と聞かれたので、「電車の場所がわからないんです。」と答えました。山田さんは私が乗る電車のところまで一緒に行ってくれました。\n山田さんは仕事で東京に来ていて、今から京都に帰ると言いました。私は「時間は大丈夫ですか。」と聞きました。山田さんは「京都に行く新幹線はたくさんあるから、次のでも大丈夫です。私も、外国に住んでいたとき、いろいろな人に親切にしてもらいましたから。」と言いました。\n私は「②本当にありがとうございます。」とお礼を言いました。\n電車に乗って、一人になった私は、山田さんの言葉を思い出して、心が温かくなりました。そして、私も山田さんみたいに（　33　）と思いました。\n\n31. なぜ山田さんは「私」に声をかけましたか。",
+      null,
+      null,
+      null,
+      "Giải thích đọc hiểu: Nhìn thấy tác giả đi đi lại lại trong ga (「私」が行ったり来たりしているのを見たから)..",
+      "「私」が行ったり来たりしているのを見たから",
+      null,
+      "「私」と一緒にお茶を飲みたいと思ったから",
+      null,
+      "「私」を山田さんの友達と間違えたから",
+      null,
+      "「私」が落としたメモを拾ったから",
+      null,
+      1,
+      "Reading",
+      null,
+      null,
+      null,
+      "false",
+      "N5_READING",
+      "READING",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "Đề thi thử JLPT N5 - Đề số 1",
+      "Đề luyện N5 theo cấu trúc JLPT",
+      90,
+      "N5",
+      "Nghe hiểu (Choukai)",
+      5,
+      "男の人と女の人が話しています。男の人はどこへ行きますか。",
+      "https://cdn.rikipath.com/mock/audio/n5_q5.mp3",
+      null,
+      "https://cdn.rikipath.com/mock/img/n5_q5.png",
+      "Trong đoạn băng, người đàn ông nói sẽ đi thư viện (図書館).",
+      "スーパー",
+      null,
+      "図書館",
+      null,
+      "銀行",
+      null,
+      "郵便局",
+      null,
+      2,
+      "Listening",
+      null,
+      null,
+      null,
+      "false",
+      "N5_LISTENING",
+      "LISTENING",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "Đề thi thử JLPT N4 - Đề số 1",
+      "Đề luyện N4 theo cấu trúc JLPT",
+      115,
+      "N4",
+      "Kiến thức ngôn ngữ (Từ vựng)",
+      1,
+      "「経験」の読み方はどれですか。",
+      null,
+      null,
+      null,
+      "Từ 経験 (Kinh nghiệm) đọc là けいけん.",
+      "けいけん",
+      null,
+      "けいかん",
+      null,
+      "けんけん",
+      null,
+      "けいこう",
+      null,
+      1,
+      "SingleChoice",
+      null,
+      null,
+      null,
+      "false",
+      "N4_VOCABULARY",
+      "VOCABULARY",
+      null,
+      null,
+      null,
+      null
+    ]
+  ]
+}
+---SHEET Mock Passage---
+{
+  "address": "A1:T1",
+  "values": [
+    [
+      "SectionTitle",
+      "PassageCode",
+      "Title ",
+      "Topic",
+      "PassageText",
+      "Instructions",
+      "ListeningSection",
+      "AudioUrl",
+      "AudioTranscript",
+      "ImageUrl",
+      "SectionTitle",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  ]
+}
+---SHEET MockQuestion---
+{
+  "address": "A1",
+  "values": [
+    [
+      null
+    ]
+  ]
+}

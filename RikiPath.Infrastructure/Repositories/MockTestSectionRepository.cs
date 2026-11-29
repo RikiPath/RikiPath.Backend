@@ -16,6 +16,10 @@ namespace RikiPath.Infrastructure.Repositories
         public async Task<List<MockTestSection>> GetByMockTestIdAsync(int practiceTestId)
             => await _context.MockTestSections
                 .Include(x => x.LanguageSkill)
+                .Include(x => x.Passages!)
+                    .ThenInclude(x => x.Questions)
+                .Include(x => x.Questions)
+                    .ThenInclude(x => x.Passage)
                 .Where(x => x.MockTestId == practiceTestId)
                 .OrderBy(x => x.SortOrder)
                 .ToListAsync();

@@ -1681,6 +1681,64 @@ namespace RikiPath.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.ContentBankItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("EntityType")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("LatestBatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ModifiedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("NaturalKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("OwnerUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TargetEntityId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EntityType", "TargetEntityId");
+
+                    b.HasIndex("OwnerUserId", "EntityType", "NaturalKey")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.ToTable("ContentBankItems");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.ContentLevelMapping", b =>
                 {
                     b.Property<int>("Id")
@@ -1836,20 +1894,11 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AiProvenanceJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int?>("AudioDurationSeconds")
-                        .HasColumnType("integer");
-
                     b.Property<string>("AudioTranscript")
                         .HasColumnType("text");
 
                     b.Property<string>("AudioUrl")
                         .HasColumnType("text");
-
-                    b.Property<int?>("AuthorUserId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("CertificateLevelId")
-                        .HasColumnType("integer");
 
                     b.Property<string>("ContentFingerprint")
                         .IsRequired()
@@ -1875,12 +1924,12 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("LanguageSkillId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("ListeningSection")
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
+
+                    b.Property<int?>("MockTestSectionId")
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("ModifiedBy")
                         .HasColumnType("uuid");
@@ -1911,44 +1960,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamp without time zone");
 
-                    b.Property<string>("ReviewHistoryJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("ReviewNote")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ReviewedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("ReviewedByName")
-                        .HasColumnType("text");
-
-                    b.Property<string>("RightsStatus")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
 
                     b.Property<string>("SourceReference")
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
-                    b.Property<string>("SourceType")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)")
-                        .HasDefaultValue("Manual");
-
-                    b.Property<DateTime?>("SubmittedAt")
-                        .HasColumnType("timestamp without time zone");
-
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
-
-                    b.Property<string>("Topic")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
 
                     b.Property<int>("Version")
                         .HasColumnType("integer");
@@ -1957,11 +1979,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("ContentFingerprint");
 
-                    b.HasIndex("LanguageSkillId");
+                    b.HasIndex("MockTestSectionId");
 
                     b.HasIndex("PassageIdentity");
-
-                    b.HasIndex("CertificateLevelId", "LanguageSkillId", "PublishStatus");
 
                     b.ToTable("ContentPassages");
                 });
@@ -7599,6 +7619,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AiProvenanceJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("AnswerKeyJson")
                         .HasColumnType("jsonb");
 
@@ -7608,14 +7631,29 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AudioUrl")
                         .HasColumnType("text");
 
+                    b.Property<int>("CertificateLevelId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ContentFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
                     b.Property<DateTime?>("CreatedDate")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("Difficulty")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<string>("Explanation")
                         .HasColumnType("text");
+
+                    b.Property<int>("GroupSortOrder")
+                        .HasColumnType("integer");
 
                     b.Property<string>("ImageUrl")
                         .HasColumnType("text");
@@ -7623,10 +7661,16 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("InteractionDataJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<bool>("IsArchivedVersion")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("MockTestSectionId")
+                    b.Property<int>("LanguageSkillId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MockTestSectionId")
                         .HasColumnType("integer")
                         .HasColumnName("PracticeTestSectionId");
 
@@ -7636,18 +7680,30 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<DateTime?>("ModifiedDate")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("OptionsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<int?>("ParentQuestionId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("PassageId")
                         .HasColumnType("integer");
 
                     b.Property<string>("PlaybackPolicyJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int?>("QuestionBankItemId")
+                    b.Property<int>("PublishStatus")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("QuestionGroupTitle")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("QuestionIdentity")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("QuestionText")
                         .IsRequired()
@@ -7663,23 +7719,56 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("QuestionVersion")
                         .HasColumnType("integer");
 
+                    b.Property<string>("RightsStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("SkillMetadataJson")
                         .HasColumnType("jsonb");
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("SourceQuestionId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceReference")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("Manual");
+
+                    b.Property<string>("TagsJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("TemplateKind")
                         .HasMaxLength(60)
                         .HasColumnType("character varying(60)");
 
+                    b.Property<string>("Topic")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("ContentFingerprint");
+
+                    b.HasIndex("LanguageSkillId");
 
                     b.HasIndex("MockTestSectionId");
 
                     b.HasIndex("PassageId");
 
-                    b.HasIndex("QuestionBankItemId");
+                    b.HasIndex("QuestionIdentity");
+
+                    b.HasIndex("SourceQuestionId");
+
+                    b.HasIndex("CertificateLevelId", "LanguageSkillId", "PublishStatus", "IsArchivedVersion");
 
                     b.ToTable("MockQuestions");
                 });
@@ -7746,9 +7835,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AiProvenanceJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int?>("AuthorUserId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("BlueprintPolicyJson")
                         .HasColumnType("jsonb");
 
@@ -7798,18 +7884,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamp without time zone");
 
-                    b.Property<string>("ReviewHistoryJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("ReviewNote")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ReviewedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("ReviewedByName")
-                        .HasColumnType("text");
-
                     b.Property<string>("RightsStatus")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -7821,9 +7895,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("SourceType")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
-
-                    b.Property<DateTime?>("SubmittedAt")
-                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("TagsJson")
                         .HasColumnType("jsonb");
@@ -8747,180 +8818,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("UserId", "Type", "SubmittedAt");
 
                     b.ToTable("PracticeSubmissions");
-                });
-
-            modelBuilder.Entity("RikiPath.Domain.Entities.QuestionBankItem", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<string>("AiProvenanceJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("AnswerKeyJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<int?>("AudioDurationSeconds")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("AudioTranscript")
-                        .HasColumnType("text");
-
-                    b.Property<string>("AudioUrl")
-                        .HasColumnType("text");
-
-                    b.Property<int?>("AuthorUserId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("CertificateLevelId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("ContentFingerprint")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
-                    b.Property<Guid?>("CreatedBy")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime?>("CreatedDate")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("Difficulty")
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)");
-
-                    b.Property<string>("Explanation")
-                        .HasColumnType("text");
-
-                    b.Property<int>("GroupSortOrder")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("ImageUrl")
-                        .HasColumnType("text");
-
-                    b.Property<string>("InteractionDataJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<bool>("IsArchivedVersion")
-                        .HasColumnType("boolean");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean");
-
-                    b.Property<int>("LanguageSkillId")
-                        .HasColumnType("integer");
-
-                    b.Property<Guid?>("ModifiedBy")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime?>("ModifiedDate")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("OptionsJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<int?>("ParentQuestionId")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("PassageId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("PlaybackPolicyJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<int>("PublishStatus")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("PublishedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("QuestionGroupTitle")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<Guid>("QuestionIdentity")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("QuestionText")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("QuestionType")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)")
-                        .HasDefaultValue("SingleChoice");
-
-                    b.Property<string>("ReviewHistoryJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("ReviewNote")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ReviewedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("ReviewedByName")
-                        .HasColumnType("text");
-
-                    b.Property<string>("RightsStatus")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
-                    b.Property<string>("SkillMetadataJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("SourceReference")
-                        .HasMaxLength(300)
-                        .HasColumnType("character varying(300)");
-
-                    b.Property<string>("SourceType")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)")
-                        .HasDefaultValue("Manual");
-
-                    b.Property<DateTime?>("SubmittedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("TagsJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("TemplateKind")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(60)
-                        .HasColumnType("character varying(60)")
-                        .HasDefaultValue("VocabMeaning");
-
-                    b.Property<string>("Topic")
-                        .HasMaxLength(150)
-                        .HasColumnType("character varying(150)");
-
-                    b.Property<int>("Version")
-                        .HasColumnType("integer");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AuthorUserId");
-
-                    b.HasIndex("ContentFingerprint");
-
-                    b.HasIndex("LanguageSkillId");
-
-                    b.HasIndex("PassageId");
-
-                    b.HasIndex("QuestionIdentity");
-
-                    b.HasIndex("CertificateLevelId", "LanguageSkillId", "PublishStatus", "IsArchivedVersion");
-
-                    b.ToTable("QuestionBankItems");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.RecommendedLearningPath", b =>
@@ -11739,6 +11636,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("CreatedByUser");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.ContentBankItem", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Owner");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.ContentLevelMapping", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
@@ -11773,21 +11681,12 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.ContentPassage", b =>
                 {
-                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
-                        .WithMany()
-                        .HasForeignKey("CertificateLevelId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                    b.HasOne("RikiPath.Domain.Entities.MockTestSection", "MockTestSection")
+                        .WithMany("Passages")
+                        .HasForeignKey("MockTestSectionId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
-                        .WithMany()
-                        .HasForeignKey("LanguageSkillId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("CertificateLevel");
-
-                    b.Navigation("LanguageSkill");
+                    b.Navigation("MockTestSection");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.CourseAuditEntry", b =>
@@ -13018,27 +12917,42 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MockQuestion", b =>
                 {
+                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
+                        .WithMany()
+                        .HasForeignKey("CertificateLevelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
+                        .WithMany()
+                        .HasForeignKey("LanguageSkillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("RikiPath.Domain.Entities.MockTestSection", "MockTestSection")
                         .WithMany("Questions")
                         .HasForeignKey("MockTestSectionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.HasOne("RikiPath.Domain.Entities.ContentPassage", "Passage")
-                        .WithMany()
+                        .WithMany("Questions")
                         .HasForeignKey("PassageId")
                         .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("RikiPath.Domain.Entities.QuestionBankItem", "QuestionBankItem")
+                    b.HasOne("RikiPath.Domain.Entities.MockQuestion", "SourceQuestion")
                         .WithMany()
-                        .HasForeignKey("QuestionBankItemId")
+                        .HasForeignKey("SourceQuestionId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("CertificateLevel");
+
+                    b.Navigation("LanguageSkill");
 
                     b.Navigation("MockTestSection");
 
                     b.Navigation("Passage");
 
-                    b.Navigation("QuestionBankItem");
+                    b.Navigation("SourceQuestion");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MockQuestionOption", b =>
@@ -13322,32 +13236,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("CertificateLevel");
 
                     b.Navigation("UserAccount");
-                });
-
-            modelBuilder.Entity("RikiPath.Domain.Entities.QuestionBankItem", b =>
-                {
-                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
-                        .WithMany()
-                        .HasForeignKey("CertificateLevelId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
-                        .WithMany()
-                        .HasForeignKey("LanguageSkillId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("RikiPath.Domain.Entities.ContentPassage", "Passage")
-                        .WithMany("Questions")
-                        .HasForeignKey("PassageId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.Navigation("CertificateLevel");
-
-                    b.Navigation("LanguageSkill");
-
-                    b.Navigation("Passage");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.RecommendedLearningPath", b =>
@@ -13983,6 +13871,8 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MockTestSection", b =>
                 {
+                    b.Navigation("Passages");
+
                     b.Navigation("Questions");
 
                     b.Navigation("SectionResults");

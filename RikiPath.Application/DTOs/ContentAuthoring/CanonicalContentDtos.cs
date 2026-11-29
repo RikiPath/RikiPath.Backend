@@ -70,6 +70,7 @@ public sealed class CanonicalOptionDto
     public int SortOrder { get; set; }
     public string OptionText { get; set; } = string.Empty;
     public string? ImageUrl { get; set; }
+    public string? Explanation { get; set; }
     public bool IsCorrect { get; set; }
 }
 
@@ -111,6 +112,7 @@ public sealed class CanonicalSkillMetadataDto
 public sealed class CanonicalPassageDto
 {
     public int? Id { get; set; }
+    public int? MockTestSectionId { get; set; }
     public Guid? PassageIdentity { get; set; }
     public string PassageCode { get; set; } = string.Empty;
     public int CertificateLevelId { get; set; }
@@ -131,7 +133,6 @@ public sealed class CanonicalPassageDto
 
     public string SourceType { get; set; } = "Manual";
     public string? SourceReference { get; set; }
-    public string? RightsStatus { get; set; }
     public AiProvenanceDto? AiProvenance { get; set; }
     public ContentStatus PublishStatus { get; set; } = ContentStatus.Draft;
     public int Version { get; set; } = 1;
@@ -140,6 +141,7 @@ public sealed class CanonicalPassageDto
 public sealed class CanonicalQuestionDto
 {
     public int? Id { get; set; }
+    public int? MockTestSectionId { get; set; }
     public Guid? QuestionIdentity { get; set; }
     public int Version { get; set; } = 1;
     public int? ParentQuestionId { get; set; }
@@ -175,7 +177,6 @@ public sealed class CanonicalQuestionDto
 
     public string SourceType { get; set; } = "Manual";
     public string? SourceReference { get; set; }
-    public string? RightsStatus { get; set; }
     public AiProvenanceDto? AiProvenance { get; set; }
     public ContentStatus PublishStatus { get; set; } = ContentStatus.Draft;
     public string? ContentFingerprint { get; set; }

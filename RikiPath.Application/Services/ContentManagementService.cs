@@ -278,14 +278,7 @@ namespace RikiPath.Application.Services
                                 }
 
                             case ContentEntityType.MockTest:
-                                await unitOfWork.MockTests.AddAsync(new MockTest
-                                {
-                                    Title = GetRequired(row, "Title"),
-                                    Description = GetOptional(row, "Description"),
-                                    TimeLimitMinutes = GetRequiredInt(row, "TimeLimitMinutes"),
-                                    CertificateLevelId = certificateLevelId,
-                                }, cancellationToken);
-                                break;
+                                throw new InvalidOperationException("Hãy import MockTest qua Content Bank để admin duyệt trước khi ghi đề thi.");
 
                             case ContentEntityType.PracticeExercise:
                                 {
@@ -312,24 +305,7 @@ namespace RikiPath.Application.Services
                                 }
 
                             case ContentEntityType.MockQuestion:
-                                {
-                                    var sectionId = GetRequiredInt(row, "MockTestSectionId");
-                                    var section = await unitOfWork.MockTestSections.GetByIdAsync(sectionId, cancellationToken);
-                                    var test = section is null ? null : await unitOfWork.MockTests.GetByIdAsync(section.MockTestId, cancellationToken);
-                                    if (test is null || test.IsDeleted)
-                                        throw new InvalidOperationException("MockTestSectionId phải thuộc Mock Test hợp lệ.");
-
-                                    await unitOfWork.MockQuestions.AddAsync(new MockQuestion
-                                    {
-                                        QuestionText = GetRequired(row, "QuestionText"),
-                                        Explanation = GetOptional(row, "Explanation"),
-                                        AudioUrl = GetOptional(row, "AudioUrl"),
-                                        ImageUrl = GetOptional(row, "ImageUrl"),
-                                        MockTestSectionId = sectionId,
-                                        SortOrder = GetOptionalInt(row, "SortOrder") ?? row.RowNumber
-                                    }, cancellationToken);
-                                    break;
-                                }
+                                throw new InvalidOperationException("Hãy soạn câu hỏi trong MockTestSection của đề thi.");
 
                             default:
                                 throw new InvalidOperationException("Loại nội dung này chưa được hỗ trợ trong Excel import.");

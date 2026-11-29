@@ -15,10 +15,8 @@ namespace RikiPath.Infrastructure.Configuration
             builder.Property(x => x.TagsJson).HasColumnType("jsonb");
             builder.Property(x => x.SourceType).HasMaxLength(40);
             builder.Property(x => x.SourceReference).HasMaxLength(300);
-            builder.Property(x => x.RightsStatus).HasMaxLength(100);
             builder.Property(x => x.BlueprintPolicyJson).HasColumnType("jsonb");
             builder.Property(x => x.AiProvenanceJson).HasColumnType("jsonb");
-            builder.Property(x => x.ReviewHistoryJson).HasColumnType("jsonb");
 
             builder.HasOne(x => x.CertificateLevel)
                 .WithMany(x => x.MockTests)

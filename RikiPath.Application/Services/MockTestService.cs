@@ -1,4 +1,4 @@
-﻿using RikiPath.Application.Helpers;
+using RikiPath.Application.Helpers;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -32,11 +32,10 @@ namespace RikiPath.Application.Services
             JlptMockQuestionFormats.IsSingleChoice(type);
 
         private static bool IsPracticeExamKind(ExamKind kind) =>
-            kind is ExamKind.PracticeSet or ExamKind.MixedPractice;
+            ExamKindCompatibility.IsLegacyPractice(kind);
 
         private static bool IsPracticeExamKind(string? kind) =>
-            string.Equals(kind, nameof(ExamKind.PracticeSet), StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(kind, nameof(ExamKind.MixedPractice), StringComparison.OrdinalIgnoreCase);
+            ExamKindCompatibility.IsLegacyPractice(kind);
 
         private static bool IsAttemptAbandoned(MockAttemptSnapshot? snap) =>
             string.Equals(snap?.AttemptStatus, StatusAbandoned, StringComparison.OrdinalIgnoreCase) ||
@@ -77,11 +76,11 @@ namespace RikiPath.Application.Services
         {
             if (attemptKind == AttemptKind.Placement || isPlacementAssessment || testExamKind == ExamKind.Placement)
                 return nameof(ExamKind.Placement);
-            if (testExamKind is ExamKind.PracticeSet or ExamKind.MixedPractice)
-                return testExamKind.Value.ToString();
+            if (testExamKind.HasValue && IsPracticeExamKind(testExamKind.Value))
+                return ExamKindCompatibility.ToName(testExamKind.Value);
             if (!string.IsNullOrWhiteSpace(snapExamKind))
                 return snapExamKind;
-            return testExamKind?.ToString() ?? nameof(ExamKind.FullMockTest);
+            return testExamKind.HasValue ? ExamKindCompatibility.ToName(testExamKind.Value) : nameof(ExamKind.FullMockTest);
         }
 
         private static bool CanReuseSnapshotScoring(MockAttemptScoringSummary? snapScoring, string effectiveExamKind)
@@ -331,11 +330,11 @@ namespace RikiPath.Application.Services
                 Title = test.Title,
                 Description = test.Description ?? string.Empty,
                 JlptLevelName = test.CertificateLevel?.Code ?? string.Empty,
-                ExamKind = test.ExamKind.ToString(),
+                ExamKind = ExamKindCompatibility.ToName(test.ExamKind),
                 Version = test.Version,
                 TimeLimitMinutes = test.TimeLimitMinutes,
                 EnforceStrictTimer = !IsPracticeExamKind(test.ExamKind),
-                PublishedAt = test.PublishedAt ?? test.ReviewedAt ?? test.CreatedDate,
+                PublishedAt = test.CreatedDate,
                 IncludedSkills = includedSkills,
                 Sections = (test.Sections ?? []).Where(section => !section.IsDeleted)
                     .OrderBy(section => section.SortOrder).ThenBy(section => section.Id)
@@ -357,21 +356,7 @@ namespace RikiPath.Application.Services
         private async Task<bool> IsApprovedForLearnersAsync(MockTest test, CancellationToken cancellationToken)
         {
             if (test.IsDeleted || test.IsArchivedVersion) return false;
-            if (ContentAuthoring.JlptBlueprintPolicy.IsRightsBlockedForLegacyOrManaged(test.RightsStatus, test.IsManagedWorkflow))
-                return false;
-            if (test.PublishStatus is ContentStatus.PendingReview or ContentStatus.Rejected or ContentStatus.ChangesRequested or ContentStatus.Unpublished)
-                return false;
-            if (test.IsManagedWorkflow)
-                return test.PublishStatus == ContentStatus.Published;
-            if (test.PublishStatus == ContentStatus.Published)
-                return true;
-
-            return await unitOfWork.ContentApprovalRequests.Query().AsNoTracking().AnyAsync(request =>
-                !request.IsDeleted && request.EntityType == ImportEntityType.MockTest &&
-                request.Status == ContentApprovalStatus.Approved &&
-                (request.TargetEntityId == test.Id ||
-                 (request.TargetEntityId == null && request.RowKey == test.Title + " / " + test.CertificateLevel.Code)),
-                cancellationToken);
+            return await ContentAuthoring.MockContentReviewState.IsApprovedExamAsync(unitOfWork, test, cancellationToken);
         }
 
         private static bool IsStructuredResponseCorrect(MockQuestion question, JsonElement? response) =>
@@ -557,7 +542,7 @@ namespace RikiPath.Application.Services
                     return ApiResponse<StartAttemptResponse>.NotFound(
                         $"Không tìm thấy MockTest có Id = {practiceTestId}.");
 
-                if (test.ExamKind is not (ExamKind.PracticeSet or ExamKind.MixedPractice or ExamKind.FullMockTest))
+                if (test.ExamKind != ExamKind.FullMockTest && !IsPracticeExamKind(test.ExamKind))
                     return ApiResponse<StartAttemptResponse>.Fail(
                         "Không thể mở đề đánh giá năng lực dưới dạng bài luyện tập hoặc thi thử.", HttpStatusCode.BadRequest);
 
@@ -694,7 +679,7 @@ namespace RikiPath.Application.Services
                                 MockTestId = practiceTestId,
                                 Title = test.Title,
                                 JlptLevelName = test.CertificateLevel?.Code,
-                                ExamKind = test.ExamKind.ToString(),
+                                ExamKind = ExamKindCompatibility.ToName(test.ExamKind),
                                 AttemptStatus = StatusInProgress,
                                 LastSavedAt = nowUtc,
                                 PreviouslyWrongQuestionIds = previouslyWrongQuestionIds,
@@ -737,7 +722,7 @@ namespace RikiPath.Application.Services
                             MockTestId = practiceTestId,
                             Title = test.Title,
                             JlptLevelName = test.CertificateLevel?.Code ?? string.Empty,
-                            ExamKind = test.ExamKind.ToString(),
+                            ExamKind = ExamKindCompatibility.ToName(test.ExamKind),
                             EnforceStrictTimer = false,
                             IsResumed = false,
                             AttemptStatus = StatusInProgress,
@@ -765,7 +750,7 @@ namespace RikiPath.Application.Services
                             MockTestId = practiceTestId,
                             Title = test.Title,
                             JlptLevelName = test.CertificateLevel?.Code,
-                            ExamKind = test.ExamKind.ToString(),
+                            ExamKind = ExamKindCompatibility.ToName(test.ExamKind),
                             AttemptStatus = StatusInProgress,
                             LastSavedAt = startedAt,
                             PreviouslyWrongQuestionIds = previouslyWrongQuestionIds,
@@ -794,7 +779,7 @@ namespace RikiPath.Application.Services
                         MockTestId = practiceTestId,
                         Title = test.Title,
                         JlptLevelName = test.CertificateLevel?.Code ?? string.Empty,
-                        ExamKind = test.ExamKind.ToString(),
+                        ExamKind = ExamKindCompatibility.ToName(test.ExamKind),
                         EnforceStrictTimer = !isPractice,
                         IsResumed = false,
                         AttemptStatus = StatusInProgress,
@@ -1145,7 +1130,7 @@ namespace RikiPath.Application.Services
                                 existingSnapshot.LatestAnswerSequence = request.ClientSequence.Value;
                             if (isPractice && request.ActiveElapsedSeconds is > 0)
                                 existingSnapshot.ElapsedSeconds = Math.Clamp(Math.Max(existingSnapshot.ElapsedSeconds, request.ActiveElapsedSeconds.Value), 0, 86400);
-                            existingSnapshot.ExamKind = mockTest.ExamKind.ToString();
+                            existingSnapshot.ExamKind = ExamKindCompatibility.ToName(mockTest.ExamKind);
                             existingSnapshot.AttemptStatus = StatusInProgress;
                             attempt.QuestionSnapshotJson = JsonSerializer.Serialize(existingSnapshot, MockSnapshotJson);
                         }
@@ -1158,7 +1143,7 @@ namespace RikiPath.Application.Services
                             MockTestId = mockTest.Id,
                             Title = mockTest.Title,
                             JlptLevelName = mockTest.CertificateLevel?.Code ?? existingSnapshot?.JlptLevelName ?? string.Empty,
-                            ExamKind = mockTest.ExamKind.ToString(),
+                            ExamKind = ExamKindCompatibility.ToName(mockTest.ExamKind),
                             EnforceStrictTimer = !isPractice,
                             Status = StatusInProgress,
                             StartedAt = attempt.StartedAt,
@@ -1171,7 +1156,7 @@ namespace RikiPath.Application.Services
                     var questions = snapshotAnswers.Select(answer => answer.MockQuestion).ToList();
                     var levelCode = mockTest.CertificateLevel?.Code ?? existingSnapshot?.JlptLevelName ?? string.Empty;
                     var evaluated = MockTestScoringPolicy.BuildEvaluatedAttempt(
-                        attemptId, mockTest.ExamKind.ToString(), levelCode, questions, correctByQuestion);
+                        attemptId, ExamKindCompatibility.ToName(mockTest.ExamKind), levelCode, questions, correctByQuestion);
 
                     if (existingSnapshot is not null)
                     {
@@ -1180,7 +1165,7 @@ namespace RikiPath.Application.Services
                             existingSnapshot.LatestAnswerSequence = request.ClientSequence.Value;
                         if (isPractice && request.ActiveElapsedSeconds is > 0)
                             existingSnapshot.ElapsedSeconds = Math.Clamp(Math.Max(existingSnapshot.ElapsedSeconds, request.ActiveElapsedSeconds.Value), 0, 86400);
-                        existingSnapshot.ExamKind = mockTest.ExamKind.ToString();
+                        existingSnapshot.ExamKind = ExamKindCompatibility.ToName(mockTest.ExamKind);
                         existingSnapshot.JlptLevelName = levelCode;
                         existingSnapshot.AttemptStatus = expired ? StatusExpired : StatusCompleted;
                         existingSnapshot.Scoring = evaluated.Scoring;
@@ -1214,7 +1199,7 @@ namespace RikiPath.Application.Services
                         MockTestId = mockTest.Id,
                         Title = mockTest.Title,
                         JlptLevelName = levelCode,
-                        ExamKind = mockTest.ExamKind.ToString(),
+                        ExamKind = ExamKindCompatibility.ToName(mockTest.ExamKind),
                         EnforceStrictTimer = !isPractice,
                         Status = finalStatus,
                         StartedAt = attempt.StartedAt,
@@ -1480,7 +1465,7 @@ namespace RikiPath.Application.Services
                         MockTestId = practiceTestId,
                         Title = frozen?.Title ?? test.Title,
                         JlptLevelName = frozen?.JlptLevelName ?? test.CertificateLevel?.Code ?? string.Empty,
-                        ExamKind = test.ExamKind.ToString(),
+                        ExamKind = ExamKindCompatibility.ToName(test.ExamKind),
                         EnforceStrictTimer = !isPractice,
                         IsResumed = true,
                         AttemptStatus = StatusInProgress,
@@ -1618,7 +1603,7 @@ namespace RikiPath.Application.Services
                     }
                     var levelCode = existingSnap?.JlptLevelName ?? mockTest.CertificateLevel?.Code ?? string.Empty;
                     var evaluated = MockTestScoringPolicy.BuildEvaluatedAttempt(
-                        attemptId, mockTest.ExamKind.ToString(), levelCode, answers.Select(a => a.MockQuestion).ToList(), correctByQuestion);
+                        attemptId, ExamKindCompatibility.ToName(mockTest.ExamKind), levelCode, answers.Select(a => a.MockQuestion).ToList(), correctByQuestion);
                     await unitOfWork.MockTestSectionResults.AddRangeAsync(evaluated.Entities, ct);
                     attempt.SubmittedAt = deadline;
                     attempt.IsCompleted = true;
@@ -1644,7 +1629,7 @@ namespace RikiPath.Application.Services
                         MockTestId = mockTest.Id,
                         Title = existingSnap?.Title ?? mockTest.Title,
                         JlptLevelName = levelCode,
-                        ExamKind = mockTest.ExamKind.ToString(),
+                        ExamKind = ExamKindCompatibility.ToName(mockTest.ExamKind),
                         EnforceStrictTimer = !IsPracticeExamKind(mockTest.ExamKind),
                         Status = StatusExpired,
                         StartedAt = attempt.StartedAt,
@@ -1800,18 +1785,10 @@ namespace RikiPath.Application.Services
                         .ThenInclude(question => question.Passage)
                     .AsSplitQuery().ToListAsync(cancellationToken);
 
-                var approvals = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
-                    .Where(request => !request.IsDeleted && request.EntityType == ImportEntityType.MockTest &&
-                        request.Status == ContentApprovalStatus.Approved)
-                    .Select(request => new { request.TargetEntityId, request.RowKey })
-                    .ToListAsync(cancellationToken);
+                var approvedIds = (await ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork)
+                    .ToListAsync(cancellationToken)).ToHashSet();
                 var result = tests.Where(test => IsLearnerReady(test) &&
-                        !ContentAuthoring.JlptBlueprintPolicy.IsRightsBlockedForLegacyOrManaged(test.RightsStatus, test.IsManagedWorkflow) &&
-                        ((test.IsManagedWorkflow && test.PublishStatus == ContentStatus.Published) ||
-                         (!test.IsManagedWorkflow && test.PublishStatus != ContentStatus.Unpublished &&
-                          (test.PublishStatus == ContentStatus.Published ||
-                           approvals.Any(request => request.TargetEntityId == test.Id ||
-                               (request.TargetEntityId == null && request.RowKey == test.Title + " / " + test.CertificateLevel.Code))))))
+                        (!test.IsManagedWorkflow || approvedIds.Contains(test.Id)))
                     .OrderBy(test => test.Title).ThenBy(test => test.Id)
                     .Select(ToTestSummary).ToList();
 
@@ -1838,12 +1815,13 @@ namespace RikiPath.Application.Services
             {
                 var query = unitOfWork.MockTests.Query().AsNoTracking()
                     .Where(t => !t.IsDeleted && !t.IsArchivedVersion &&
-                                (t.ExamKind == ExamKind.PracticeSet || t.ExamKind == ExamKind.MixedPractice) &&
-                                t.PublishStatus == ContentStatus.Published);
+                                ((int)t.ExamKind == ExamKindCompatibility.PracticeSetValue ||
+                                 (int)t.ExamKind == ExamKindCompatibility.MixedPracticeValue) &&
+                                (!t.IsManagedWorkflow || ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork).Contains(t.Id)));
 
                 if (certificateLevelId.HasValue)
                     query = query.Where(t => t.CertificateLevelId == certificateLevelId.Value);
-                if (Enum.TryParse<ExamKind>(examKind, true, out var parsedKind) && parsedKind is ExamKind.PracticeSet or ExamKind.MixedPractice)
+                if (ExamKindCompatibility.TryParse(examKind, out var parsedKind) && IsPracticeExamKind(parsedKind))
                     query = query.Where(t => t.ExamKind == parsedKind);
                 if (!string.IsNullOrWhiteSpace(keyword))
                 {
@@ -1857,7 +1835,7 @@ namespace RikiPath.Application.Services
                     .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Options!.Where(o => !o.IsDeleted))
                     .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Passage)
                     .AsSplitQuery()
-                    .OrderByDescending(t => t.PublishedAt ?? t.ModifiedDate ?? t.CreatedDate)
+                    .OrderByDescending(t => t.ModifiedDate ?? t.CreatedDate)
                     .ToListAsync(cancellationToken);
 
                 if (languageSkillId.HasValue)
@@ -1869,8 +1847,7 @@ namespace RikiPath.Application.Services
                 }
 
                 var result = tests.Where(test =>
-                        IsLearnerReady(test) &&
-                        !ContentAuthoring.JlptBlueprintPolicy.IsRightsBlockedForLegacyOrManaged(test.RightsStatus, test.IsManagedWorkflow))
+                        IsLearnerReady(test))
                     .Select(ToTestSummary)
                     .ToList();
 
@@ -1910,7 +1887,7 @@ namespace RikiPath.Application.Services
                     .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Options!.Where(o => !o.IsDeleted))
                     .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Passage)
                     .AsSplitQuery()
-                    .OrderBy(t => t.CertificateLevelId).ThenByDescending(t => t.PublishedAt ?? t.CreatedDate)
+                    .OrderBy(t => t.CertificateLevelId).ThenByDescending(t => t.CreatedDate)
                     .ToListAsync(cancellationToken);
 
                 var ready = new List<TestSummaryResponse>();
@@ -1957,7 +1934,7 @@ namespace RikiPath.Application.Services
                 if (test is null || test.IsDeleted || test.IsArchivedVersion)
                     return ApiResponse<PracticeSetPreviewResponse>.NotFound("Không tìm thấy bộ đề luyện tập.");
 
-                if (test.ExamKind is not (ExamKind.PracticeSet or ExamKind.MixedPractice))
+                if (!IsPracticeExamKind(test.ExamKind))
                     return ApiResponse<PracticeSetPreviewResponse>.Fail(
                         "Đề thi thử JLPT không cho phép xem trước danh sách câu hỏi.",
                         HttpStatusCode.Forbidden,
@@ -1976,24 +1953,7 @@ namespace RikiPath.Application.Services
                 var sections = (test.Sections ?? []).Where(s => !s.IsDeleted)
                     .OrderBy(s => s.SortOrder).ThenBy(s => s.Id)
                     .ToList();
-                var bankIds = sections.SelectMany(s => s.Questions ?? [])
-                    .Where(q => !q.IsDeleted && q.QuestionBankItemId.HasValue)
-                    .Select(q => q.QuestionBankItemId!.Value)
-                    .Distinct()
-                    .ToList();
-                HashSet<int> confidentialMockBankIds = [];
-                if (bankIds.Count > 0)
-                {
-                    confidentialMockBankIds = (await unitOfWork.MockTests.Query().AsNoTracking()
-                        .Where(m => !m.IsDeleted && !m.IsArchivedVersion && m.ExamKind == ExamKind.FullMockTest && m.PublishStatus == ContentStatus.Published)
-                        .SelectMany(m => m.Sections!.Where(s => !s.IsDeleted))
-                        .SelectMany(s => s.Questions!.Where(q => !q.IsDeleted && q.QuestionBankItemId.HasValue))
-                        .Where(q => bankIds.Contains(q.QuestionBankItemId!.Value))
-                        .Select(q => q.QuestionBankItemId!.Value)
-                        .Distinct()
-                        .ToListAsync(cancellationToken)).ToHashSet();
-                }
-
+                // Mỗi câu hỏi thuộc một section; không còn tham chiếu ngân hàng câu hỏi độc lập.
                 var qOrder = 0;
                 var previewSections = sections.Select(section =>
                 {
@@ -2011,7 +1971,7 @@ namespace RikiPath.Application.Services
                         Questions = orderedQs.Select(question =>
                         {
                             qOrder++;
-                            var isConfidential = question.QuestionBankItemId.HasValue && confidentialMockBankIds.Contains(question.QuestionBankItemId.Value);
+                            var isConfidential = false;
                             if (isConfidential)
                             {
                                 return new PracticeSetPreviewQuestionResponse

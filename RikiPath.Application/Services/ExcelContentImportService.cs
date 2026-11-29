@@ -119,6 +119,8 @@ namespace RikiPath.Application.Services
                     var sheetResult = handler is IWorkbookLessonAwareImportHandler lessonAwareHandler
                         ? await lessonAwareHandler.BuildDiffAsync(rows, workbookLessons, cancellationToken)
                         : await handler.BuildDiffAsync(rows, cancellationToken);
+                    if (handler.EntityType == ImportEntityType.MockTest)
+                        MockTestWorkbookRelations.Enrich(workbook, sheetResult);
                     response.Sheets.Add(sheetResult);
                 }
 
@@ -266,6 +268,26 @@ namespace RikiPath.Application.Services
                     "Không có nội dung mới để lưu. Hãy kiểm tra các bản nháp hoặc nội dung đang chờ duyệt của bạn.");
 
             await unitOfWork.ContentApprovalRequests.AddRangeAsync(drafts, cancellationToken);
+            var bankKeys = drafts.Select(draft => ContentBankKey.From(draft.EntityType, draft.RowKey, draft.PayloadJson))
+                .Distinct().ToArray();
+            var bankItems = await unitOfWork.ContentBankItems.Query()
+                .Where(item => !item.IsDeleted && item.OwnerUserId == actorUserId && bankKeys.Contains(item.NaturalKey))
+                .ToListAsync(cancellationToken);
+            foreach (var draft in drafts)
+            {
+                var naturalKey = ContentBankKey.From(draft.EntityType, draft.RowKey, draft.PayloadJson);
+                var bankItem = bankItems.SingleOrDefault(item => item.EntityType == draft.EntityType && item.NaturalKey == naturalKey);
+                if (bankItem is null)
+                {
+                    bankItem = new ContentBankItem { OwnerUserId = actorUserId, EntityType = draft.EntityType, NaturalKey = naturalKey };
+                    await unitOfWork.ContentBankItems.AddAsync(bankItem, cancellationToken);
+                    bankItems.Add(bankItem);
+                }
+                bankItem.PayloadJson = draft.PayloadJson;
+                bankItem.TargetEntityId = draft.TargetEntityId;
+                bankItem.Status = ContentApprovalStatus.Draft;
+                bankItem.LatestBatchId = batchId;
+            }
             if (audioTranscriptions is not null)
                 foreach (var draft in drafts)
                     await audioTranscriptions.QueuePayloadAsync(
@@ -281,7 +303,7 @@ namespace RikiPath.Application.Services
         }
 
         internal static string? ValidateMockTestPayload(string payloadJson, IReadOnlyDictionary<int, string> skillNames,
-            IReadOnlyDictionary<int, string> levelCodes)
+            IReadOnlyDictionary<int, string> levelCodes, bool requireFullCoverage = true)
         {
             MockTestImportPayloadResponse? payload;
             try
@@ -294,12 +316,27 @@ namespace RikiPath.Application.Services
             if (!levelCodes.TryGetValue(payload.CertificateLevelId, out var levelCode))
                 return "Cấp độ của đề thi không tồn tại hoặc đã bị xóa.";
             foreach (var section in payload.Sections)
+            {
+            var passageCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var passage in section.Passages)
+            {
+                if (string.IsNullOrWhiteSpace(passage.PassageCode) || !passageCodes.Add(passage.PassageCode))
+                    return $"Phần '{section.Title}' có PassageCode rỗng hoặc trùng.";
+                if (string.IsNullOrWhiteSpace(passage.Title))
+                    return $"Passage '{passage.PassageCode}' thiếu Title.";
+            }
             foreach (var question in section.Questions)
             {
+                if (question.PassageCode is { Length: > 0 } code && !passageCodes.Contains(code))
+                    return $"Phần '{section.Title}', câu số {question.SortOrder}: PassageCode '{code}' không tồn tại trong phần.";
                 var type = JlptMockQuestionFormats.NormalizeQuestionType(question.QuestionType);
                 if (type is null) return $"QuestionType '{question.QuestionType}' không được hỗ trợ.";
                 var skill = skillNames.GetValueOrDefault(section.LanguageSkillId) ?? section.LanguageSkillName;
-                var audioError = ImportHandlerSupport.ValidateMockListeningAudio(type, question.AudioUrl,
+                var passageAudio = question.PassageCode is { Length: > 0 }
+                    ? section.Passages.FirstOrDefault(passage => passage.PassageCode.Equals(
+                        question.PassageCode, StringComparison.OrdinalIgnoreCase))?.AudioUrl
+                    : null;
+                var audioError = ImportHandlerSupport.ValidateMockListeningAudio(type, question.AudioUrl ?? passageAudio,
                     skill, section.Title, section.CertificateSectionCode);
                 if (audioError is not null)
                     return $"Phần '{section.Title}', câu số {question.SortOrder}: {audioError}";
@@ -326,7 +363,10 @@ namespace RikiPath.Application.Services
                 if (formatError is not null)
                     return $"Phần '{section.Title}', câu số {question.SortOrder}: {formatError}";
             }
-            return ImportHandlerSupport.ValidateMockTestCoverage(levelCode, payload.Sections, skillNames);
+            }
+            return requireFullCoverage
+                ? ImportHandlerSupport.ValidateMockTestCoverage(levelCode, payload.Sections, skillNames)
+                : null;
         }
     }
 }
