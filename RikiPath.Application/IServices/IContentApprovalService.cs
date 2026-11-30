@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Http;
+using RikiPath.Application.Common;
 using RikiPath.Application.Requests.Content;
 using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.Content;
@@ -23,8 +24,8 @@ namespace RikiPath.Application.IServices
         /// <summary>
         /// Lấy danh sách các yêu cầu đang chờ duyệt (Pending Review).
         /// </summary>
-        Task<ApiResponse<List<PendingApprovalItemResponse>>> GetPendingApprovalsAsync(
-            ImportEntityType? entityType, CancellationToken cancellationToken = default);
+        Task<ApiResponse<PagedResult<PendingApprovalItemResponse>>> GetPendingApprovalsAsync(
+            ImportEntityType? entityType, int page, int pageSize, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Duyệt hoặc từ chối một yêu cầu duyệt nội dung cụ thể.
