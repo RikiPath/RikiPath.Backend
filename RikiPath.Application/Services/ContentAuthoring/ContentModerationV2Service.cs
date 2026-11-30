@@ -98,13 +98,6 @@ public sealed class ContentModerationV2Service(
             string.IsNullOrWhiteSpace(decision.ReviewNote))
             return ApiResponse<ModerationDetailDto>.Fail("Vui lòng nhập lý do/ghi chú.", HttpStatusCode.BadRequest);
         var approving = decision.Decision is ModerationDecision.Approve or ModerationDecision.ApproveAndPublish or ModerationDecision.Publish;
-        if (approving && JlptBlueprintPolicy.IsRightsBlocked(request.RightsStatus))
-            return ApiResponse<ModerationDetailDto>.Fail(
-                $"Không thể duyệt: trạng thái bản quyền '{JlptBlueprintPolicy.NormalizeRightsStatus(request.RightsStatus)}'.",
-                HttpStatusCode.BadRequest, "PUBLISH_BLOCKED_RIGHTS");
-        if (approving && !decision.RightsConfirmed && !request.RightsConfirmed)
-            return ApiResponse<ModerationDetailDto>.Fail("Cần xác nhận bản quyền trước khi duyệt.", HttpStatusCode.BadRequest);
-
         if (decision.Decision == ModerationDecision.Publish && request.Status == ContentApprovalStatus.Approved)
             return await GetDetailAsync(requestId, ct);
 
@@ -122,8 +115,6 @@ public sealed class ContentModerationV2Service(
         }
         else
         {
-            request.RightsConfirmed |= decision.RightsConfirmed;
-            await unitOfWork.SaveChangesAsync(ct);
             var reviewed = await approvals.ReviewRequestAsync(requestId, new ReviewContentRequest
             {
                 Approve = approving,
@@ -204,8 +195,6 @@ public sealed class ContentModerationV2Service(
             : $"{request.SubmittedBy.FirstName} {request.SubmittedBy.LastName}".Trim(),
         SourceType = request.SourceType,
         SourceReference = request.SourceReference,
-        RightsStatus = request.RightsStatus,
-        RightsConfirmed = request.RightsConfirmed,
         LevelCode = request.CertificateLevelId.HasValue && levels.TryGetValue(request.CertificateLevelId.Value, out var code) ? code : null,
         SkillName = request.LanguageSkillId.HasValue && skills.TryGetValue(request.LanguageSkillId.Value, out var name) ? name : null,
         AiProvenance = DeserializeOrDefault<AiProvenanceDto>(request.AiProvenanceJson),

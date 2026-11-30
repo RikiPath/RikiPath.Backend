@@ -33,6 +33,9 @@ namespace RikiPath.Application.Services
             overallScore là điểm tổng quy đổi thang 0-100 (trung bình 5 tiêu chí nhân 10).
             Liệt kê cụ thể các lỗi tìm thấy trong corrections: original (câu/cụm gốc có lỗi),
             suggestion (cách sửa đề xuất), reason (giải thích ngắn gọn vì sao sai).
+            Chỉ nêu lỗi ngữ pháp, từ vựng hoặc cụm từ có trong bài làm được cung cấp; nêu rõ
+            cụm từ chưa tự nhiên và cách diễn đạt tự nhiên hơn khi có bằng chứng. Không tự tạo
+            lỗi từ chữ đã xóa trong ảnh hoặc từ văn bản không có trong bài làm.
             Đưa ra nhận xét thẳng thắn, mang tính xây dựng, phù hợp trình độ người học.
             BẮT BUỘC: Toàn bộ nội dung (comment, strengths, improvements, reason...) viết 100% bằng
             TIẾNG VIỆT, không dùng tiếng Anh.

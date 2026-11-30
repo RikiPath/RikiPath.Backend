@@ -2015,12 +2015,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("PlaybackPolicyJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int>("PublishStatus")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("PublishedAt")
-                        .HasColumnType("timestamp without time zone");
-
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
@@ -7692,9 +7686,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AudioUrl")
                         .HasColumnType("text");
 
-                    b.Property<int>("CertificateLevelId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("ContentFingerprint")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -7728,9 +7719,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("LanguageSkillId")
-                        .HasColumnType("integer");
-
                     b.Property<int?>("MockTestSectionId")
                         .HasColumnType("integer")
                         .HasColumnName("PracticeTestSectionId");
@@ -7753,12 +7741,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("PlaybackPolicyJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int>("PublishStatus")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("PublishedAt")
-                        .HasColumnType("timestamp without time zone");
-
                     b.Property<string>("QuestionGroupTitle")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -7780,17 +7762,10 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("QuestionVersion")
                         .HasColumnType("integer");
 
-                    b.Property<string>("RightsStatus")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
                     b.Property<string>("SkillMetadataJson")
                         .HasColumnType("jsonb");
 
                     b.Property<int>("SortOrder")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("SourceQuestionId")
                         .HasColumnType("integer");
 
                     b.Property<string>("SourceReference")
@@ -7819,17 +7794,11 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("ContentFingerprint");
 
-                    b.HasIndex("LanguageSkillId");
-
                     b.HasIndex("PassageId");
 
                     b.HasIndex("QuestionIdentity");
 
-                    b.HasIndex("SourceQuestionId");
-
                     b.HasIndex("MockTestSectionId", "IsArchivedVersion");
-
-                    b.HasIndex("CertificateLevelId", "LanguageSkillId", "PublishStatus", "IsArchivedVersion");
 
                     b.ToTable("MockQuestions");
                 });
@@ -7938,16 +7907,6 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Property<int?>("ParentExamId")
                         .HasColumnType("integer");
-
-                    b.Property<int>("PublishStatus")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("PublishedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("RightsStatus")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
 
                     b.Property<string>("SourceReference")
                         .HasMaxLength(300)
@@ -13006,18 +12965,6 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MockQuestion", b =>
                 {
-                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", null)
-                        .WithMany()
-                        .HasForeignKey("CertificateLevelId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", null)
-                        .WithMany()
-                        .HasForeignKey("LanguageSkillId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("RikiPath.Domain.Entities.MockTestSection", "MockTestSection")
                         .WithMany("Questions")
                         .HasForeignKey("MockTestSectionId")
@@ -13026,11 +12973,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasOne("RikiPath.Domain.Entities.ContentPassage", "Passage")
                         .WithMany("Questions")
                         .HasForeignKey("PassageId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.HasOne("RikiPath.Domain.Entities.MockQuestion", null)
-                        .WithMany()
-                        .HasForeignKey("SourceQuestionId")
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("MockTestSection");
