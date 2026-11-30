@@ -38,6 +38,42 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
         CancellationToken ct)
         => Send(await homework.SubmitWithScanAsync(assignmentId, textContent, scan, ct));
 
+    // Multi-file submission (ảnh/PDF, tối đa 5 tệp × 10 MB). keepFileKeys = files from the previous version to keep.
+    [HttpPost("{assignmentId:int}/submit-files"), Authorize(Roles = "Learner"), RequestSizeLimit(105_000_000)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> SubmitFiles(int assignmentId, [FromForm] List<IFormFile>? files,
+        [FromForm] string? textContent, [FromForm] List<Guid>? keepFileKeys, CancellationToken ct)
+        => Send(await homework.SubmitFilesAsync(assignmentId, textContent, files, keepFileKeys, ct));
+
+    [HttpGet("{assignmentId:int}/submission-files/{fileKey:guid}")]
+    public async Task<IActionResult> SubmissionFile(int assignmentId, Guid fileKey, [FromQuery] bool download = false,
+        CancellationToken ct = default)
+    {
+        var file = await homework.ReadSubmissionFileAsync(assignmentId, fileKey, ct);
+        return ProposalAttachmentStreamHelper.StreamPrivateVerificationResult(
+            this, file?.Content, Path.GetFileNameWithoutExtension(file?.FileName ?? $"bai-nop-{assignmentId}"), download);
+    }
+
+    // Mentor attachments (đề bài = Prompt, đáp án nội bộ = AnswerKey) applied to every recipient of the giao bài.
+    [HttpPost("{assignmentId:int}/attachments"), Authorize(Roles = "Mentor"), RequestSizeLimit(105_000_000)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> AddAttachments(int assignmentId, [FromForm] List<IFormFile>? files,
+        [FromForm] string? kind, CancellationToken ct)
+        => Send(await homework.AddAttachmentsAsync(assignmentId, files, kind, ct));
+
+    [HttpDelete("{assignmentId:int}/attachments/{fileKey:guid}"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> RemoveAttachment(int assignmentId, Guid fileKey, CancellationToken ct)
+        => Send(await homework.RemoveAttachmentAsync(assignmentId, fileKey, ct));
+
+    [HttpGet("{assignmentId:int}/attachments/{fileKey:guid}")]
+    public async Task<IActionResult> Attachment(int assignmentId, Guid fileKey, [FromQuery] bool download = false,
+        CancellationToken ct = default)
+    {
+        var file = await homework.ReadAttachmentAsync(assignmentId, fileKey, ct);
+        return ProposalAttachmentStreamHelper.StreamPrivateVerificationResult(
+            this, file?.Content, Path.GetFileNameWithoutExtension(file?.FileName ?? $"de-bai-{assignmentId}"), download);
+    }
+
     [HttpGet("{assignmentId:int}/scan")]
     [HttpGet("{assignmentId:int}/submission-scan")]
     public async Task<IActionResult> Scan(int assignmentId, [FromQuery] bool download = false, CancellationToken ct = default)
@@ -99,6 +135,21 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
     [Authorize(Roles = "Mentor")]
     public async Task<IActionResult> CreateForCohort(int cohortId, CreateHomeworkRequest request, CancellationToken ct)
         => Send(await homework.CreateCohortAssignmentsAsync(cohortId, request, ct));
+
+    // Giao bài: content + deadline + recipients + đề bài files + private đáp án (text and/or files) in one request.
+    [HttpPost("cohorts/{cohortId:int}/with-files"), Authorize(Roles = "Mentor"), RequestSizeLimit(210_000_000), RequestFormLimits(MultipartBodyLengthLimit = 210_000_000)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> CreateForCohortWithFiles(int cohortId,
+        [FromForm] string? title, [FromForm] string? instructions, [FromForm] DateTimeOffset? dueAt,
+        [FromForm] List<int>? targetLearnerIds, [FromForm] string? answerGuide,
+        [FromForm] List<IFormFile>? promptFiles, [FromForm] List<IFormFile>? answerFiles, CancellationToken ct)
+    {
+        if (title?.Length > 300 || instructions?.Length > 10000)
+            return BadRequest(ApiResponse<object>.Fail("Tiêu đề tối đa 300 ký tự, nội dung tối đa 10.000 ký tự."));
+        var request = new CreateHomeworkRequest(null, title ?? string.Empty, instructions, dueAt, null, null, cohortId,
+            targetLearnerIds is { Count: > 0 } ? targetLearnerIds : null);
+        return Send(await homework.CreateCohortAssignmentsWithFilesAsync(cohortId, request, answerGuide, promptFiles, answerFiles, ct));
+    }
 
     [HttpGet("{assignmentId:int}/lessons/{lessonId:int}")]
     [Authorize(Roles = "Learner")]

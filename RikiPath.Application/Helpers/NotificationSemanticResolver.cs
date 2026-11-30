@@ -57,6 +57,8 @@ public static partial class NotificationSemanticResolver
         public int DueSrsCardsCount { get; set; }
         public Dictionary<int, int> PendingLearnerHomeworkByCohort { get; } = [];
         public int PendingLearnerHomeworkTotal { get; set; }
+        public Dictionary<int, (string Status, DateTime? DueAt)> LearnerHomeworkById { get; } = [];
+        public Dictionary<Guid, (int Id, string Status, DateTime? DueAt)> LearnerHomeworkByGroupKey { get; } = [];
         public Dictionary<int, int> PendingMentorGradingByCohort { get; } = [];
         public int PendingMentorGradingTotal { get; set; }
     }
@@ -375,7 +377,7 @@ public static partial class NotificationSemanticResolver
             || titleLower.Contains("lớp học của bạn đã mở", StringComparison.Ordinal)
             || titleLower.Contains("lớp của bạn đã sẵn sàng", StringComparison.Ordinal))
         {
-            return new SemanticResolution(CategorySuccess, false, null);
+            return new SemanticResolution(CategorySakura, false, null);
         }
 
         if (string.Equals(type, "CohortLifecycle", StringComparison.OrdinalIgnoreCase))
@@ -821,6 +823,42 @@ public static partial class NotificationSemanticResolver
         if (string.Equals(type, "Homework", StringComparison.OrdinalIgnoreCase))
         {
             var cohortId = ExtractQueryInt(link, "cohortId");
+            var assignmentId = ExtractQueryInt(link, "assignmentId");
+            var assignmentGroupKey = ExtractQueryGuid(link, "assignmentGroupKey");
+            if (snapshot is not null && (assignmentId.HasValue || assignmentGroupKey.HasValue))
+            {
+                var resolvedId = 0;
+                var status = string.Empty;
+                DateTime? dueAt = null;
+                if (assignmentId.HasValue && snapshot.LearnerHomeworkById.TryGetValue(assignmentId.Value, out var byId))
+                {
+                    resolvedId = assignmentId.Value;
+                    status = byId.Status;
+                    dueAt = byId.DueAt;
+                }
+                else if (assignmentGroupKey.HasValue && snapshot.LearnerHomeworkByGroupKey.TryGetValue(assignmentGroupKey.Value, out var byGroup))
+                {
+                    resolvedId = byGroup.Id;
+                    status = byGroup.Status;
+                    dueAt = byGroup.DueAt;
+                }
+                if (resolvedId <= 0)
+                    return new SemanticResolution(CategoryNeutral, false, ActionUnavailable, "Homework", assignmentId, EntityExists: false);
+
+                var isOverdue = status == "Assigned" && dueAt.HasValue && dueAt.Value <= DateTime.UtcNow;
+                var pending = status == "Assigned" && !isOverdue;
+                var isAssignmentNotice = titleLower.Contains("bài tập mới", StringComparison.Ordinal);
+                var isReminder = titleLower.Contains("đến hạn", StringComparison.Ordinal)
+                    || titleLower.Contains("nhắc nộp", StringComparison.Ordinal)
+                    || titleLower.Contains("chưa nộp", StringComparison.Ordinal);
+                if (isAssignmentNotice || isReminder)
+                    return new SemanticResolution(pending ? (isAssignmentNotice ? CategorySakura : CategoryWarning) : CategoryNeutral,
+                        pending, pending ? ActionPending : ActionResolved, "Homework", resolvedId,
+                        isOverdue ? "Overdue" : pending ? "Assigned" : status,
+                        pending ? "Cần nộp bài" : isOverdue ? "Quá hạn" : "Đã xử lý", true);
+                return new SemanticResolution(CategorySuccess, false, ActionResolved, "Homework", resolvedId,
+                    status, "Đã có kết quả", true);
+            }
             if (titleLower.Contains("chờ chấm", StringComparison.Ordinal))
             {
                 var isPending = snapshot is null || (cohortId.HasValue
@@ -837,7 +875,8 @@ public static partial class NotificationSemanticResolver
                     true);
             }
 
-            if (titleLower.Contains("đến hạn", StringComparison.Ordinal)
+            if (titleLower.Contains("bài tập mới", StringComparison.Ordinal)
+                || titleLower.Contains("đến hạn", StringComparison.Ordinal)
                 || titleLower.Contains("nhắc nộp", StringComparison.Ordinal)
                 || titleLower.Contains("chưa nộp", StringComparison.Ordinal))
             {
@@ -845,7 +884,7 @@ public static partial class NotificationSemanticResolver
                     ? snapshot.PendingLearnerHomeworkByCohort.TryGetValue(cohortId.Value, out var cnt) && cnt > 0
                     : snapshot.PendingLearnerHomeworkTotal > 0);
                 return new SemanticResolution(
-                    isPending ? CategoryWarning : CategorySuccess,
+                    isPending ? CategorySakura : CategoryNeutral,
                     isPending,
                     isPending ? ActionPending : ActionResolved,
                     "Homework",
@@ -1003,6 +1042,8 @@ public static partial class NotificationSemanticResolver
         var feedbackIds = new HashSet<int>();
         var transferIds = new HashSet<int>();
         var cohortScheduleIds = new HashSet<int>();
+        var homeworkAssignmentIds = new HashSet<int>();
+        var homeworkGroupKeys = new HashSet<Guid>();
 
         bool checkPendingContent = false;
         bool checkAuthorRework = false;
@@ -1076,12 +1117,33 @@ public static partial class NotificationSemanticResolver
 
             if (string.Equals(type, "Homework", StringComparison.OrdinalIgnoreCase) && userId > 0)
             {
+                TryAdd(homeworkAssignmentIds, ExtractQueryInt(link, "assignmentId"));
+                if (ExtractQueryGuid(link, "assignmentGroupKey") is { } groupKey)
+                    homeworkGroupKeys.Add(groupKey);
                 if (titleLower.Contains("chờ chấm", StringComparison.Ordinal))
                     checkMentorGrading = true;
-                else if (titleLower.Contains("đến hạn", StringComparison.Ordinal)
+                else if (titleLower.Contains("bài tập mới", StringComparison.Ordinal)
+                    || titleLower.Contains("đến hạn", StringComparison.Ordinal)
                     || titleLower.Contains("nhắc nộp", StringComparison.Ordinal)
                     || titleLower.Contains("chưa nộp", StringComparison.Ordinal))
-                    checkLearnerHomework = true;
+                    checkLearnerHomework |= !ExtractQueryInt(link, "assignmentId").HasValue
+                        && !ExtractQueryGuid(link, "assignmentGroupKey").HasValue;
+            }
+        }
+
+        if (userId > 0 && (homeworkAssignmentIds.Count > 0 || homeworkGroupKeys.Count > 0))
+        {
+            var rows = await unitOfWork.HomeworkAssignments.Query().AsNoTracking()
+                .Where(h => !h.IsDeleted && h.LearnerId == userId
+                    && (homeworkAssignmentIds.Contains(h.Id)
+                        || (h.CohortAssignmentGroupKey.HasValue && homeworkGroupKeys.Contains(h.CohortAssignmentGroupKey.Value))))
+                .Select(h => new { h.Id, h.CohortAssignmentGroupKey, h.Status, h.DueAt })
+                .ToListAsync(ct);
+            foreach (var row in rows)
+            {
+                snapshot.LearnerHomeworkById[row.Id] = (row.Status, row.DueAt);
+                if (row.CohortAssignmentGroupKey.HasValue)
+                    snapshot.LearnerHomeworkByGroupKey[row.CohortAssignmentGroupKey.Value] = (row.Id, row.Status, row.DueAt);
             }
         }
 
@@ -1229,8 +1291,10 @@ public static partial class NotificationSemanticResolver
 
         if (checkLearnerHomework && userId > 0)
         {
+            var nowUtc = DateTime.UtcNow;
             var rows = await unitOfWork.HomeworkAssignments.Query().AsNoTracking()
-                .Where(h => !h.IsDeleted && h.LearnerId == userId && h.Status == "Assigned")
+                .Where(h => !h.IsDeleted && h.LearnerId == userId && h.Status == "Assigned"
+                    && (!h.DueAt.HasValue || h.DueAt.Value > nowUtc))
                 .GroupBy(h => h.CohortId ?? 0)
                 .Select(g => new { CohortId = g.Key, Count = g.Count() })
                 .ToListAsync(ct);
@@ -1286,6 +1350,20 @@ public static partial class NotificationSemanticResolver
                 return parsed;
         }
 
+        return null;
+    }
+
+    private static Guid? ExtractQueryGuid(string? url, string paramName)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        var qIndex = url.IndexOf('?', StringComparison.Ordinal);
+        if (qIndex < 0 || qIndex >= url.Length - 1) return null;
+        foreach (var pair in url[(qIndex + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eqIndex = pair.IndexOf('=', StringComparison.Ordinal);
+            if (eqIndex <= 0 || !string.Equals(pair[..eqIndex], paramName, StringComparison.OrdinalIgnoreCase)) continue;
+            return Guid.TryParse(Uri.UnescapeDataString(pair[(eqIndex + 1)..]), out var value) ? value : null;
+        }
         return null;
     }
 

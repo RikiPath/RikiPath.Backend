@@ -36,7 +36,7 @@ public sealed class GlobalApiExceptionHandler(ILogger<GlobalApiExceptionHandler>
         var (status, code, message) = Classify(exception);
         var category = exception.GetType().Name;
         if ((int)status >= 500)
-            logger.LogError("Lỗi chưa xử lý [{Category}] {Code} trace={TraceId} {Method} {Path}",
+            logger.LogError(exception, "Lỗi chưa xử lý [{Category}] {Code} trace={TraceId} {Method} {Path}",
                 category, code, traceId, httpContext.Request.Method, httpContext.Request.Path.Value);
         else
             logger.LogWarning("Xung đột/từ chối [{Category}] {Code} trace={TraceId} {Method} {Path}",
@@ -63,6 +63,8 @@ public sealed class GlobalApiExceptionHandler(ILogger<GlobalApiExceptionHandler>
             case DbUpdateException db:
                 switch (SqlStateOf(db))
                 {
+                    case "42P01":
+                        return (HttpStatusCode.ServiceUnavailable, "DATABASE_SCHEMA_NOT_READY", "Hệ thống chưa sẵn sàng để lưu bài tập. Vui lòng liên hệ quản trị viên.");
                     case "23505":
                         return (HttpStatusCode.Conflict, "DUPLICATE_REQUEST", "Yêu cầu đã được xử lý hoặc dữ liệu bị trùng.");
                     case "23P01":

@@ -155,11 +155,14 @@ public sealed class SidebarCounterService(
             },
         });
 
+        // Only homework the learner can still act on: past-due homework no longer accepts submissions.
+        var homeworkNowUtc = DateTime.UtcNow;
         var pendingHomework = await unitOfWork.HomeworkAssignments.Query()
             .AsNoTracking()
             .CountAsync(item => !item.IsDeleted
                 && item.LearnerId == userId
                 && item.Status == "Assigned"
+                && (item.DueAt == null || item.DueAt > homeworkNowUtc)
                 && (item.Submission == null || item.Submission.IsDeleted)
                 && (item.StudyCourseId == null || unitOfWork.StudyCourses.Query().Any(c =>
                     c.Id == item.StudyCourseId
@@ -214,14 +217,10 @@ public sealed class SidebarCounterService(
         var homeworkToGrade = await unitOfWork.HomeworkAssignments.Query()
             .AsNoTracking()
             .CountAsync(item => !item.IsDeleted
-                && (item.MentorId == mentorId
-                    || (item.CohortId != null && item.StudyCourseId != null
-                        && unitOfWork.StudyCourses.Query().Any(c =>
-                            c.Id == item.StudyCourseId
-                            && c.CohortId == item.CohortId
-                            && c.Status == "Active"
-                            && c.Cohort != null
-                            && c.Cohort.MentorId == mentorId)))
+                // Same ownership rule as HomeworkService.AssignmentsFor: current class Mentor only.
+                && (item.CohortId != null
+                    ? item.Cohort != null && item.Cohort.MentorId == mentorId
+                    : item.MentorId == mentorId)
                 && item.Status == "Submitted"
                 && item.PublishedFeedbackAtUtc == null
                 && item.Submission != null
