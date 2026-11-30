@@ -1704,6 +1704,16 @@ namespace RikiPath.Application.Services
                     : MockTestScoringPolicy.EvaluateFromSectionResults(
                         examKind, levelCode, sectionResults, correctCount, totalCount, attempt.TotalScore);
 
+                (List<MockTestSectionResult> Entities, List<SectionResultItem> Responses, double OverallAccuracyPercent,
+                    double RawScore, double MaxRawScore, MockAttemptScoringSummary Scoring)? fallbackEvaluated = sectionResults.Count == 0 && answers.Count > 0
+                    ? MockTestScoringPolicy.BuildEvaluatedAttempt(
+                        attemptId,
+                        examKind,
+                        levelCode,
+                        answers.Select(a => a.MockQuestion).Where(q => q is not null).ToList()!,
+                        answers.ToDictionary(a => a.MockQuestionId, a => a.IsCorrect))
+                    : null;
+
                 var result = new AttemptResultResponse
                 {
                     AttemptId = attempt.Id,
@@ -1732,16 +1742,18 @@ namespace RikiPath.Application.Services
                         .Select(a => a.MockQuestionId)
                         .OrderBy(id => id)
                         .ToList(),
-                    Sections = sectionResults.Select(r => new SectionResultItem
-                    {
-                        MockTestSectionId = r.MockTestSectionId,
-                        SectionTitle = r.MockTestSection.Title,
-                        LanguageSkillName = r.MockTestSection.LanguageSkill.Name,
-                        LanguageSkillCode = r.MockTestSection.LanguageSkill?.Code,
-                        CorrectCount = r.CorrectCount,
-                        TotalCount = r.TotalCount,
-                        Score = r.ScorePercent,
-                    }).ToList(),
+                    Sections = sectionResults.Count > 0
+                        ? sectionResults.Select(r => new SectionResultItem
+                        {
+                            MockTestSectionId = r.MockTestSectionId,
+                            SectionTitle = r.MockTestSection.Title,
+                            LanguageSkillName = r.MockTestSection.LanguageSkill.Name,
+                            LanguageSkillCode = r.MockTestSection.LanguageSkill?.Code,
+                            CorrectCount = r.CorrectCount,
+                            TotalCount = r.TotalCount,
+                            Score = r.ScorePercent,
+                        }).ToList()
+                        : (fallbackEvaluated?.Responses ?? []),
                 };
 
                 return ApiResponse<AttemptResultResponse>.Success(result);
@@ -2341,6 +2353,12 @@ namespace RikiPath.Application.Services
                         continue;
 
                     var completed = PracticeTestService.TryGetCompletedResultFromSnapshot(attempt.QuestionSnapshotJson);
+                    PracticeTestService.PlacementAttemptSnapshotDocument? rawPlacementSnap = null;
+                    if (completed is null && !string.IsNullOrWhiteSpace(attempt.QuestionSnapshotJson))
+                    {
+                        PracticeTestService.TryDeserializeSnapshot(attempt.QuestionSnapshotJson, out rawPlacementSnap);
+                    }
+
                     var pStatus = attempt.IsCompleted
                         ? StatusCompleted
                         : (attempt.ExpiresAt is { } exp && BusinessDateHelper.EnsureUtc(exp) <= DateTime.UtcNow ? StatusExpired : StatusInProgress);
@@ -2358,16 +2376,25 @@ namespace RikiPath.Application.Services
                     var pBlank = Math.Max(0, pTotalQ - Math.Max(attempt.AnsweredCount, pCorrect));
                     var pWrong = Math.Max(0, Math.Max(attempt.AnsweredCount, pCorrect) - pCorrect);
                     var pAccuracy = Math.Round(completed?.TotalScore ?? (attempt.Score ?? 0d), 1);
+                    var rawSnapTargetLevel = rawPlacementSnap?.AssessmentTargetLevelId is int snapTargetId
+                        ? rawPlacementSnap.CatalogLevels.FirstOrDefault(l => l.JlptLevelId == snapTargetId)?.JlptLevelName
+                        : null;
                     var pLevel = completed?.ScreeningLevelName
                         ?? completed?.AssessedJlptLevelName
                         ?? completed?.RecommendedTargetJlptLevelName
+                        ?? rawSnapTargetLevel
                         ?? attempt.Test?.Level
                         ?? string.Empty;
-                    var pTitle = completed?.IsComprehensiveAssessment == true
+                    var isCompPlacement = completed?.IsComprehensiveAssessment ?? rawPlacementSnap?.IsComprehensiveAssessment ?? false;
+                    var pTitle = isCompPlacement
                         ? "Đánh giá năng lực JLPT toàn diện"
                         : !string.IsNullOrWhiteSpace(pLevel)
                             ? $"Đánh giá năng lực {pLevel}"
                             : "Đánh giá năng lực JLPT";
+
+                    var hasPlacementSectionData = (completed?.Sections is { Count: > 0 })
+                        || attempt.SectionRows.Any(r => r.TotalCount > 0)
+                        || (rawPlacementSnap?.Questions is { Count: > 0 });
 
                     var pScoring = new MockAttemptScoringSummary
                     {
@@ -2377,7 +2404,7 @@ namespace RikiPath.Application.Services
                         NormalizedScore = pAccuracy,
                         NormalizedMaxScore = 100,
                         IsPassStatusApplicable = false,
-                        IsScoringValid = attempt.IsCompleted && completed is not null,
+                        IsScoringValid = attempt.IsCompleted && (completed is not null || hasPlacementSectionData || attempt.Score.HasValue),
                     };
 
                     var pItem = new MockTestHistoryItem(
@@ -2399,7 +2426,8 @@ namespace RikiPath.Application.Services
                         Scoring: pScoring,
                         AttemptKind: nameof(AttemptKind.Placement),
                         AssessedJlptLevelName: completed?.AssessedJlptLevelName,
-                        RecommendedTargetJlptLevelName: completed?.RecommendedTargetJlptLevelName);
+                        RecommendedTargetJlptLevelName: completed?.RecommendedTargetJlptLevelName,
+                        HasSkillBreakdown: hasPlacementSectionData);
 
                     if (pStatus != StatusAbandoned) baselineForStats.Add(pItem);
                     if (!includeInDefaultStatus) continue;
@@ -2444,6 +2472,7 @@ namespace RikiPath.Application.Services
                             examKind, levelCode, attempt.SectionRows, correctC, totalQ, attempt.Score))
                     : null;
 
+                var hasMockSkillBreakdown = attempt.SectionRows.Any(r => r.TotalCount > 0) || totalQ > 0;
                 var item = new MockTestHistoryItem(
                     attempt.Id,
                     attempt.Test?.Id ?? frozen?.MockTestId ?? 0,
@@ -2461,7 +2490,8 @@ namespace RikiPath.Application.Services
                     started,
                     attempt.IsCompleted && attempt.Score.HasValue && !isPlacementLegacy,
                     historyScoring,
-                    isPlacementLegacy ? nameof(AttemptKind.Placement) : nameof(AttemptKind.MockTest));
+                    isPlacementLegacy ? nameof(AttemptKind.Placement) : nameof(AttemptKind.MockTest),
+                    HasSkillBreakdown: hasMockSkillBreakdown);
 
                 if (attemptStatus != StatusAbandoned) baselineForStats.Add(item);
 

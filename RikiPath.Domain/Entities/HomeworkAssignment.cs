@@ -33,4 +33,5 @@ public class HomeworkAssignment : Base
     public DateTime? PublishedFeedbackAtUtc { get; set; }
     public int? PublishedByMentorId { get; set; }
     public HomeworkSubmission? Submission { get; set; }
+    public List<HomeworkAssignmentAttachment> Attachments { get; set; } = new();
 }

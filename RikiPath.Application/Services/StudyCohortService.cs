@@ -81,14 +81,23 @@ public sealed partial class StudyCourseService
             await enrollmentDeadlines.ProcessAllPastCutoffCohortsAsync(ct);
         }
         var mentorFilter = filter?.MentorId;
-        var query = uow.StudyCohorts.Query().Include(x => x.Plan).ThenInclude(x => x.CertificateLevel)
+        IQueryable<StudyCohort> query = uow.StudyCohorts.Query().Include(x => x.Plan).ThenInclude(x => x.CertificateLevel).ThenInclude(x => x.CertificateType)
             .Include(x => x.GroupPolicy)
             .Include(x => x.Mentor).Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
-            .Include(x => x.Enrollments).ThenInclude(e => e.Sessions).AsSplitQuery()
-            .Where(x => Actor.Role == Role.Admin || (Actor.Role == Role.Mentor && x.MentorId == Actor.Id)
-                || (x.Status == "Published" && x.StartsAt > now && x.Plan.IsPublished));
+            .Include(x => x.Enrollments).ThenInclude(e => e.Sessions)
+            .AsSplitQuery();
+        if (Actor.Role is Role.Admin or Role.Mentor)
+        {
+            query = query.Include(x => x.Enrollments).ThenInclude(e => e.Learner);
+        }
+        query = query.Where(x => Actor.Role == Role.Admin || (Actor.Role == Role.Mentor && x.MentorId == Actor.Id)
+            || (Actor.Role != Role.Mentor && x.Status == "Published" && x.StartsAt > now && x.Plan.IsPublished));
         if (mentorFilter.HasValue) query = query.Where(x => x.MentorId == mentorFilter.Value);
         var rows = await query.OrderBy(x => x.StartsAt).ToListAsync(ct);
+        var busyMentorIds = await uow.StudyCohorts.Query().AsNoTracking()
+            // "Busy" = actually teaching now (Mentor connected), not merely having an open session.
+            .SelectMany(c => c.Sessions).Where(s => s.Status == "InProgress" && s.ActualStartedAtUtc != null)
+            .Select(s => s.Availability.MentorId).Distinct().ToListAsync(ct);
         if (filter is not null) rows = rows.Where(x => MatchesDiscoveryFilter(x, filter)).ToList();
         var policy = await EffectiveGroupPolicyAsync(now, ct);
         if (Actor.Role != Role.Admin && Actor.Role != Role.Mentor)
@@ -157,7 +166,7 @@ public sealed partial class StudyCourseService
             .ToDictionary(g => g.Key, g => g.ToList());
         var mentorRatings = mentorIds.Count == 0 || uow.CohortMentorReviews is null
             ? new Dictionary<int, (double AverageRating, int ReviewCount)>()
-            : (await uow.CohortMentorReviews.Query().AsNoTracking()
+            : (await RikiPath.Application.Helpers.CohortReviewRatingQuery.Valid(uow.CohortMentorReviews.Query().AsNoTracking())
                 .Where(r => mentorIds.Contains(r.MentorId) && !r.IsHidden)
                 .GroupBy(r => r.MentorId)
                 .Select(g => new { MentorId = g.Key, Average = g.Average(r => (double)r.Rating), Count = g.Count() })
@@ -174,14 +183,16 @@ public sealed partial class StudyCourseService
                 .ToList();
             var confirmedLearnerIds = confirmedEnrollments.Select(c => c.LearnerId).ToHashSet();
             var confirmedEnrolledCount = confirmedEnrollments.Count;
-            var pendingHoldCount = x.Enrollments
+            var activeHoldEnrollments = x.Enrollments
                 .Where(c => c.PaymentStatus == "Pending"
                     && c.Status == "PendingPayment"
                     && c.PaymentExpiresAt > now
                     && !confirmedLearnerIds.Contains(c.LearnerId))
-                .Select(c => c.LearnerId)
-                .Distinct()
-                .Count();
+                .GroupBy(c => c.LearnerId)
+                .Select(g => g.OrderByDescending(c => c.Id).First())
+                .OrderByDescending(c => c.Id)
+                .ToList();
+            var pendingHoldCount = activeHoldEnrollments.Count;
             var enrolledCount = confirmedEnrolledCount + pendingHoldCount;
             var seatsAvailable = Math.Max(0, effectiveCapacity - enrolledCount);
             var isMentorView = Actor.Role == Role.Mentor;
@@ -193,12 +204,6 @@ public sealed partial class StudyCourseService
             var hasAnyCompletedSession = confirmedEnrollments
                 .SelectMany(c => c.Sessions)
                 .Any(cs => cs.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed");
-            var confirmedSessionsByAvailability = confirmedEnrollments
-                .SelectMany(c => c.Sessions)
-                .Where(cs => cs.AvailabilityId.HasValue)
-                .GroupBy(cs => cs.AvailabilityId!.Value)
-                .ToDictionary(g => g.Key, g => g.ToList());
-
             // Nguồn tài chính chính thức chỉ tổng hợp từ các giao dịch thanh toán thực tế của lớp (loại giữ chỗ, thất bại, hủy, miễn phí và trùng lặp).
             var monetaryOrders = x.Enrollments
                 .Where(c => c.Amount > 0 && !c.RetakeOfId.HasValue && !c.TransferredFromCourseId.HasValue)
@@ -229,7 +234,9 @@ public sealed partial class StudyCourseService
                 ? x.Enrollments.FirstOrDefault(c => c.LearnerId == Actor.Id && ReservesSeat(c, now))
                 : null;
             var enrollmentClosesAtUtc = EnrollmentCutoffUtc(x, policy);
-            var withinScheduleWindow = x.Status == "Published" && enrollmentClosesAtUtc > now
+            var withinScheduleWindow = x.Status == "Published"
+                && !x.EnrollmentClosedAtUtc.HasValue
+                && enrollmentClosesAtUtc > now
                 && (!x.Sessions.Any() || x.Sessions.Min(s => s.Availability.StartTime) > now);
             var hasApprovedEntitlement = requiresEntitlement && decision.IsAuthorized && !decision.RequiresCheckout;
             var proposalMeta = x.SourceProposalId.HasValue
@@ -245,12 +252,31 @@ public sealed partial class StudyCourseService
             var isCohortActiveOrPublished = !string.Equals(statusNormalized, "Cancelled", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(statusNormalized, "Draft", StringComparison.OrdinalIgnoreCase);
             var isEnrollmentClosed = string.Equals(statusNormalized, "Completed", StringComparison.OrdinalIgnoreCase)
+                || x.EnrollmentClosedAtUtc.HasValue
                 || hasAnyCompletedSession
                 || enrollmentClosesAtUtc <= now
                 || x.StartsAt <= now;
             var isWorkScheduleEligible = isCohortActiveOrPublished
                 && confirmedEnrolledCount >= 1
                 && isEnrollmentClosed;
+            var isWorkspaceOpen = isCohortActiveOrPublished
+                && confirmedEnrolledCount >= 1
+                && isEnrollmentClosed
+                && !withinScheduleWindow;
+            var mayJoinClassRoom = isWorkspaceOpen && (isMentorView && x.MentorId == Actor.Id
+                || Actor.Role == Role.Learner && confirmedEnrollments.Any(c => c.LearnerId == Actor.Id
+                    && c.Status is "Ready" or "Active"));
+            var nextJoinableSession = x.Sessions
+                .Where(s => s.Availability != null && s.Availability.IsApproved && !s.Availability.IsDeleted
+                    && s.Availability.RejectedAt == null)
+                .OrderBy(s => s.Number)
+                .FirstOrDefault(s => s.Status is null or "Scheduled" or "InProgress");
+            var canJoinSessionNumber = nextJoinableSession is not null
+                && !x.Sessions.Any(s => s.Status == "InProgress" && s.Id != nextJoinableSession.Id)
+                && !x.Sessions.Any(s => s.Number < nextJoinableSession.Number
+                    && s.Availability != null && s.Availability.IsApproved && !s.Availability.IsDeleted
+                    && s.Availability.RejectedAt == null
+                    && s.Status is not ("Completed" or "Cancelled" or "Rescheduled"));
             return new
             {
                 x.Id,
@@ -291,6 +317,7 @@ public sealed partial class StudyCourseService
                 x.Status,
                 x.Revision,
                 Level = x.Plan.CertificateLevel.Code,
+                CertificateName = x.Plan.CertificateLevel.CertificateType != null ? x.Plan.CertificateLevel.CertificateType.Name : null,
                 x.Plan.TotalSessions,
                 x.Plan.SessionMinutes,
                 x.Plan.SessionsPerWeek,
@@ -305,8 +332,28 @@ public sealed partial class StudyCourseService
                 EnrolledCount = enrolledCount,
                 ConfirmedEnrolledCount = confirmedEnrolledCount,
                 PendingHoldCount = pendingHoldCount,
-                CheckoutHoldMinutes = cohortPolicy.CheckoutHoldMinutes,
+                ActiveHoldCourses = Actor.Role is Role.Mentor or Role.Admin
+                    ? activeHoldEnrollments.Select(c => (object)new
+                    {
+                        c.Id,
+                        c.LearnerId,
+                        LearnerName = c.Learner is null ? string.Empty : $"{c.Learner.FirstName} {c.Learner.LastName}".Trim(),
+                        LearnerAvatarUrl = c.Learner?.AvatarUrl,
+                        PaymentExpiresAt = c.PaymentExpiresAt,
+                    }).ToList()
+                    : new List<object>(),
+                CheckoutHoldMinutes = isMentorView ? 0 : cohortPolicy.CheckoutHoldMinutes,
+                CanSelfCancelRecruiting = isMentorView
+                    && string.Equals(statusNormalized, "Published", StringComparison.OrdinalIgnoreCase)
+                    && confirmedEnrolledCount == 0
+                    && pendingHoldCount == 0
+                    && withinScheduleWindow,
                 IsWorkScheduleEligible = isWorkScheduleEligible,
+                IsWorkspaceOpen = isWorkspaceOpen,
+                CanAssignHomework = isMentorView && isWorkspaceOpen && statusNormalized != "Completed"
+                    && confirmedEnrollments.Any(c => c.Status == "Active"),
+                CanCloseEnrollment = isMentorView
+                    && x.Status == "Published" && !x.EnrollmentClosedAtUtc.HasValue && confirmedEnrolledCount > 0,
                 RequiresEntitlement = requiresEntitlement,
                 HasApprovedEntitlement = hasApprovedEntitlement,
                 EntitlementReference = decision.IsAuthorized ? decision.EntitlementReference : null,
@@ -320,15 +367,15 @@ public sealed partial class StudyCourseService
                     ? myEnrollment.PaymentExpiresAt
                     : (DateTime?)null,
                 EnrollmentOpen = withinScheduleWindow && seatsAvailable > 0 && myEnrollment is null,
-                Price = effectivePrice,
-                TuitionPerLearner = effectivePrice,
+                Price = isMentorView ? 0m : effectivePrice,
+                TuitionPerLearner = isMentorView ? 0m : effectivePrice,
                 TotalCollectedAmount = isMentorView ? 0m : netCollectedAmount,
                 GrossCollectedAmount = isMentorView ? 0m : grossCollectedAmount,
                 TotalRefundedAmount = isMentorView ? 0m : totalRefundedAmount,
                 PaidTransactionsCount = isMentorView ? 0 : paidTransactionsCount,
                 RefundedTransactionsCount = isMentorView ? 0 : refundedTransactionsCount,
-                TuitionPerSession = x.TuitionPerSessionSnapshot,
-                TuitionPolicyVersionSnapshot = x.TuitionPolicyVersionSnapshot,
+                TuitionPerSession = isMentorView ? (decimal?)null : x.TuitionPerSessionSnapshot,
+                TuitionPolicyVersionSnapshot = isMentorView ? (int?)null : x.TuitionPolicyVersionSnapshot,
                 SeatsAvailable = seatsAvailable,
                 Sessions = x.Sessions
                     .Where(s => s.Availability != null && s.Availability.IsApproved && !s.Availability.IsDeleted && s.Availability.RejectedAt == null)
@@ -343,39 +390,40 @@ public sealed partial class StudyCourseService
                             .Select(r => r.FirstJoinedAtUtc)
                             .OrderBy(d => d)
                             .FirstOrDefault();
-                        var sessionStartedAtUtc = mentorJoinedAtUtc
-                            ?? roomRecords.Where(r => r.FirstJoinedAtUtc.HasValue)
-                                .Select(r => r.FirstJoinedAtUtc)
-                                .OrderBy(d => d)
-                                .FirstOrDefault();
-                        var slotConfirmedSessions = confirmedSessionsByAvailability.TryGetValue(s.AvailabilityId, out var matchedSessions)
-                            ? matchedSessions
-                            : [];
-                        var sessionCompleted = slotConfirmedSessions.Count > 0
-                            && slotConfirmedSessions.All(cs => cs.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed");
-                        var inLiveWindow = now >= s.Availability.StartTime.AddMinutes(-15) && now <= s.Availability.EndTime;
-                        var hasActiveParticipant = roomRecords.Any(r => r.Status == MentorAttendanceStatus.Joined);
-                        var hasMentorReconnecting = roomRecords.Any(r =>
-                            r.Role == "Mentor"
-                            && r.Status == MentorAttendanceStatus.TemporarilyDisconnected
-                            && r.LastSeenAtUtc.HasValue
-                            && (now - r.LastSeenAtUtc.Value).TotalMinutes <= 10);
-                        var isSessionLive = isWorkScheduleEligible
-                            && !sessionCompleted
-                            && inLiveWindow
-                            && (hasActiveParticipant || hasMentorReconnecting);
+                        // Số học viên chưa có kết quả điểm danh của buổi (chỉ có nghĩa sau khi buổi thực sự bắt đầu).
+                        var isSlotMentor = isMentorView && s.Availability.MentorId == Actor.Id;
+                        var pendingAttendanceCount = isMentorView && s.Status is "InProgress" or "Completed"
+                            ? confirmedEnrollments.Count(c => !c.Sessions.Any(cs => cs.AvailabilityId == s.AvailabilityId
+                                && cs.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed"))
+                            : 0;
                         return new
                         {
+                            s.Id,
+                            s.Status,
+                            LifecycleStatus = s.Status ?? "Unknown",
+                            CanJoinRoom = mayJoinClassRoom && canJoinSessionNumber
+                                && nextJoinableSession!.Id == s.Id
+                                && s.Availability.RoomId != Guid.Empty,
+                            s.ActualStartedAtUtc,
+                            s.ActualEndedAtUtc,
+                            // Kết thúc buổi không còn bị chặn bởi điểm danh thiếu: kết quả đã lưu được chốt,
+                            // phần còn thiếu chuyển thành công việc "Điểm danh bổ sung".
+                            CanEnd = isSlotMentor && isWorkspaceOpen && s.Status == "InProgress",
+                            CanMarkAttendance = isSlotMentor && isWorkspaceOpen
+                                && s.Status == "InProgress",
+                            CanSupplementAttendance = isSlotMentor && isWorkspaceOpen
+                                && s.Status == "Completed" && pendingAttendanceCount > 0,
+                            PendingAttendanceCount = pendingAttendanceCount,
                             s.Number,
                             s.AvailabilityId,
                             s.Availability.RoomId,
                             ScheduledAt = s.Availability.StartTime,
                             s.Availability.StartTime,
                             s.Availability.EndTime,
-                            SessionStartedAtUtc = sessionStartedAtUtc,
+                            SessionStartedAtUtc = s.ActualStartedAtUtc,
                             MentorJoinedAtUtc = mentorJoinedAtUtc,
-                            IsSessionLive = isSessionLive,
-                            SessionCompleted = sessionCompleted,
+                            IsSessionLive = s.Status == "InProgress",
+                            SessionCompleted = s.Status == "Completed",
                         };
                     }),
                 RescheduledHistorySessions = !includeMentorWorkHistory || string.Equals(statusNormalized, "Cancelled", StringComparison.OrdinalIgnoreCase)

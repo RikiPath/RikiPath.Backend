@@ -36,7 +36,7 @@ namespace RikiPath.Application.Services
 
         public async Task<ApiResponse<PagedResult<NotificationResponse>>> GetMyNotificationsAsync(
 
-            bool onlyUnread, int page, int pageSize, CancellationToken cancellationToken)
+            bool onlyUnread, int page, int pageSize, CancellationToken cancellationToken, bool onlyActionable = false)
 
         {
 
@@ -50,7 +50,25 @@ namespace RikiPath.Application.Services
 
                 if (pageSize < 1 || pageSize > 100) pageSize = 20;
 
+                if (onlyActionable)
+                {
+                    var actionable = await GetResolvedActionableResponsesAsync(userId, onlyUnread, cancellationToken);
+                    var pageItems = actionable
+                        .Skip((page - 1) * pageSize)
+                        .Take(pageSize)
+                        .ToList();
+
+                    return ApiResponse<PagedResult<NotificationResponse>>.Success(new PagedResult<NotificationResponse>
+                    {
+                        Page = page,
+                        PageSize = pageSize,
+                        TotalCount = actionable.Count,
+                        Items = pageItems,
+                    });
+                }
+
                 var (items, total) = await unitOfWork.Notifications.GetByUserAsync(userId, onlyUnread, page, pageSize);
+                var enriched = await NotificationSemanticResolver.EnrichAsync(unitOfWork, userId, items, cancellationToken);
 
                 var result = new PagedResult<NotificationResponse>
 
@@ -62,7 +80,7 @@ namespace RikiPath.Application.Services
 
                     TotalCount = total,
 
-                    Items = items.Select(MapToResponse).ToList(),
+                    Items = enriched,
 
                 };
 
@@ -80,6 +98,44 @@ namespace RikiPath.Application.Services
 
             }
 
+        }
+
+        public async Task<ApiResponse<int>> GetActionableCountAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = claimService.GetUserClaim().Id;
+                var actionable = await GetResolvedActionableResponsesAsync(userId, onlyUnread: false, cancellationToken);
+                return ApiResponse<int>.Success(actionable.Count);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponse<int>.Fail(
+                    "Không thể tải số lượng thông báo cần xử lý.", HttpStatusCode.InternalServerError, errors: BuildDebugErrors(ex));
+            }
+        }
+
+        private async Task<List<NotificationResponse>> GetResolvedActionableResponsesAsync(
+            int userId,
+            bool onlyUnread,
+            CancellationToken cancellationToken)
+        {
+            var candidateQuery = NotificationVisibilityPolicy.Visible(unitOfWork.Notifications.Query())
+                .AsNoTracking()
+                .Where(n => n.UserId == userId
+                    && (NotificationSemanticResolver.ActionableCandidateTypes.Contains(n.Type)
+                        || (n.LinkUrl != null && n.LinkUrl.StartsWith("/daily-srs"))));
+
+            if (onlyUnread)
+                candidateQuery = candidateQuery.Where(n => !n.IsRead);
+
+            var candidates = await candidateQuery
+                .OrderByDescending(n => n.CreatedDate)
+                .Take(250)
+                .ToListAsync(cancellationToken);
+
+            var enriched = await NotificationSemanticResolver.EnrichAsync(unitOfWork, userId, candidates, cancellationToken);
+            return NotificationSemanticResolver.FilterActiveActionable(enriched);
         }
 
         public async Task<ApiResponse<int>> GetUnreadCountAsync(CancellationToken cancellationToken)
@@ -269,6 +325,8 @@ namespace RikiPath.Application.Services
 
             {
 
+                if (NotificationVisibilityPolicy.IsSuppressed(type, title)) return;
+
                 var userId = claimService.GetUserClaim().Id;
 
                 var user = await unitOfWork.UserAccounts.GetByIdAsync(userId);
@@ -394,6 +452,14 @@ namespace RikiPath.Application.Services
         {
             try
             {
+                // Old queued outbox events must not recreate retired session notices.
+                if (NotificationVisibilityPolicy.IsSuppressed(type, title))
+                    return ApiResponse<NotificationResponse>.Success(new NotificationResponse
+                    {
+                        Title = title, Message = message, Type = type, LinkUrl = linkUrl,
+                        IsRead = false, CreatedAt = DateTime.UtcNow,
+                    });
+
                 var targetUser = await unitOfWork.UserAccounts.GetByIdAsync(targetUserId, cancellationToken);
                 if (targetUser is not null && !NotificationPreferenceHelper.ShouldDeliverInApp(targetUser, type))
                 {
@@ -463,7 +529,7 @@ namespace RikiPath.Application.Services
                     }
                 }
 
-                var response = MapToResponse(notification!);
+                var response = await NotificationSemanticResolver.EnrichOneAsync(unitOfWork, notification!, cancellationToken);
 
                 // 2. Broadcast SignalR ONLY for new notifications (never rebroadcast duplicate toast or badge increments on outbox retry)
                 if (isNewNotification && hubContext is not null)
@@ -474,6 +540,8 @@ namespace RikiPath.Application.Services
                         await hubContext.Clients.Group(userGroup).SendAsync("NotificationReceived", response, cancellationToken);
                         var unreadCount = await unitOfWork.Notifications.CountUnreadAsync(targetUserId);
                         await hubContext.Clients.Group(userGroup).SendAsync("UnreadCountChanged", unreadCount, cancellationToken);
+                        var actionableList = await GetResolvedActionableResponsesAsync(targetUserId, onlyUnread: false, cancellationToken);
+                        await hubContext.Clients.Group(userGroup).SendAsync("ActionableCountChanged", actionableList.Count, cancellationToken);
                     }
                     catch
                     {
@@ -608,15 +676,19 @@ namespace RikiPath.Application.Services
 
         public async Task BroadcastPersistedNotificationAsync(Notification notification, CancellationToken cancellationToken = default)
         {
-            if (notification is null || notification.UserId <= 0 || hubContext is null)
+            if (notification is null || notification.UserId <= 0 || hubContext is null
+                || NotificationVisibilityPolicy.IsSuppressed(notification.Type, notification.Title))
                 return;
 
             try
             {
                 var userGroup = $"user_{notification.UserId}";
-                await hubContext.Clients.Group(userGroup).SendAsync("NotificationReceived", MapToResponse(notification), cancellationToken);
+                var response = await NotificationSemanticResolver.EnrichOneAsync(unitOfWork, notification, cancellationToken);
+                await hubContext.Clients.Group(userGroup).SendAsync("NotificationReceived", response, cancellationToken);
                 var unreadCount = await unitOfWork.Notifications.CountUnreadAsync(notification.UserId);
                 await hubContext.Clients.Group(userGroup).SendAsync("UnreadCountChanged", unreadCount, cancellationToken);
+                var actionableList = await GetResolvedActionableResponsesAsync(notification.UserId, onlyUnread: false, cancellationToken);
+                await hubContext.Clients.Group(userGroup).SendAsync("ActionableCountChanged", actionableList.Count, cancellationToken);
             }
             catch
             {
@@ -624,25 +696,28 @@ namespace RikiPath.Application.Services
             }
         }
 
-        private static NotificationResponse MapToResponse(Notification n) => new()
-
+        private static NotificationResponse MapToResponse(Notification n)
         {
-
-            Id = n.Id,
-
-            Title = NotificationDisplayNormalizer.Normalize(n.Title),
-
-            Message = NotificationDisplayNormalizer.Normalize(n.Message),
-
-            Type = n.Type,
-
-            LinkUrl = n.LinkUrl,
-
-            IsRead = n.IsRead,
-
-            CreatedAt = n.CreatedDate ?? DateTime.UtcNow,
-
-        };
+            var resolved = NotificationSemanticResolver.ClassifySingle(n);
+            return new()
+            {
+                Id = n.Id,
+                Title = resolved.ResolvedTitle ?? NotificationDisplayNormalizer.Normalize(n.Title),
+                Message = NotificationDisplayNormalizer.Normalize(n.Message),
+                Type = n.Type,
+                LinkUrl = n.LinkUrl,
+                IsRead = n.IsRead,
+                CreatedAt = n.CreatedDate ?? DateTime.UtcNow,
+                SemanticCategory = resolved.SemanticCategory,
+                ActionRequired = resolved.ActionRequired,
+                ActionStatus = resolved.ActionStatus,
+                EntityType = resolved.EntityType,
+                EntityId = resolved.EntityId,
+                EntityStatus = resolved.EntityStatus,
+                EntityStatusLabel = resolved.EntityStatusLabel,
+                EntityExists = resolved.EntityExists,
+            };
+        }
 
         private static List<string> BuildDebugErrors(Exception ex)
 

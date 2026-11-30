@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using RikiPath.Application.Common;
 using RikiPath.Application.EmailTemplates;
 using RikiPath.Application.Helpers;
 using RikiPath.Application.IServices;
@@ -112,6 +113,9 @@ public class MentorOutboxDispatcherService : BackgroundService
 
             async Task DispatchNotificationAsync(int targetUserId, string title, string message, string type, string? linkUrl, CancellationToken ct)
             {
+                // Retired lifecycle notices may still exist in pending outbox rows; skip email too.
+                if (NotificationVisibilityPolicy.IsSuppressed(type, title)) return;
+
                 var idempotencyKey = $"outbox:{evt.Id}:user:{targetUserId}";
                 var res = await notificationService.SendNotificationToUserAsync(
                     targetUserId, title, message, type, linkUrl, ct, idempotencyKey);

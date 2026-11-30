@@ -51,6 +51,7 @@ namespace RikiPath.Application.Services
                 "image/jpeg" => ".jpg",
                 "image/png" => ".png",
                 _ => HomeworkAudioFormat.Extension(contentType)
+                    ?? HomeworkDocumentFormat.Extension(contentType)
                     ?? throw new ArgumentException("Loại tài liệu không được hỗ trợ.", nameof(contentType))
             };
             var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
@@ -223,6 +224,27 @@ namespace RikiPath.Application.Services
 
         private async Task<string> SignPrivateVerificationUrlAsync(string storedUrl, CancellationToken cancellationToken)
         {
+            var (bucket, objectPath) = await ResolvePrivateVerificationObjectAsync(storedUrl, cancellationToken);
+            return await SignObjectAsync(bucket, objectPath, cancellationToken);
+        }
+
+        public async Task DeletePrivateVerificationAsync(string storedUrl, CancellationToken cancellationToken)
+        {
+            var (bucket, objectPath) = await ResolvePrivateVerificationObjectAsync(storedUrl, cancellationToken);
+            var json = JsonSerializer.Serialize(new { prefixes = new[] { objectPath } });
+            using var request = new HttpRequestMessage(HttpMethod.Delete, $"/storage/v1/object/{Uri.EscapeDataString(bucket)}")
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+            using var response = await httpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException($"Không xóa được tài liệu riêng tư ({(int)response.StatusCode}).");
+        }
+
+        // Validates that a private reference belongs to the configured project + private bucket and returns its object path.
+        private async Task<(string Bucket, string ObjectPath)> ResolvePrivateVerificationObjectAsync(
+            string storedUrl, CancellationToken cancellationToken)
+        {
             EnsureConfigured();
             if (!Uri.TryCreate(storedUrl, UriKind.Absolute, out var uri) ||
                 !Uri.TryCreate(_supabaseUrl, UriKind.Absolute, out var configuredUri) ||
@@ -238,7 +260,7 @@ namespace RikiPath.Application.Services
             if (string.IsNullOrWhiteSpace(objectPath) || objectPath.Split('/').Any(segment => segment is "." or ".." or ""))
                 throw new ArgumentException("Đường dẫn tài liệu xác minh không hợp lệ.", nameof(storedUrl));
 
-            return await SignObjectAsync(bucket, objectPath, cancellationToken);
+            return (bucket, objectPath);
         }
 
         private async Task<string> SignObjectAsync(string bucket, string objectPath, CancellationToken cancellationToken)
@@ -274,11 +296,13 @@ namespace RikiPath.Application.Services
                 throw new FileNotFoundException("Không tìm thấy chứng chỉ trong kho riêng tư.");
             if (!response.IsSuccessStatusCode)
                 throw new InvalidOperationException("Không thể đọc chứng chỉ từ kho riêng tư.");
-            const int maxBytes = 5 * 1024 * 1024;
+            // Homework scans/documents are accepted up to 10 MB; the read cap must not be lower than the upload cap.
+            const int maxBytes = 10 * 1024 * 1024;
             if (response.Content.Headers.ContentLength > maxBytes)
                 throw new InvalidOperationException("Chứng chỉ vượt quá giới hạn dung lượng.");
             var contentType = response.Content.Headers.ContentType?.MediaType;
-            if (contentType is not ("application/pdf" or "image/jpeg" or "image/png") && HomeworkAudioFormat.Extension(contentType) is null)
+            if (contentType is not ("application/pdf" or "image/jpeg" or "image/png") && HomeworkAudioFormat.Extension(contentType) is null
+                && HomeworkDocumentFormat.Extension(contentType) is null)
                 throw new InvalidOperationException("Loại chứng chỉ không hợp lệ.");
             var result = new MemoryStream();
             await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);

@@ -107,6 +107,7 @@ namespace RikiPath.Application
         IGenericRepository<CohortScheduleRequest> CohortScheduleRequests { get; }
         IGenericRepository<CohortMentorReview> CohortMentorReviews { get; }
         IGenericRepository<CohortComplaint> CohortComplaints { get; }
+        IGenericRepository<CohortLearningFeedback> CohortLearningFeedback { get; }
         IGenericRepository<JlptExamSchedule> JlptExamSchedules { get; }
         IGenericRepository<AdminAuditLog> AdminAuditLogs { get; }
 

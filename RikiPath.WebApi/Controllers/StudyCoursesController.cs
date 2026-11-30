@@ -1,8 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
+using RikiPath.Application.Responses.MentorMeetings;
+using RikiPath.WebApi.Hubs;
 using RikiPath.WebApi.Services;
 
 namespace RikiPath.WebApi.Controllers;
@@ -10,8 +13,46 @@ namespace RikiPath.WebApi.Controllers;
 [ApiController, Authorize(Roles = "Admin,Learner,Mentor"), Route("api/study-courses")]
 public sealed class StudyCoursesController(
     IStudyCourseService service,
-    ICohortEnrollmentEntitlementService entitlements) : ControllerBase
+    ICohortEnrollmentEntitlementService entitlements,
+    IClassSessionLifecycleService classLifecycle,
+    IHubContext<MentorMeetingHub> meetingHub,
+    ILogger<StudyCoursesController> logger) : ControllerBase
 {
+    [HttpPost("cohorts/{cohortId:int}/close-enrollment"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> CloseEnrollment(int cohortId, CancellationToken ct)
+        => Result(await classLifecycle.CloseEnrollmentAsync(cohortId, ct));
+
+    [HttpPost("cohorts/{cohortId:int}/sessions/{sessionId:int}/end"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> EndSession(int cohortId, int sessionId, CancellationToken ct)
+    {
+        // One lifecycle source for Workspace and Meeting Room. After the Backend has committed the completion
+        // (attendance locked, room access revoked, next session opened), tell every connected member to close the room.
+        var result = await classLifecycle.EndAsync(cohortId, sessionId, ct);
+        if (result.IsSuccess && result.Result is ClassSessionEndResult ended && ended.RoomId != Guid.Empty)
+        {
+            try
+            {
+                await meetingHub.Clients.Group(MentorMeetingHub.GroupName(ended.RoomId)).SendAsync("SessionEnded", new
+                {
+                    ended.RoomId, ended.CohortId, SessionId = ended.Id, ended.SessionNumber, ended.NextSessionNumber,
+                    ended.CohortCompleted, ended.CompletedSessions, ended.TotalSessions,
+                }, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // Learning data is already committed and access is revoked server-side; clients also detect the ended
+                // session on their next access check / reconnect. Never roll back or reopen the session here.
+                logger.LogWarning(ex, "SessionEnded broadcast failed for room {RoomId}.", ended.RoomId);
+            }
+        }
+        return Result(result);
+    }
+
+    /// <summary>Lưu điểm danh (một phần hoặc toàn bộ) cho buổi học của lớp. Buổi đang diễn ra: lưu/cập nhật nhiều lần;
+    /// buổi đã hoàn thành: chỉ bổ sung học viên chưa có kết quả và khóa ngay.</summary>
+    [HttpPost("cohorts/{cohortId:int}/sessions/{sessionId:int}/attendance"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> SaveSessionAttendance(int cohortId, int sessionId, SaveClassAttendance r, CancellationToken ct)
+        => Result(await classLifecycle.SaveAttendanceAsync(cohortId, sessionId, r, ct));
     private IActionResult Result(ApiResponse<object> r) => StatusCode(r.StatusCode, r);
     [HttpGet("exam-schedules")]
     public async Task<IActionResult> ExamSchedules(CancellationToken ct) => Result(await service.ExamSchedulesAsync(ct));
@@ -263,6 +304,9 @@ public sealed class StudyCoursesController(
     public async Task<IActionResult> CohortMentorReviews(int courseId, CancellationToken ct)
         => Result(await service.CohortMentorReviewsAsync(courseId, ct));
     /// <summary>Tổng hợp điểm trung bình, số lượt đánh giá và tối đa 20 nhận xét công khai gần nhất của cố vấn (ẩn danh tính học viên).</summary>
+    [HttpGet("cohorts/{cohortId:int}/mentor-reviews"), Authorize(Roles = "Admin,Mentor")]
+    public async Task<IActionResult> CohortClassMentorReviews(int cohortId, CancellationToken ct)
+        => Result(await service.CohortClassMentorReviewsAsync(cohortId, ct));
     [HttpGet("mentors/{mentorId:int}/cohort-review-summary")]
     public async Task<IActionResult> MentorCohortReviewSummary(int mentorId, CancellationToken ct)
         => Result(await service.MentorCohortReviewSummaryAsync(mentorId, ct));
@@ -276,9 +320,11 @@ public sealed class StudyCoursesController(
         [FromForm] Guid idempotencyKey,
         [FromForm] int? mentorId,
         [FromForm] bool refundReviewRequested = false,
+        [FromForm] string? title = null,
+        [FromForm] int? courseSessionId = null,
         IFormFile? evidence = null,
         CancellationToken ct = default)
-        => Result(await service.CreateCohortComplaintAsync(courseId, category, message, mentorId, refundReviewRequested, idempotencyKey, evidence, ct));
+        => Result(await service.CreateCohortComplaintAsync(courseId, category, message, mentorId, refundReviewRequested, idempotencyKey, evidence, title, courseSessionId, ct));
     /// <summary>Danh sách khiếu nại khóa học theo phạm vi người dùng (Admin: toàn bộ; Học viên: của mình; Cố vấn: nhắm tới mình, ẩn thông tin thanh toán).</summary>
     [HttpGet("complaints"), Authorize(Roles = "Admin,Learner,Mentor")]
     public async Task<IActionResult> CohortComplaints([FromQuery] string? status, CancellationToken ct)
@@ -296,13 +342,22 @@ public sealed class StudyCoursesController(
     public async Task<IActionResult> DecideCohortComplaint(int id, DecideCohortComplaintRequest r, CancellationToken ct)
         => Result(await service.DecideCohortComplaintAsync(id, r, ct));
     /// <summary>Tải tệp minh chứng riêng tư của khiếu nại khóa học (Admin hoặc Học viên sở hữu; không lưu cache).</summary>
-    [HttpGet("complaints/{id:int}/evidence"), Authorize(Roles = "Admin,Learner")]
+    [HttpGet("complaints/{id:int}/evidence"), Authorize(Roles = "Admin,Learner,Mentor")]
     public async Task<IActionResult> CohortComplaintEvidence(int id, [FromQuery] bool download = false, CancellationToken ct = default)
     {
         var file = await service.CohortComplaintEvidenceAsync(id, ct);
         return ProposalAttachmentStreamHelper.StreamPrivateVerificationResult(
             this, file, $"minh-chung-khieu-nai-{id}", download);
     }
+    [HttpPost("complaints/{id:int}/workflow"), Authorize(Roles = "Admin,Learner"), RequestSizeLimit(11000000)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> ComplaintWorkflow(int id, [FromForm] ComplaintWorkflowRequest request, CancellationToken ct)
+        => Result(await service.CohortComplaintWorkflowAsync(id, request, ct));
+
+    [HttpGet("complaints/{id:int}/evidence/{eventId:int}"), Authorize(Roles = "Admin,Learner")]
+    public async Task<IActionResult> ComplaintSupplementEvidence(int id, int eventId, [FromQuery] bool download = false, CancellationToken ct = default)
+        => ProposalAttachmentStreamHelper.StreamPrivateVerificationResult(this,
+            await service.CohortComplaintSupplementEvidenceAsync(id, eventId, ct), $"khieu-nai-{id}-{eventId}", download);
     /// <summary>Báo cáo tổng kết quá trình học và hoàn thành khóa học nội bộ (không phải chứng chỉ JLPT chính thức).</summary>
     [HttpGet("{courseId:int}/completion-summary"), Authorize(Roles = "Admin,Learner,Mentor")]
     public async Task<IActionResult> CourseCompletionSummary(int courseId, CancellationToken ct)

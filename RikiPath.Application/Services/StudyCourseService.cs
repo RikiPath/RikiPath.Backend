@@ -59,6 +59,26 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         => c.PaymentStatus is "Paid" or "PartiallyRefunded"
            && c.Status is "Ready" or "Active" or "Completed" or "Transferred";
 
+    private static bool CanJoinCohortSession(StudyCourse course, int? availabilityId)
+    {
+        var cohort = course.Cohort;
+        if (!availabilityId.HasValue || cohort is null || !HasConfirmedCourseAccess(course) || course.Status is "Completed" or "Transferred"
+            || cohort.EnrollmentClosedAtUtc is null || cohort.Status is "Draft" or "Cancelled" or "Completed")
+            return false;
+
+        var validSessions = cohort.Sessions
+            .Where(s => s.Availability is not null && s.Availability.IsApproved && !s.Availability.IsDeleted
+                && s.Availability.RejectedAt == null)
+            .OrderBy(s => s.Number)
+            .ToList();
+        var nextSession = validSessions.FirstOrDefault(s => s.Status is null or "Scheduled" or "InProgress");
+        return nextSession is not null && nextSession.AvailabilityId == availabilityId
+            && nextSession.Availability.RoomId != Guid.Empty
+            && !validSessions.Any(s => s.Status == "InProgress" && s.Id != nextSession.Id)
+            && !validSessions.Any(s => s.Number < nextSession.Number
+                && s.Status is not ("Completed" or "Cancelled" or "Rescheduled"));
+    }
+
     private static bool IsActiveRosterEnrollment(StudyCourse c)
         => c.PaymentStatus is "Paid" or "PartiallyRefunded"
            && c.Status is "Ready" or "Active" or "Completed";
@@ -66,10 +86,10 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     private static bool IsActivePendingHold(StudyCourse c, DateTime nowUtc)
         => c.PaymentStatus == "Pending"
            && c.Status == "PendingPayment"
-           && (!c.PaymentExpiresAt.HasValue || c.PaymentExpiresAt.Value > nowUtc);
+           && c.PaymentExpiresAt > nowUtc;
 
     private static bool IsVisibleInLearnerCourseList(StudyCourse c, DateTime nowUtc)
-        => IsActivePendingHold(c, nowUtc) || HasConfirmedCourseAccess(c);
+        => IsActivePendingHold(c, nowUtc) || HasConfirmedCourseAccess(c) || (c.Status == "PaymentReview" && c.PaymentStatus == "Paid");
 
     private static List<StudyCourse> FilterAndDeduplicateRosterCourses(
         IEnumerable<StudyCourse> source,
@@ -78,7 +98,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     {
         var eligible = actorRole switch
         {
-            Role.Mentor => source.Where(c => IsActiveRosterEnrollment(c) || IsActivePendingHold(c, nowUtc)),
+            Role.Mentor => source.Where(c => IsActiveRosterEnrollment(c)
+                || (c.CohortId.HasValue && IsActivePendingHold(c, nowUtc))),
             Role.Admin => source.Where(c => IsActiveRosterEnrollment(c) || IsActivePendingHold(c, nowUtc)),
             _ => source.Where(c => IsVisibleInLearnerCourseList(c, nowUtc)),
         };
@@ -135,7 +156,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         }
     }
     private IQueryable<StudyCourse> Details => uow.StudyCourses.Query().Include(x => x.CertificateLevel)
-        .Include(x => x.Learner).Include(x => x.Mentor).Include(x => x.Cohort).Include(x => x.GroupPolicy)
+        .Include(x => x.Learner).Include(x => x.Mentor).Include(x => x.Cohort).ThenInclude(c => c!.Sessions)
+            .ThenInclude(s => s.Availability).Include(x => x.GroupPolicy)
         .Include(x => x.Sessions).Include(x => x.Homework).Include(x => x.RetakeRequests).Include(x => x.Audit).AsSplitQuery();
     private void Audit(StudyCourse c, string action, string detail)
         => c.Audit.Add(new() { ActorId = Actor.Id, Action = action, Detail = detail });
@@ -257,7 +279,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         var nowUtc = DateTime.UtcNow;
         var courses = await Details.Where(x => actor.Role == Role.Admin ||
             (actor.Role == Role.Learner && x.LearnerId == actor.Id)
-            || (actor.Role == Role.Mentor && (x.MentorId == actor.Id || (x.Cohort != null && x.Cohort.MentorId == actor.Id))))
+            || (actor.Role == Role.Mentor && (x.Cohort != null ? x.Cohort.MentorId == actor.Id : x.MentorId == actor.Id)))
             .OrderByDescending(x => x.Id).ToListAsync(ct);
         var isLearner = actor.Role == Role.Learner;
         var isMentor = actor.Role == Role.Mentor;
@@ -293,8 +315,9 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 canSeeInternal && c.CohortId.HasValue ? cohortAssignmentsByCourse.GetValueOrDefault(c.Id) : null,
                 includeInternalDetails: canSeeInternal,
                 includeFinancialDetails: !isMentor,
-                includeHoldDetails: isMentor && IsActivePendingHold(c, nowUtc),
-                cohortMeta: c.CohortId.HasValue ? cohortMetaById.GetValueOrDefault(c.CohortId.Value) : null);
+                includeHoldDetails: isMentor && c.CohortId.HasValue && IsActivePendingHold(c, nowUtc),
+                cohortMeta: c.CohortId.HasValue ? cohortMetaById.GetValueOrDefault(c.CohortId.Value) : null,
+                includeAdminLearnerStatus: Actor.Role == Role.Admin);
         }).ToList();
     });
 
@@ -329,6 +352,14 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 .ToListAsync(ct);
             var cohortMetaById = await LoadCohortLifecycleMetaAsync([c.CohortId.Value], nowUtc, ct);
             cohortMeta = cohortMetaById.GetValueOrDefault(c.CohortId.Value);
+            if ((Actor.Role == Role.Learner || Actor.Role == Role.Mentor)
+                && cohortMeta is not null
+                && !cohortMeta.CohortIsWorkspaceOpen)
+            {
+                Rule(false, "WORKSPACE_NOT_OPEN",
+                    "Lớp học chưa mở. Bạn có thể xem thông tin lớp trước nhé.",
+                    HttpStatusCode.Conflict);
+            }
         }
         return View(
             c,
@@ -337,7 +368,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             cohortAssignments,
             includeInternalDetails: true,
             includeFinancialDetails: Actor.Role != Role.Mentor,
-            cohortMeta: cohortMeta);
+            cohortMeta: cohortMeta,
+            includeAdminLearnerStatus: Actor.Role == Role.Admin);
     });
 
     private sealed record CohortLifecycleMeta(
@@ -345,6 +377,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         int? CohortCapacity,
         int CohortConfirmedEnrolledCount,
         DateTime? CohortEnrollmentClosesAtUtc,
+        DateTime? CohortEnrollmentClosedAtUtc,
+        bool CohortIsWorkspaceOpen,
         int? CohortCourseDurationWeeks,
         DateTime? CohortFirstSessionStartUtc,
         string? CohortCancellationReason,
@@ -361,7 +395,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         var cohorts = await uow.StudyCohorts.Query().AsNoTracking()
             .Include(x => x.Plan)
             .Include(x => x.GroupPolicy)
-            .Include(x => x.Enrollments)
+            .Include(x => x.Enrollments).ThenInclude(e => e.Sessions)
             .Include(x => x.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
             .AsSplitQuery()
             .Where(x => cohortIds.Contains(x.Id))
@@ -390,9 +424,11 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         foreach (var x in cohorts)
         {
             var effectiveCapacity = x.CapacitySnapshot is int snapCap && snapCap > 0 ? snapCap : x.Capacity;
-            var confirmedCount = x.Enrollments
+            var confirmedEnrollments = x.Enrollments
                 .Where(c => c.PaymentStatus is "Paid" or "PartiallyRefunded"
                     && c.Status is "Ready" or "Active" or "Completed")
+                .ToList();
+            var confirmedCount = confirmedEnrollments
                 .Select(c => c.LearnerId)
                 .Distinct()
                 .Count();
@@ -411,6 +447,19 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 .Select(s => (DateTime?)s.Availability.StartTime)
                 .FirstOrDefault() ?? x.StartsAt;
 
+            var hasAnyCompletedSession = confirmedEnrollments
+                .SelectMany(c => c.Sessions)
+                .Any(cs => cs.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed");
+            var isCohortActiveOrPublished = !string.Equals(x.Status, "Cancelled", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(x.Status, "Draft", StringComparison.OrdinalIgnoreCase);
+            var isEnrollmentClosed = string.Equals(x.Status, "Completed", StringComparison.OrdinalIgnoreCase)
+                || x.EnrollmentClosedAtUtc.HasValue
+                || hasAnyCompletedSession
+                || enrollmentClosesAtUtc <= nowUtc
+                || firstSessionStartUtc <= nowUtc
+                || x.StartsAt <= nowUtc;
+            var isWorkspaceOpen = isCohortActiveOrPublished && confirmedCount >= 1 && isEnrollmentClosed;
+
             var courseDurationWeeks = x.CourseDurationWeeks > 0
                 ? x.CourseDurationWeeks
                 : (x.SourceProposalId.HasValue
@@ -426,6 +475,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 CohortCapacity: effectiveCapacity,
                 CohortConfirmedEnrolledCount: confirmedCount,
                 CohortEnrollmentClosesAtUtc: enrollmentClosesAtUtc,
+                CohortEnrollmentClosedAtUtc: x.EnrollmentClosedAtUtc,
+                CohortIsWorkspaceOpen: isWorkspaceOpen,
                 CohortCourseDurationWeeks: courseDurationWeeks,
                 CohortFirstSessionStartUtc: firstSessionStartUtc,
                 CohortCancellationReason: x.CancellationReason,
@@ -435,7 +486,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         return result;
     }
 
-    private static object View(
+    private object View(
         StudyCourse c,
         bool retaken,
         MentorGroupPolicy? policy = null,
@@ -443,12 +494,14 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         bool includeInternalDetails = true,
         bool includeFinancialDetails = true,
         CohortLifecycleMeta? cohortMeta = null,
-        bool includeHoldDetails = false) => new
+        bool includeHoldDetails = false,
+        bool includeAdminLearnerStatus = false) => new
     {
         c.Id, c.Name, c.PlanId, c.PlanRevision, c.CohortId, CohortName = c.Cohort?.Name,
         c.SessionType, c.TargetExamDate, c.CertificateLevelId, Level = c.CertificateLevel?.Code,
         c.LearnerId, LearnerName = $"{c.Learner?.FirstName} {c.Learner?.LastName}".Trim(),
         LearnerAvatarUrl = c.Learner?.AvatarUrl,
+        LearnerIsActive = includeAdminLearnerStatus && c.Learner is not null ? !c.Learner.IsDeleted : (bool?)null,
         EnrolledAtUtc = c.PaymentConfirmedAtUtc ?? c.CreatedAt,
         c.MentorId, MentorName = $"{c.Mentor?.FirstName} {c.Mentor?.LastName}".Trim(),
         MentorAvatarUrl = c.Mentor?.AvatarUrl,
@@ -456,6 +509,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         CohortCapacity = cohortMeta?.CohortCapacity ?? c.CapacitySnapshot ?? c.Cohort?.CapacitySnapshot ?? c.Cohort?.Capacity,
         CohortConfirmedEnrolledCount = cohortMeta?.CohortConfirmedEnrolledCount,
         CohortEnrollmentClosesAtUtc = cohortMeta?.CohortEnrollmentClosesAtUtc,
+        CohortEnrollmentClosedAtUtc = cohortMeta?.CohortEnrollmentClosedAtUtc ?? c.Cohort?.EnrollmentClosedAtUtc,
+        CohortIsWorkspaceOpen = cohortMeta?.CohortIsWorkspaceOpen,
         CohortCourseDurationWeeks = cohortMeta?.CohortCourseDurationWeeks,
         CohortFirstSessionStartUtc = cohortMeta?.CohortFirstSessionStartUtc,
         CohortCancellationReason = cohortMeta?.CohortCancellationReason ?? c.Cohort?.CancellationReason,
@@ -476,7 +531,18 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         Eligibility = includeInternalDetails ? CourseRetakePolicy.Evaluate(c, retaken, policy, cohortAssignments) : null,
         Sessions = includeInternalDetails
             ? c.Sessions.OrderBy(x => x.Number).ThenBy(x => x.Attempt).Select(x => (object)new {
-                x.Id, x.Number, x.Attempt, x.AvailabilityId, x.ScheduledAt, x.Status, x.Note, x.MeetingUrl, x.ConfirmedAt }).ToArray()
+                x.Id, x.Number, x.Attempt, x.AvailabilityId, x.ScheduledAt, x.Status, x.Note, x.MeetingUrl, x.ConfirmedAt,
+                ClassSessionId = c.Cohort?.Sessions.FirstOrDefault(s => s.AvailabilityId == x.AvailabilityId)?.Id,
+                RoomId = c.Cohort?.Sessions.FirstOrDefault(s => s.AvailabilityId == x.AvailabilityId)?.Availability?.RoomId,
+                LifecycleStatus = c.Cohort?.Sessions.FirstOrDefault(s => s.AvailabilityId == x.AvailabilityId)?.Status
+                    ?? (c.CohortId.HasValue ? "Unknown" : null),
+                ActualStartedAtUtc = c.Cohort?.Sessions.FirstOrDefault(s => s.AvailabilityId == x.AvailabilityId)?.ActualStartedAtUtc,
+                ActualEndedAtUtc = c.Cohort?.Sessions.FirstOrDefault(s => s.AvailabilityId == x.AvailabilityId)?.ActualEndedAtUtc,
+                EndTime = c.Cohort?.Sessions.FirstOrDefault(s => s.AvailabilityId == x.AvailabilityId)?.Availability?.EndTime,
+                // Thời điểm chốt thực tế: kết quả lưu trong buổi chốt khi kết thúc buổi; kết quả bổ sung chốt ngay khi lưu.
+                AttendanceLockedAtUtc = AttendanceLockedAt(x, c.Cohort?.Sessions.FirstOrDefault(s => s.AvailabilityId == x.AvailabilityId)),
+                CanJoinRoom = CanJoinCohortSession(c, x.AvailabilityId)
+            }).ToArray()
             : [],
         Homework = includeInternalDetails
             ? c.Homework.OrderBy(x => x.DueAt).Select(x => (object)new {
@@ -980,13 +1046,16 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                         : $"{learnerInfo.FirstName} {learnerInfo.LastName}".Trim();
                     if (string.IsNullOrWhiteSpace(learnerDisplay)) learnerDisplay = learnerInfo?.Email ?? "Một học viên";
 
+                    var cohortWorkspaceOpened = cohort.EnrollmentClosedAtUtc.HasValue
+                        || EnrollmentCutoffUtc(cohort) <= now
+                        || cohort.StartsAt <= now;
                     var enrollmentNotifs = new List<object>
                     {
                         new
                         {
                             UserId = c.LearnerId,
                             Title = "Đăng ký lớp học thành công",
-                            Message = $"Bạn đã thanh toán và ghi danh thành công vào lớp \"{cohort.Name}\". Lịch học đã sẵn sàng trong mục Khóa học của tôi.",
+                            Message = $"Bạn đã ghi danh thành công vào lớp \"{cohort.Name}\". Xem thông tin lớp và lịch học dự kiến tại Lớp của tôi.",
                             Type = "CourseEnrollment",
                             LinkUrl = $"/my-courses/?courseId={c.Id}",
                         },
@@ -994,9 +1063,11 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                         {
                             UserId = cohort.MentorId,
                             Title = "Có học viên mới ghi danh lớp học",
-                            Message = $"{learnerDisplay} đã hoàn tất thanh toán và tham gia lớp \"{cohort.Name}\".",
+                            Message = $"{learnerDisplay} vừa ghi danh vào lớp \"{cohort.Name}\".",
                             Type = "CohortEnrollment",
-                            LinkUrl = $"/mentor-study-courses/{cohort.Id}/",
+                            LinkUrl = cohortWorkspaceOpened
+                                ? $"/mentor-study-courses/{cohort.Id}/"
+                                : $"/mentor-study-courses/?detail={cohort.Id}",
                         },
                     };
                     uow.AddMentorOutboxEvent(new MentorOutboxEvent
@@ -1136,6 +1207,14 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         return CoursePaymentState(current, gatewayUnavailable);
     });
 
+    private static DateTime? AttendanceLockedAt(StudyCourseSession learnerSession, StudyCohortSession? classSession)
+    {
+        if (classSession is null || classSession.Status != "Completed" || !classSession.ActualEndedAtUtc.HasValue) return null;
+        if (learnerSession.Status is not ("Present" or "Absent" or "ExcusedAbsent" or "Completed")) return null;
+        return learnerSession.ConfirmedAt is DateTime confirmed && confirmed > classSession.ActualEndedAtUtc.Value
+            ? confirmed : classSession.ActualEndedAtUtc;
+    }
+
     private static object CoursePaymentState(StudyCourse c, bool gatewayUnavailable) => new
     {
         c.Id, c.CohortId, c.Amount, c.Currency, c.PaymentStatus, c.Status, c.CheckoutUrl, c.PaymentExpiresAt,
@@ -1153,6 +1232,10 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             var locked = await uow.StudyCourses.LockAsync(id, token);
             Require(locked is not null, "Không tìm thấy khóa học.");
             var c = await Details.SingleAsync(x => x.Id == id, token);
+            // Ghi danh thuộc lớp nhóm chỉ được điểm danh qua API theo buổi học của lớp (khóa lớp, Có mặt/Vắng mặt,
+            // tự chốt khi kết thúc buổi, bổ sung khi còn thiếu) để không ai sửa trực tiếp kết quả đã chốt.
+            Rule(!c.CohortId.HasValue, "USE_CLASS_ATTENDANCE",
+                "Điểm danh lớp học được thực hiện theo từng buổi học trong không gian lớp.", HttpStatusCode.Conflict);
             var target = c.Sessions.SingleOrDefault(x => x.Id == sessionId);
             int? slotMentorId = target?.AvailabilityId is int slotId
                 ? await uow.MentorAvailabilities.Query().Where(a => a.Id == slotId).Select(a => (int?)a.MentorId).SingleOrDefaultAsync(token)
@@ -1167,7 +1250,12 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             notifyMentorId = slotMentorId ?? c.MentorId ?? c.Cohort?.MentorId;
             // Ghi danh đã chuyển lớp vẫn chốt được các buổi diễn ra trước thời điểm chuyển.
             if (c.Cohort is not null)
+            {
                 Require(c.Cohort.Status != "Cancelled" && c.Cohort.Status != "Draft", "Lớp học chưa hoạt động hoặc đã bị hủy; không thể điểm danh.");
+                var cohortCutoffUtc = c.Cohort.EnrollmentClosesAtUtc ?? c.Cohort.StartsAt;
+                Rule(c.Cohort.EnrollmentClosedAtUtc.HasValue || cohortCutoffUtc <= DateTime.UtcNow || c.Cohort.StartsAt <= DateTime.UtcNow,
+                    "WORKSPACE_NOT_OPEN", "Lớp học chưa mở; chưa thể điểm danh.", HttpStatusCode.Conflict);
+            }
             Require((c.Status == "Active" && c.PaymentStatus is "Paid" or "PartiallyRefunded")
                 || (c.Status == "Transferred" && c.TransferredAtUtc.HasValue && target is not null && target.ScheduledAt < c.TransferredAtUtc),
                 "Khóa chưa hoạt động hoặc đã chốt dữ liệu.");
@@ -1185,7 +1273,12 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         Require(session is not null && session.Status == "Scheduled", "Buổi đã được chốt hoặc không tồn tại.");
         Require(r.Status is "Present" or "Absent" or "ExcusedAbsent" or "CancelledByMentor", "Trạng thái điểm danh không hợp lệ.");
         Require(!string.IsNullOrWhiteSpace(r.Note) && r.Note.Length <= 1000, "Cần ghi lý do/xác nhận, tối đa 1000 ký tự.");
-        Require(r.Status == "CancelledByMentor" || session!.ScheduledAt.AddMinutes(c.SessionMinutes) <= DateTime.UtcNow, "Chưa được xác nhận hoàn thành trước giờ kết thúc buổi học.");
+        var classSession = c.Cohort?.Sessions.SingleOrDefault(s => s.AvailabilityId == session!.AvailabilityId);
+        if (c.CohortId.HasValue)
+            Require(classSession is not null, "Buổi học không thuộc lịch chính thức của lớp.");
+        if (classSession is not null)
+            Require(classSession.Status == "InProgress" || r.Status == "CancelledByMentor",
+                "Chỉ được điểm danh buổi học đang diễn ra.");
         session!.Status = r.Status; session.Note = r.Note.Trim(); session.ConfirmedById = Actor.Id; session.ConfirmedAt = DateTime.UtcNow;
         var attendanceLabel = r.Status switch
         {
@@ -1199,23 +1292,70 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         return Task.FromResult<object>(new { session.Id });
     }
 
-    public Task<ApiResponse<object>> CompleteAsync(int id, CancellationToken ct) => Change(id, c =>
+    // Completion remains an explicit Admin action; ending a session never completes enrollments.
+    public Task<ApiResponse<object>> CompleteAsync(int id, CancellationToken ct) => Run(async () =>
     {
-        Admin(); Active(c);
-        var completedOfficialSessionNumbers = c.Sessions
-            .Where(x => x.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed")
-            .Select(x => x.Number)
-            .Distinct()
-            .Count();
-        Require(c.TotalSessions > 0
-            && completedOfficialSessionNumbers >= c.TotalSessions
-            && !c.Sessions.Any(x => x.Status == "Scheduled"),
-            "Cần chốt đủ các buổi cam kết trước khi hoàn thành khóa.");
-        // Homework is deferred; completion records actual teaching sessions only.
-        c.Status = "Completed"; c.CompletedAt = DateTime.UtcNow;
-        Audit(c, "Completed", "Đã xác nhận hoàn thành các buổi học; chưa tự động xét bài tập về nhà hoặc quyền học lại.");
-        return Task.FromResult<object>(new { c.Id });
-    }, ct);
+        Admin();
+        object result = new { };
+        await uow.ExecuteInTransactionAsync(async token =>
+        {
+            var header = await uow.StudyCourses.Query().AsNoTracking()
+                .Where(c => c.Id == id).Select(c => new { c.CohortId }).SingleOrDefaultAsync(token);
+            Require(header is not null, "Không tìm thấy khóa học.");
+            if (header!.CohortId.HasValue)
+                await uow.StudyCourses.LockCohortAsync(header.CohortId.Value, token);
+            var locked = await uow.StudyCourses.LockAsync(id, token);
+            Require(locked is not null, "Không tìm thấy khóa học.");
+            var c = await Details.SingleAsync(c => c.Id == id, token);
+            Active(c);
+            if (c.CohortId.HasValue)
+                Require(c.Cohort is not null && c.Cohort.EnrollmentClosedAtUtc.HasValue
+                    && c.Cohort.Status is not ("Draft" or "Cancelled")
+                    && c.Cohort.Sessions.Count > 0
+                    && c.Cohort.Sessions.All(s => s.Status is "Completed" or "Cancelled" or "Rescheduled"),
+                    "Cần kết thúc đầy đủ các buổi học của lớp trước khi hoàn thành khóa.");
+            var completedOfficialSessionNumbers = c.Sessions
+                .Where(x => x.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed")
+                .Select(x => x.Number).Distinct().Count();
+            Require(c.TotalSessions > 0 && completedOfficialSessionNumbers >= c.TotalSessions
+                && !c.Sessions.Any(x => x.Status == "Scheduled"),
+                "Cần chốt đủ các buổi cam kết trước khi hoàn thành khóa.");
+            c.Status = "Completed";
+            c.CompletedAt = DateTime.UtcNow;
+            Audit(c, "Completed", "Quản trị viên xác nhận hoàn thành các buổi học; giữ nguyên chính sách bài tập và học lại.");
+            await uow.SaveChangesAsync(token);
+            // Serialize final class completion with enrollment/payment lifecycle on the same class lock.
+            if (c.CohortId is int finalizedCohortId && c.Cohort is not null && c.Cohort.Status != "Completed"
+                && !await uow.StudyCourses.Query().AnyAsync(other => other.CohortId == c.CohortId
+                    && (other.PaymentStatus == "Paid" || other.PaymentStatus == "PartiallyRefunded")
+                    && (other.Status == "Ready" || other.Status == "Active"), token))
+            {
+                c.Cohort.Status = "Completed";
+                c.Cohort.Revision++;
+                var recipients = await uow.StudyCourses.Query().Where(other => other.CohortId == c.CohortId
+                    && (other.PaymentStatus == "Paid" || other.PaymentStatus == "PartiallyRefunded")
+                    && other.Status == "Completed").Select(other => new { other.LearnerId, other.Id }).ToListAsync(token);
+                var notifications = recipients.Select(r => (object)new {
+                    UserId = r.LearnerId, Title = "Khóa học đã hoàn thành", Message = c.Cohort.Name,
+                    Type = "CohortCompleted", LinkUrl = $"/my-courses/{r.Id}/"
+                }).Append(new {
+                    UserId = c.Cohort.MentorId, Title = "Khóa học đã hoàn thành", Message = c.Cohort.Name,
+                    Type = "CohortCompleted", LinkUrl = $"/mentor-study-courses/{c.CohortId}/"
+                }).ToList();
+                uow.AddMentorOutboxEvent(new MentorOutboxEvent {
+                    EventKey = $"cohort-completed:{c.CohortId}", AggregateType = "StudyCohort",
+                    AggregateId = finalizedCohortId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    EventType = "CohortLearningNotification", EventVersion = 1,
+                    PayloadJson = JsonSerializer.Serialize(new { Notifications = notifications }),
+                    CreatedAtUtc = DateTime.UtcNow, AvailableAtUtc = DateTime.UtcNow
+                });
+                await uow.SaveChangesAsync(token);
+            }
+            result = new { c.Id };
+        }, ct);
+        await NotifyAdminsCounterAsync("course_completed", ct);
+        return result;
+    });
 
     public Task<ApiResponse<object>> RequestRetakeAsync(int id, DateTime examDate, DateTime resultPublishedAt, IFormFile? evidence, CancellationToken ct, string? reason = null) => Change(id, async c =>
     {

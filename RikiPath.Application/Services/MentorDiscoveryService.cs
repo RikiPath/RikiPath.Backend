@@ -275,7 +275,7 @@ public sealed class MentorDiscoveryService(
         if (mentorIds.Count == 0 || unitOfWork.CohortMentorReviews == null)
             return [];
 
-        var rows = await unitOfWork.CohortMentorReviews.Query().AsNoTracking()
+        var rows = await RikiPath.Application.Helpers.CohortReviewRatingQuery.Valid(unitOfWork.CohortMentorReviews.Query().AsNoTracking())
             .Where(r => mentorIds.Contains(r.MentorId) && !r.IsHidden)
             .GroupBy(r => r.MentorId)
             .Select(g => new

@@ -167,9 +167,13 @@ public sealed class MentorKpiService(
             .AsSplitQuery()
             .ToListAsync(cancellationToken);
 
-        // Mentor thực dạy của từng buổi là chủ khung giờ; sau khi thay Mentor chính, buổi cũ vẫn thuộc Mentor cũ.
-        // Buổi "TransferredOut" (học viên đã chuyển lớp) không tính cho Mentor nào.
+        // Chỉ tính buổi học của lớp đã kết thúc tuyển sinh hoặc đã phát sinh giảng dạy thực tế (không tính lịch dự kiến đang tuyển sinh).
         var scopedCourseSessions = mentorCourses
+            .Where(c => c.Cohort == null
+                || c.Cohort.Status == "Completed"
+                || c.Cohort.EnrollmentClosedAtUtc.HasValue
+                || (c.Cohort.EnrollmentClosesAtUtc ?? c.Cohort.StartsAt) <= nowUtc
+                || c.Sessions.Any(cs => cs.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed"))
             .SelectMany(c => c.Sessions.Select(s => new { Course = c, Session = s }))
             .Where(x => x.Session.ScheduledAt >= fromStartUtc && x.Session.ScheduledAt < toEndExclusiveUtc
                 && x.Session.Status != "TransferredOut"
@@ -252,8 +256,7 @@ public sealed class MentorKpiService(
             .Select(r => new { r.Rating, r.CreatedAtUtc })
             .ToListAsync(cancellationToken);
 
-        var cohortReviews = await context.CohortMentorReviews
-            .AsNoTracking()
+        var cohortReviews = await RikiPath.Application.Helpers.CohortReviewRatingQuery.Valid(context.CohortMentorReviews.AsNoTracking())
             .Where(r => r.MentorId == mentor.Id
                 && !r.IsHidden
                 && r.CreatedAtUtc >= fromStartUtc

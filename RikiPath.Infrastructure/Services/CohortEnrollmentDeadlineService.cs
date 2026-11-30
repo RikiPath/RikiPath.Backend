@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RikiPath.Application;
+using RikiPath.Application.Common;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
 using RikiPath.Domain.Entities;
@@ -18,6 +19,10 @@ public sealed class CohortEnrollmentDeadlineService(
     ISidebarCounterNotifier? sidebarNotifier = null,
     ILogger<CohortEnrollmentDeadlineService>? logger = null) : ICohortEnrollmentDeadlineService
 {
+    public Task<CohortDeadlineProcessResult> CloseEarlyAsync(int cohortId, int mentorId, CancellationToken ct = default)
+    {
+        return ProcessLockedCohortAsync(cohortId, DateTime.UtcNow, ct, mentorId);
+    }
     private const string EmptyCohortCancelReason = "Không có học viên ghi danh khi hết hạn tuyển sinh.";
     private static readonly Lazy<TimeZoneInfo> BusinessZone =
         new(() => TimeZoneInfo.FindSystemTimeZoneById(MentorSlotPolicy.BusinessTimeZoneId));
@@ -36,6 +41,8 @@ public sealed class CohortEnrollmentDeadlineService(
 
         if (header is null)
             return new CohortDeadlineProcessResult(false, "NotFound");
+        if (header.EnrollmentClosedAtUtc.HasValue)
+            return new CohortDeadlineProcessResult(false, "AlreadyClosed");
 
         if (string.Equals(header.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
             return new CohortDeadlineProcessResult(false, "AlreadyCancelled", header.CancellationReason);
@@ -71,7 +78,7 @@ public sealed class CohortEnrollmentDeadlineService(
             .Include(c => c.GroupPolicy)
             .Include(c => c.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
             .AsSplitQuery()
-            .Where(c => c.Status == "Published"
+            .Where(c => c.Status == "Published" && c.EnrollmentClosedAtUtc == null
                 && ((c.EnrollmentClosesAtUtc != null && c.EnrollmentClosesAtUtc <= nowUtc)
                     || (c.EnrollmentClosesAtUtc == null && c.StartsAt <= nowUtc)))
             .OrderBy(c => c.EnrollmentClosesAtUtc ?? c.StartsAt)
@@ -90,10 +97,50 @@ public sealed class CohortEnrollmentDeadlineService(
                 processedCount++;
         }
 
+        await OpenDueClassSessionsAsync(ct);
         return processedCount;
     }
 
-    private async Task<CohortDeadlineProcessResult> ProcessLockedCohortAsync(int cohortId, DateTime nowUtc, CancellationToken ct)
+    /// <summary>
+    /// Self-healing sweep for classes whose enrollment is already closed but have no open session (e.g. closed before
+    /// auto-open existed). Opens the next valid required session under the class lock via the shared rule; never
+    /// overwrites a lifecycle another request already advanced, and never records a teaching timestamp.
+    /// </summary>
+    private async Task OpenDueClassSessionsAsync(CancellationToken ct)
+    {
+        var dueIds = await db.StudyCohorts.AsNoTracking()
+            .Where(c => c.EnrollmentClosedAtUtc != null
+                && c.Status != "Draft" && c.Status != "Cancelled" && c.Status != "Completed"
+                && !c.Sessions.Any(s => s.Status == "InProgress")
+                && c.Sessions.Any(s => (s.Status == null || s.Status == "Scheduled")
+                    && s.Availability.IsApproved && !s.Availability.IsDeleted && s.Availability.RejectedAt == null))
+            .OrderBy(c => c.Id)
+            .Select(c => c.Id)
+            .Take(50)
+            .ToListAsync(ct);
+
+        foreach (var cohortId in dueIds)
+        {
+            var opened = false;
+            await unitOfWork.ExecuteInTransactionAsync(async token =>
+            {
+                opened = false;
+                await unitOfWork.StudyCourses.LockCohortAsync(cohortId, token);
+                var cohort = await db.StudyCohorts
+                    .Include(c => c.Sessions).ThenInclude(s => s.Availability)
+                    .AsSplitQuery()
+                    .SingleOrDefaultAsync(c => c.Id == cohortId, token);
+                if (cohort is null || cohort.Sessions.Any(s => s.Status == "InProgress")) return;
+                if (RikiPath.Application.Services.ClassSessionOpening.OpenNextSession(cohort) is null) return;
+                cohort.Revision++;
+                await db.SaveChangesAsync(token);
+                opened = true;
+            }, ct);
+            if (opened) logger?.LogInformation("Opened the next class session for cohort {CohortId}.", cohortId);
+        }
+    }
+
+    private async Task<CohortDeadlineProcessResult> ProcessLockedCohortAsync(int cohortId, DateTime nowUtc, CancellationToken ct, int? closingMentorId = null)
     {
         CohortDeadlineProcessResult outcome = new(false, "NoOp");
         var notifyUserIds = new List<int>();
@@ -116,6 +163,7 @@ public sealed class CohortEnrollmentDeadlineService(
             await unitOfWork.StudyCourses.LockScheduleAsync(mentorId.Value, mentorId.Value, token);
 
             var cohort = await db.StudyCohorts
+                .Include(c => c.Plan).ThenInclude(p => p.CertificateLevel)
                 .Include(c => c.GroupPolicy)
                 .Include(c => c.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
                 .Include(c => c.Enrollments).ThenInclude(e => e.Audit)
@@ -125,6 +173,20 @@ public sealed class CohortEnrollmentDeadlineService(
             if (cohort is null)
             {
                 outcome = new CohortDeadlineProcessResult(false, "NotFound");
+                return;
+            }
+
+            if (closingMentorId.HasValue && cohort.MentorId != closingMentorId.Value)
+                throw new UnauthorizedAccessException();
+            if (cohort.EnrollmentClosedAtUtc.HasValue)
+            {
+                outcome = new CohortDeadlineProcessResult(true, "AlreadyClosed");
+                return;
+            }
+            if (closingMentorId.HasValue && !cohort.Enrollments.Any(e =>
+                (e.PaymentStatus is "Paid" or "PartiallyRefunded") && (e.Status is "Ready" or "Active")))
+            {
+                outcome = new CohortDeadlineProcessResult(false, "ConfirmedLearnerRequired");
                 return;
             }
 
@@ -149,7 +211,7 @@ public sealed class CohortEnrollmentDeadlineService(
                 : null;
 
             var cutoffUtc = ResolveCutoffUtc(cohort, fallbackPolicy);
-            if (cutoffUtc > nowUtc)
+            if (cutoffUtc > nowUtc && !closingMentorId.HasValue)
             {
                 outcome = new CohortDeadlineProcessResult(false, "OpenForEnrollment");
                 return;
@@ -218,12 +280,13 @@ public sealed class CohortEnrollmentDeadlineService(
             }
 
             // Đếm lại số học viên ghi danh chính thức đã xác minh thanh toán (không tính giữ chỗ).
-            var confirmedCount = cohort.Enrollments
+            var confirmedEnrollments = cohort.Enrollments
                 .Where(e => (e.PaymentStatus is "Paid" or "PartiallyRefunded")
                     && e.Status is "Ready" or "Active" or "Completed")
-                .Select(e => e.LearnerId)
-                .Distinct()
-                .Count();
+                .GroupBy(e => e.LearnerId)
+                .Select(g => g.OrderByDescending(e => e.Id).First())
+                .ToList();
+            var confirmedCount = confirmedEnrollments.Count;
 
             var activeUnexpiredHolds = cohort.Enrollments.Count(e =>
                 e.PaymentStatus == "Pending"
@@ -233,9 +296,19 @@ public sealed class CohortEnrollmentDeadlineService(
 
             if (confirmedCount >= 1)
             {
-                // Lớp có ít nhất 1 học viên ghi danh hợp lệ -> đóng tuyển sinh, tiếp tục Sắp diễn ra / Đang học.
+                // Lớp có ít nhất 1 học viên ghi danh hợp lệ -> đóng tuyển sinh, mở không gian lớp cho Giáo viên và Học viên.
                 cohort.EnrollmentClosesAtUtc ??= cutoffUtc;
                 cohort.EnrollmentClosedAtUtc ??= nowUtc;
+                cohort.Revision++;
+                foreach (var enrollment in confirmedEnrollments.Where(e => e.Status == "Ready"))
+                {
+                    enrollment.Status = "Active";
+                    enrollment.Audit.Add(new CourseAuditEntry { CourseId = enrollment.Id,
+                        Action = "WorkspaceOpened", Detail = "Lớp đã chốt danh sách; mở không gian học tập.", At = nowUtc });
+                }
+                // Session Lifecycle: the first valid required session opens immediately (Meeting Room + attendance),
+                // without waiting for the planned date/time or a manual start. No teaching timestamp is recorded here.
+                RikiPath.Application.Services.ClassSessionOpening.OpenNextSession(cohort);
 
                 var eventKey = $"cohort-enrollment-closed:{cohort.Id}";
                 var alreadyNotified = await db.MentorOutboxEvents.AsNoTracking()
@@ -243,7 +316,34 @@ public sealed class CohortEnrollmentDeadlineService(
 
                 if (!alreadyNotified)
                 {
-                    var vnStart = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(cohort.StartsAt, DateTimeKind.Utc), BusinessZone.Value);
+                    var levelCode = cohort.Plan?.CertificateLevel?.Code?.Trim();
+                    var levelLabel = string.IsNullOrWhiteSpace(levelCode) ? "JLPT" : levelCode;
+                    var notifications = new List<object>(1 + confirmedEnrollments.Count)
+                    {
+                        new
+                        {
+                            UserId = cohort.MentorId,
+                            Title = "Lớp của bạn đã sẵn sàng!",
+                            Message = $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} ({levelLabel}) đã được chốt với {confirmedCount} học viên. Hãy chuẩn bị cho buổi dạy đầu tiên.",
+                            Type = "CohortOpened",
+                            LinkUrl = $"/mentor-study-courses/{cohort.Id}/",
+                        },
+                    };
+                    notifyUserIds.Add(cohort.MentorId);
+
+                    foreach (var enrollment in confirmedEnrollments)
+                    {
+                        notifications.Add(new
+                        {
+                            UserId = enrollment.LearnerId,
+                            Title = "Lớp học của bạn đã mở!",
+                            Message = $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} ({levelLabel}) đã sẵn sàng. Hãy xem lịch học và chuẩn bị cho buổi học đầu tiên.",
+                            Type = "CohortOpened",
+                            LinkUrl = $"/my-courses/{enrollment.Id}/",
+                        });
+                        notifyUserIds.Add(enrollment.LearnerId);
+                    }
+
                     db.MentorOutboxEvents.Add(new MentorOutboxEvent
                     {
                         EventKey = eventKey,
@@ -251,24 +351,10 @@ public sealed class CohortEnrollmentDeadlineService(
                         AggregateId = cohort.Id.ToString(CultureInfo.InvariantCulture),
                         EventType = "CohortLearningNotification",
                         EventVersion = 1,
-                        PayloadJson = JsonSerializer.Serialize(new
-                        {
-                            Notifications = new[]
-                            {
-                                new
-                                {
-                                    UserId = cohort.MentorId,
-                                    Title = $"Lớp {cohort.Name} đã đóng tuyển sinh",
-                                    Message = $"Lớp \"{cohort.Name}\" đã đóng tuyển sinh với {confirmedCount} học viên ghi danh và sẽ bắt đầu vào ngày {vnStart:dd/MM/yyyy}.",
-                                    Type = "CohortLifecycle",
-                                    LinkUrl = $"/mentor-study-courses/{cohort.Id}/",
-                                },
-                            },
-                        }),
+                        PayloadJson = JsonSerializer.Serialize(new { Notifications = notifications }),
                         CreatedAtUtc = nowUtc,
                         AvailableAtUtc = nowUtc,
                     });
-                    notifyUserIds.Add(cohort.MentorId);
                 }
 
                 await db.SaveChangesAsync(token);
