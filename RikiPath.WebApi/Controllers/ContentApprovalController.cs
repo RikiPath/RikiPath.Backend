@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using RikiPath.Application.Common;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.Content;
 using RikiPath.Application.Responses;
@@ -45,12 +46,14 @@ namespace RikiPath.Api.Controllers
 
         [HttpGet("pending")]
         [Authorize(Roles = "Admin")]
-        [ProducesResponseType(typeof(ApiResponse<List<PendingApprovalItemResponse>>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ApiResponse<PagedResult<PendingApprovalItemResponse>>), StatusCodes.Status200OK)]
         public async Task<IActionResult> GetPendingApprovals(
             [FromQuery] ImportEntityType? entityType,
-            CancellationToken cancellationToken)
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 20,
+            CancellationToken cancellationToken = default)
         {
-            var result = await approvalService.GetPendingApprovalsAsync(entityType, cancellationToken);
+            var result = await approvalService.GetPendingApprovalsAsync(entityType, page, pageSize, cancellationToken);
             return StatusCode((int)result.StatusCode, result);
         }
 

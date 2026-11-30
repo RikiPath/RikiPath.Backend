@@ -303,11 +303,13 @@ namespace RikiPath.Api.Controllers
         }
 
         /// <summary>
-        /// Lưu các dòng hợp lệ từ bản xem trước thành bản nháp của tác giả.
+        /// Lưu các dòng hợp lệ từ bản xem trước thành bản nháp của tác giả. Với file lớn,
+        /// gửi các nhóm dòng tuần tự cùng BatchId; chỉ gửi duyệt khi mọi nhóm đã lưu xong.
         /// </summary>
         /// <param name="request">Danh sách dòng New/Modified do Frontend gửi lên</param>
         /// <param name="cancellationToken"></param>
         [HttpPost("confirm")]
+        [RequestSizeLimit(64L * 1024 * 1024)]
         [ProducesResponseType(typeof(ApiResponse<ImportConfirmResponse>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResponse<ImportConfirmResponse>), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]

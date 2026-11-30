@@ -2430,36 +2430,55 @@ namespace RikiPath.Application.Services
 
         private async Task<List<int>> GetAvailableAssessmentLevelIdsAsync(CancellationToken cancellationToken)
         {
-            var tests = await unitOfWork.MockTests.GetAllWithSectionsAndQuestionsAsync(cancellationToken);
-            var approvedTestIds = (await ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork)
-                .ToListAsync(cancellationToken)).ToHashSet();
             var levels = (await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken))
                 .Where(l => !l.IsDeleted && JlptCurriculum.IsSupportedStudyLevel(NormalizeLevelCode(l.Code)))
                 .ToList();
 
-            var skillCountByLevel = new Dictionary<string, HashSet<JlptStudySkill>>();
-            foreach (var test in (tests ?? []).Where(t => t is not null && !t.IsDeleted && t.Id > 0 && t.CertificateLevelId > 0
-                && t.ExamKind == ExamKind.Placement
-                && !t.IsArchivedVersion
-                && (!t.IsManagedWorkflow || approvedTestIds.Contains(t.Id))))
-            {
-                var code = NormalizeLevelCode(test.CertificateLevel?.Code ?? levels.FirstOrDefault(l => l.Id == test.CertificateLevelId)?.Code);
-                if (JlptCurriculum.Rank(code) == 0) continue;
-
-                foreach (var sec in (test.Sections ?? []).Where(s => s is not null && !s.IsDeleted))
+            // Status only needs question counts per section. Project scalar fields so EF does not
+            // materialize the whole MockTest (and query unrelated columns such as PublishStatus).
+            var approvedTestIds = ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork);
+            var questions = await unitOfWork.MockQuestions.Query().AsNoTracking()
+                .Where(q => !q.IsDeleted && q.MockTestSection != null && !q.MockTestSection.IsDeleted
+                    && !q.MockTestSection.MockTest.IsDeleted
+                    && q.MockTestSection.MockTest.ExamKind == ExamKind.Placement
+                    && !q.MockTestSection.MockTest.IsArchivedVersion
+                    && (!q.MockTestSection.MockTest.IsManagedWorkflow ||
+                        approvedTestIds.Contains(q.MockTestSection.MockTestId)))
+                .Select(q => new
                 {
-                    if (JlptSkillAssessmentPolicy.Classify(sec.LanguageSkill?.Name) is not { } skill) continue;
-                    var validCount = (sec.Questions ?? []).Count(q => q is not null && !q.IsDeleted && HasUsablePrompt(q) &&
-                        (SentenceOrdering.IsType(q.QuestionType) || (q.Options ?? []).Count(o => !o.IsDeleted) >= 2));
-                    if (validCount >= PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel)
+                    SectionId = q.MockTestSection!.Id,
+                    LevelId = q.MockTestSection.MockTest.CertificateLevelId,
+                    SkillName = q.MockTestSection.LanguageSkill.Name,
+                    q.QuestionType,
+                    q.QuestionText,
+                    q.ImageUrl,
+                    q.AudioUrl,
+                    PassageAudioUrl = q.Passage == null ? null : q.Passage.AudioUrl,
+                    OptionCount = q.Options!.Count(o => !o.IsDeleted),
+                })
+                .ToListAsync(cancellationToken);
+
+            var skillCountByLevel = new Dictionary<string, HashSet<JlptStudySkill>>();
+            foreach (var section in questions.GroupBy(q => q.SectionId))
+            {
+                var first = section.First();
+                var code = NormalizeLevelCode(levels.FirstOrDefault(l => l.Id == first.LevelId)?.Code);
+                if (JlptCurriculum.Rank(code) == 0) continue;
+                if (JlptSkillAssessmentPolicy.Classify(first.SkillName) is not { } skill) continue;
+                var validCount = section.Count(q =>
+                    (!string.IsNullOrWhiteSpace(q.QuestionText) ||
+                     !string.IsNullOrWhiteSpace(q.ImageUrl) ||
+                     !string.IsNullOrWhiteSpace(q.AudioUrl) ||
+                     !string.IsNullOrWhiteSpace(q.PassageAudioUrl)) &&
+                    (SentenceOrdering.IsType(q.QuestionType) || q.OptionCount >= 2));
+                if (validCount >= PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel)
+                {
+                    if (!skillCountByLevel.TryGetValue(code, out var set))
                     {
-                        if (!skillCountByLevel.TryGetValue(code, out var set))
-                        {
-                            set = [];
-                            skillCountByLevel[code] = set;
-                        }
-                        set.Add(skill);
+                        set = [];
+                        skillCountByLevel[code] = set;
                     }
+                    set.Add(skill);
                 }
             }
 
