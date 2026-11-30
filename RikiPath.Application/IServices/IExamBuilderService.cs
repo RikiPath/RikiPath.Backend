@@ -56,7 +56,6 @@ public sealed class ExamBuilderDto
     public List<string> Tags { get; set; } = [];
     public string SourceType { get; set; } = "Manual";
     public string? SourceReference { get; set; }
-    public string? RightsStatus { get; set; }
     public ExamBlueprintPolicyDto? BlueprintPolicy { get; set; }
     public AiProvenanceDto? AiProvenance { get; set; }
     public string? ReviewNote { get; set; }

@@ -2016,7 +2016,6 @@ namespace RikiPath.Application.Services
                         SubmittedByUserId = userId,
                         SubmittedAt = now,
                         SourceType = "AI",
-                        RightsStatus = entityType == ImportEntityType.MockTest ? "Original" : null,
                     });
                 }
 

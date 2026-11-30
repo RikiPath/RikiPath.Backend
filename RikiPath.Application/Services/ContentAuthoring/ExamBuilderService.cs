@@ -127,7 +127,6 @@ public sealed class ExamBuilderService(
             .Where(request => !request.IsDeleted && request.TargetEntityId == exam.Id &&
                 (request.EntityType == ImportEntityType.MockTest || request.EntityType == ImportEntityType.PracticeSet))
             .OrderByDescending(request => request.Id).FirstOrDefaultAsync(ct);
-        result.RightsStatus = review?.RightsStatus;
         result.ReviewNote = review?.ReviewNote;
         result.ReviewedByName = review?.ReviewedByName;
         result.ReviewedAt = review?.ReviewedAt;
@@ -244,8 +243,6 @@ public sealed class ExamBuilderService(
             return ApiResponse<ExamBuilderDto>.Conflict("Đề thi đã được gửi duyệt.");
         var draft = TryDeserialize<ExamBuilderDto>(bank.PayloadJson);
         if (draft is null) return ApiResponse<ExamBuilderDto>.Fail("Bản nháp không hợp lệ.");
-        if (JlptBlueprintPolicy.IsRightsBlocked(draft.RightsStatus))
-            return ApiResponse<ExamBuilderDto>.Fail("Cần khai báo trạng thái bản quyền hợp lệ trước khi gửi duyệt.");
         var validation = await ValidateExamAsync(examId, ct);
         if (!validation.IsSuccess || validation.Result?.CanPublish != true)
             return ApiResponse<ExamBuilderDto>.Fail("Đề thi chưa đủ cấu trúc để gửi duyệt.");
@@ -344,7 +341,7 @@ public sealed class ExamBuilderService(
             SourceFileName = "Exam Builder", Status = ContentApprovalStatus.PendingReview,
             SubmittedByUserId = actorUserId, SubmittedAt = now,
             SourceType = draft.SourceType, SourceReference = draft.SourceReference,
-            RightsStatus = draft.RightsStatus, CertificateLevelId = level.Id,
+            CertificateLevelId = level.Id,
             AiProvenanceJson = draft.AiProvenance is null ? null : JsonSerializer.Serialize(draft.AiProvenance, JsonOpts),
             ValidationSummaryJson = JsonSerializer.Serialize(validation.Result, JsonOpts)
         };
