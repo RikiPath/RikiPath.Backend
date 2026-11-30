@@ -89,8 +89,15 @@ namespace RikiPath.Infrastructure.Migrations
                 {
                     Id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    Code = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: false),
                     Name = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
                     Description = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    Category = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false, defaultValue: "general"),
+                    AccessMode = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false, defaultValue: "FREE"),
+                    IsCoreFree = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    CreditFeatureKey = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: true),
+                    RoutePrefixesJson = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -153,6 +160,7 @@ namespace RikiPath.Infrastructure.Migrations
                     Id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     Name = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Code = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: true),
                     Description = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -187,26 +195,6 @@ namespace RikiPath.Infrastructure.Migrations
                     table.PrimaryKey("PK_MentorOutboxEvents", x => x.Id);
                     table.CheckConstraint("CK_MentorOutbox_Attempts", "\"Attempts\" >= 0");
                     table.CheckConstraint("CK_MentorOutbox_EventVersion", "\"EventVersion\" > 0");
-                });
-
-            migrationBuilder.CreateTable(
-                name: "Topics",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    Title = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
-                    Description = table.Column<string>(type: "text", nullable: true),
-                    SortOrder = table.Column<int>(type: "integer", nullable: false),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_Topics", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
@@ -334,6 +322,35 @@ namespace RikiPath.Infrastructure.Migrations
                     table.CheckConstraint("CK_SubscriptionPlans_SortOrder", "\"SortOrder\" >= 0");
                     table.ForeignKey(
                         name: "FK_SubscriptionPlans_CertificateLevels_CertificateLevelId",
+                        column: x => x.CertificateLevelId,
+                        principalTable: "CertificateLevels",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "Topics",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    Title = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
+                    Description = table.Column<string>(type: "text", nullable: true),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false),
+                    CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
+                    StageCode = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: true),
+                    LearningObjectives = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Topics", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_Topics_CertificateLevels_CertificateLevelId",
                         column: x => x.CertificateLevelId,
                         principalTable: "CertificateLevels",
                         principalColumn: "Id",
@@ -490,6 +507,16 @@ namespace RikiPath.Infrastructure.Migrations
                     ReviewedByName = table.Column<string>(type: "text", nullable: true),
                     ReviewedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ReviewNote = table.Column<string>(type: "text", nullable: true),
+                    SourceType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false, defaultValue: "ImportExcel"),
+                    SourceReference = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    RightsStatus = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    RightsConfirmed = table.Column<bool>(type: "boolean", nullable: false),
+                    CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
+                    LanguageSkillId = table.Column<int>(type: "integer", nullable: true),
+                    ValidationSummaryJson = table.Column<string>(type: "jsonb", nullable: true),
+                    AiProvenanceJson = table.Column<string>(type: "jsonb", nullable: true),
+                    ReviewHistoryJson = table.Column<string>(type: "jsonb", nullable: true),
+                    IdempotencyKey = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -545,6 +572,36 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "ContentBankItems",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    OwnerUserId = table.Column<int>(type: "integer", nullable: false),
+                    EntityType = table.Column<int>(type: "integer", nullable: false),
+                    NaturalKey = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
+                    TargetEntityId = table.Column<int>(type: "integer", nullable: true),
+                    PayloadJson = table.Column<string>(type: "jsonb", nullable: false),
+                    Status = table.Column<int>(type: "integer", nullable: false),
+                    LatestBatchId = table.Column<Guid>(type: "uuid", nullable: true),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_ContentBankItems", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_ContentBankItems_Users_OwnerUserId",
+                        column: x => x.OwnerUserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "EmailVerifications",
                 columns: table => new
                 {
@@ -578,6 +635,10 @@ namespace RikiPath.Infrastructure.Migrations
                     UsageNotes = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
                     ExampleSentence = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
                     ExampleSentenceMeaning = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    Status = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "Published"),
+                    Version = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    UnpublishedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    UnpublishedReason = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
                     UserAccountId = table.Column<int>(type: "integer", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -678,6 +739,10 @@ namespace RikiPath.Infrastructure.Migrations
                     StrokeCount = table.Column<int>(type: "integer", nullable: false),
                     StrokeOrderImageUrl = table.Column<string>(type: "text", nullable: true),
                     AudioUrl = table.Column<string>(type: "text", nullable: true),
+                    Status = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "Published"),
+                    Version = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    UnpublishedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    UnpublishedReason = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
                     UserAccountId = table.Column<int>(type: "integer", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -753,32 +818,6 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "LearnerNotes",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    Name = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
-                    Description = table.Column<string>(type: "text", nullable: true),
-                    UserId = table.Column<int>(type: "integer", nullable: false),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_LearnerNotes", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_LearnerNotes_Users_UserId",
-                        column: x => x.UserId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "Lessons",
                 columns: table => new
                 {
@@ -789,9 +828,17 @@ namespace RikiPath.Infrastructure.Migrations
                     Description = table.Column<string>(type: "text", nullable: true),
                     AudioUrl = table.Column<string>(type: "text", nullable: true),
                     SortOrder = table.Column<int>(type: "integer", nullable: false),
+                    EstimatedMinutes = table.Column<int>(type: "integer", nullable: false, defaultValue: 15),
                     TopicId = table.Column<int>(type: "integer", nullable: true),
+                    PrerequisiteLessonId = table.Column<int>(type: "integer", nullable: true),
+                    LearningObjectives = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    SourceProvenance = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
                     CertificationLevelId = table.Column<int>(type: "integer", nullable: false),
                     SkillId = table.Column<int>(type: "integer", nullable: false),
+                    Status = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "Published"),
+                    Version = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    UnpublishedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    UnpublishedReason = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
                     UserAccountId = table.Column<int>(type: "integer", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -814,6 +861,12 @@ namespace RikiPath.Infrastructure.Migrations
                         principalTable: "LanguageSkills",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_Lessons_Lessons_PrerequisiteLessonId",
+                        column: x => x.PrerequisiteLessonId,
+                        principalTable: "Lessons",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
                     table.ForeignKey(
                         name: "FK_Lessons_Topics_TopicId",
                         column: x => x.TopicId,
@@ -920,16 +973,25 @@ namespace RikiPath.Infrastructure.Migrations
                     Id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     Version = table.Column<int>(type: "integer", nullable: false),
+                    Revision = table.Column<int>(type: "integer", nullable: false),
+                    IsActive = table.Column<bool>(type: "boolean", nullable: false),
+                    IsArchivedRevision = table.Column<bool>(type: "boolean", nullable: false),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false),
                     EffectiveFromUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    LastAppliedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    LastAppliedByAdminId = table.Column<int>(type: "integer", nullable: true),
                     MaxLearners = table.Column<int>(type: "integer", nullable: false),
-                    EnrollmentCutoffMinutesBeforeFirstSession = table.Column<int>(type: "integer", nullable: false),
                     SessionMinutes = table.Column<int>(type: "integer", nullable: false),
                     RestMinutes = table.Column<int>(type: "integer", nullable: false),
-                    DailySessionCap = table.Column<int>(type: "integer", nullable: false),
-                    WeeklySessionCap = table.Column<int>(type: "integer", nullable: false),
-                    PublicationHorizonDays = table.Column<int>(type: "integer", nullable: false),
+                    MinimumPreparationDays = table.Column<int>(type: "integer", nullable: false),
+                    MinimumPublishedEnrollmentDays = table.Column<int>(type: "integer", nullable: false),
+                    CheckoutHoldMinutes = table.Column<int>(type: "integer", nullable: false),
                     CancellationLeadHours = table.Column<int>(type: "integer", nullable: false),
                     ReschedulingLeadHours = table.Column<int>(type: "integer", nullable: false),
+                    MentorReplacementLeadHours = table.Column<int>(type: "integer", nullable: false),
+                    LearnerTransferEnabled = table.Column<bool>(type: "boolean", nullable: false),
+                    TransferAllowedAfterSourceStart = table.Column<bool>(type: "boolean", nullable: false),
+                    MentorReplacementEnabled = table.Column<bool>(type: "boolean", nullable: false),
                     HomeworkDeadlineDays = table.Column<int>(type: "integer", nullable: false),
                     PlacementAttemptLimit = table.Column<int>(type: "integer", nullable: false),
                     RemediationCompletionThresholdPercent = table.Column<decimal>(type: "numeric(5,2)", precision: 5, scale: 2, nullable: false),
@@ -937,38 +999,52 @@ namespace RikiPath.Infrastructure.Migrations
                     RequireOfficialExamEvidence = table.Column<bool>(type: "boolean", nullable: false),
                     RequireAdminRemediationReview = table.Column<bool>(type: "boolean", nullable: false),
                     KpiReportingPeriodDays = table.Column<int>(type: "integer", nullable: false),
-                    LearnerTransferEnabled = table.Column<bool>(type: "boolean", nullable: false),
-                    TransferAllowedAfterSourceStart = table.Column<bool>(type: "boolean", nullable: false),
-                    MentorReplacementEnabled = table.Column<bool>(type: "boolean", nullable: false),
-                    MentorReplacementLeadHours = table.Column<int>(type: "integer", nullable: false),
-                    RecurringWeekdayPatternsJson = table.Column<string>(type: "jsonb", nullable: false),
-                    CourseDurationWeeks = table.Column<int>(type: "integer", nullable: false),
-                    AllowedSessionsPerWeekCsv = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
-                    DefaultSessionsPerWeek = table.Column<int>(type: "integer", nullable: false),
-                    CheckoutHoldMinutes = table.Column<int>(type: "integer", nullable: false),
-                    MinLearnersToStart = table.Column<int>(type: "integer", nullable: false),
+                    TuitionPerSessionN5 = table.Column<decimal>(type: "numeric(18,0)", precision: 18, scale: 0, nullable: false),
+                    TuitionPerSessionN4 = table.Column<decimal>(type: "numeric(18,0)", precision: 18, scale: 0, nullable: false),
+                    TuitionPerSessionN3 = table.Column<decimal>(type: "numeric(18,0)", precision: 18, scale: 0, nullable: false),
+                    TuitionPerSessionN2 = table.Column<decimal>(type: "numeric(18,0)", precision: 18, scale: 0, nullable: false),
                     CreatedByAdminId = table.Column<int>(type: "integer", nullable: true),
-                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    UpdatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    UpdatedByAdminId = table.Column<int>(type: "integer", nullable: true),
+                    DeletedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    DeletedByAdminId = table.Column<int>(type: "integer", nullable: true)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_MentorGroupPolicies", x => x.Id);
-                    table.CheckConstraint("CK_MentorGroupPolicy_AllowedSessionsPerWeek", "\"AllowedSessionsPerWeekCsv\" ~ '^[1-7](,[1-7]){0,6}$'");
-                    table.CheckConstraint("CK_MentorGroupPolicy_Capacity", "\"MaxLearners\" BETWEEN 1 AND 4");
+                    table.CheckConstraint("CK_MentorGroupPolicy_Capacity", "\"MaxLearners\" BETWEEN 1 AND 50");
                     table.CheckConstraint("CK_MentorGroupPolicy_CheckoutHold", "\"CheckoutHoldMinutes\" BETWEEN 1 AND 60");
                     table.CheckConstraint("CK_MentorGroupPolicy_Comparison", "\"RemediationThresholdComparison\" IN ('>', '>=')");
-                    table.CheckConstraint("CK_MentorGroupPolicy_CourseDurationWeeks", "\"CourseDurationWeeks\" BETWEEN 1 AND 52");
-                    table.CheckConstraint("CK_MentorGroupPolicy_DefaultSessionsPerWeek", "\"DefaultSessionsPerWeek\" BETWEEN 1 AND 7");
+                    table.CheckConstraint("CK_MentorGroupPolicy_EnrollmentDays", "\"MinimumPublishedEnrollmentDays\" BETWEEN 1 AND 180");
                     table.CheckConstraint("CK_MentorGroupPolicy_Evidence", "\"RequireOfficialExamEvidence\" AND \"RequireAdminRemediationReview\"");
-                    table.CheckConstraint("CK_MentorGroupPolicy_MinLearners", "\"MinLearnersToStart\" BETWEEN 1 AND \"MaxLearners\"");
-                    table.CheckConstraint("CK_MentorGroupPolicy_Positive", "\"Version\" > 0 AND \"SessionMinutes\" > 0 AND \"RestMinutes\" >= 0 AND \"DailySessionCap\" > 0 AND \"PublicationHorizonDays\" > 0 AND \"EnrollmentCutoffMinutesBeforeFirstSession\" >= 0 AND \"CancellationLeadHours\" >= 0 AND \"ReschedulingLeadHours\" >= 0 AND \"HomeworkDeadlineDays\" > 0 AND \"PlacementAttemptLimit\" > 0 AND \"KpiReportingPeriodDays\" > 0");
+                    table.CheckConstraint("CK_MentorGroupPolicy_Positive", "\"Version\" > 0 AND \"SessionMinutes\" > 0 AND \"RestMinutes\" >= 0 AND \"MinimumPreparationDays\" >= 1 AND \"CancellationLeadHours\" >= 0 AND \"ReschedulingLeadHours\" >= 0 AND \"HomeworkDeadlineDays\" > 0 AND \"PlacementAttemptLimit\" > 0 AND \"KpiReportingPeriodDays\" > 0");
                     table.CheckConstraint("CK_MentorGroupPolicy_Remediation", "\"RemediationCompletionThresholdPercent\" > 0 AND \"RemediationCompletionThresholdPercent\" <= 100");
                     table.CheckConstraint("CK_MentorGroupPolicy_ReplacementLead", "\"MentorReplacementLeadHours\" BETWEEN 0 AND 720");
+                    table.CheckConstraint("CK_MentorGroupPolicy_State", "\"Revision\" > 0 AND NOT (\"IsActive\" AND (\"IsArchivedRevision\" OR \"IsDeleted\"))");
                     table.CheckConstraint("CK_MentorGroupPolicy_TransferAfterStart", "\"LearnerTransferEnabled\" OR NOT \"TransferAllowedAfterSourceStart\"");
-                    table.CheckConstraint("CK_MentorGroupPolicy_WeeklySessionCap", "\"WeeklySessionCap\" BETWEEN 0 AND 84");
+                    table.CheckConstraint("CK_MentorGroupPolicy_Tuition", "\"TuitionPerSessionN5\" >= 0 AND \"TuitionPerSessionN4\" >= 0 AND \"TuitionPerSessionN3\" >= 0 AND \"TuitionPerSessionN2\" >= 0");
                     table.ForeignKey(
                         name: "FK_MentorGroupPolicies_Users_CreatedByAdminId",
                         column: x => x.CreatedByAdminId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorGroupPolicies_Users_DeletedByAdminId",
+                        column: x => x.DeletedByAdminId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorGroupPolicies_Users_LastAppliedByAdminId",
+                        column: x => x.LastAppliedByAdminId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorGroupPolicies_Users_UpdatedByAdminId",
+                        column: x => x.UpdatedByAdminId,
                         principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
@@ -1230,6 +1306,18 @@ namespace RikiPath.Infrastructure.Migrations
                     Description = table.Column<string>(type: "text", nullable: true),
                     TimeLimitMinutes = table.Column<int>(type: "integer", nullable: false),
                     CertificationLevelId = table.Column<int>(type: "integer", nullable: false),
+                    ExamKind = table.Column<int>(type: "integer", nullable: false),
+                    Version = table.Column<int>(type: "integer", nullable: false),
+                    ParentExamId = table.Column<int>(type: "integer", nullable: true),
+                    IsArchivedVersion = table.Column<bool>(type: "boolean", nullable: false),
+                    IsManagedWorkflow = table.Column<bool>(type: "boolean", nullable: false),
+                    FocusSkillId = table.Column<int>(type: "integer", nullable: true),
+                    IncludedSkillsJson = table.Column<string>(type: "jsonb", nullable: true),
+                    TagsJson = table.Column<string>(type: "jsonb", nullable: true),
+                    SourceType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: true),
+                    SourceReference = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    BlueprintPolicyJson = table.Column<string>(type: "jsonb", nullable: true),
+                    AiProvenanceJson = table.Column<string>(type: "jsonb", nullable: true),
                     UserAccountId = table.Column<int>(type: "integer", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -1251,6 +1339,35 @@ namespace RikiPath.Infrastructure.Migrations
                         column: x => x.UserAccountId,
                         principalTable: "Users",
                         principalColumn: "Id");
+                });
+
+            migrationBuilder.CreateTable(
+                name: "NotebookFolders",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    UserId = table.Column<int>(type: "integer", nullable: false),
+                    Name = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: false),
+                    NormalizedName = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: false),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    IsDefault = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    Revision = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_NotebookFolders", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_NotebookFolders_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
                 });
 
             migrationBuilder.CreateTable(
@@ -1386,6 +1503,54 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "SrsReviewSessions",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    SessionKey = table.Column<Guid>(type: "uuid", nullable: false),
+                    UserId = table.Column<int>(type: "integer", nullable: false),
+                    StudyMode = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
+                    SessionKind = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "Scheduled"),
+                    Status = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
+                    FilterCardType = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: true),
+                    FilterJlptLevel = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: true),
+                    FilterSourceType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: true),
+                    FilterLearningState = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true),
+                    SelectionScope = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: true),
+                    ShuffleEnabled = table.Column<bool>(type: "boolean", nullable: false),
+                    TimeLimitMinutes = table.Column<int>(type: "integer", nullable: true),
+                    DeadlineAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    RequestedCount = table.Column<int>(type: "integer", nullable: false),
+                    TotalInitialCards = table.Column<int>(type: "integer", nullable: false),
+                    QueueCardIdsJson = table.Column<string>(type: "character varying(8000)", maxLength: 8000, nullable: false),
+                    CompletedCardIdsJson = table.Column<string>(type: "character varying(8000)", maxLength: 8000, nullable: false),
+                    RetryCardIdsJson = table.Column<string>(type: "character varying(8000)", maxLength: 8000, nullable: false),
+                    ProcessedStepKeysJson = table.Column<string>(type: "character varying(8000)", maxLength: 8000, nullable: false, defaultValue: "[]"),
+                    ReviewedCount = table.Column<int>(type: "integer", nullable: false),
+                    RememberedCount = table.Column<int>(type: "integer", nullable: false),
+                    ForgotCount = table.Column<int>(type: "integer", nullable: false),
+                    StartedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    LastActivityAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    CompletedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_SrsReviewSessions", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_SrsReviewSessions_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "UserDeviceTokens",
                 columns: table => new
                 {
@@ -1417,6 +1582,46 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "UserSrsPreferences",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    UserId = table.Column<int>(type: "integer", nullable: false),
+                    AutoEnrollAfterLesson = table.Column<bool>(type: "boolean", nullable: false),
+                    DailyNewLimit = table.Column<int>(type: "integer", nullable: false),
+                    DailyReviewLimit = table.Column<int>(type: "integer", nullable: false),
+                    PreferredReviewMode = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
+                    AutoPlayAudio = table.Column<bool>(type: "boolean", nullable: false),
+                    ShowFuriganaHint = table.Column<bool>(type: "boolean", nullable: false),
+                    DailyReminderEnabled = table.Column<bool>(type: "boolean", nullable: false),
+                    ReminderHour = table.Column<int>(type: "integer", nullable: false),
+                    ReminderMinute = table.Column<int>(type: "integer", nullable: false),
+                    ReminderFrequency = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    ReminderDaysJson = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    EmailReminderEnabled = table.Column<bool>(type: "boolean", nullable: false),
+                    TimezoneId = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    PreferredLocale = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
+                    LastReminderSentAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    LastReminderSentLocalDate = table.Column<DateOnly>(type: "date", nullable: true),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_UserSrsPreferences", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_UserSrsPreferences_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "Vocabularies",
                 columns: table => new
                 {
@@ -1429,6 +1634,10 @@ namespace RikiPath.Infrastructure.Migrations
                     ExampleSentence = table.Column<string>(type: "text", nullable: true),
                     ExampleSentenceMeaning = table.Column<string>(type: "text", nullable: true),
                     AudioUrl = table.Column<string>(type: "text", nullable: true),
+                    Status = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "Published"),
+                    Version = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    UnpublishedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    UnpublishedReason = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
                     UserAccountId = table.Column<int>(type: "integer", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -1534,6 +1743,10 @@ namespace RikiPath.Infrastructure.Migrations
                     IsCompleted = table.Column<bool>(type: "boolean", nullable: false),
                     LastPositionSeconds = table.Column<int>(type: "integer", nullable: false),
                     LastWatchedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    FirstViewedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    LastInteractedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    InteractionCount = table.Column<int>(type: "integer", nullable: false),
+                    CompletedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -1566,9 +1779,13 @@ namespace RikiPath.Infrastructure.Migrations
                     ImageUrl = table.Column<string>(type: "text", nullable: true),
                     Title = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
                     Description = table.Column<string>(type: "text", nullable: true),
-                    LessonId = table.Column<int>(type: "integer", nullable: false),
+                    Scope = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false, defaultValue: "LessonQuickCheck"),
+                    LessonId = table.Column<int>(type: "integer", nullable: true),
+                    TopicId = table.Column<int>(type: "integer", nullable: true),
+                    CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
                     LanguageSkillId = table.Column<int>(type: "integer", nullable: false),
                     SortOrder = table.Column<int>(type: "integer", nullable: false),
+                    PassingScorePercent = table.Column<double>(type: "double precision", nullable: false, defaultValue: 70.0),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -1578,6 +1795,12 @@ namespace RikiPath.Infrastructure.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_PracticeExercises", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_PracticeExercises_CertificateLevels_CertificateLevelId",
+                        column: x => x.CertificateLevelId,
+                        principalTable: "CertificateLevels",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
                     table.ForeignKey(
                         name: "FK_PracticeExercises_LanguageSkills_LanguageSkillId",
                         column: x => x.LanguageSkillId,
@@ -1590,46 +1813,83 @@ namespace RikiPath.Infrastructure.Migrations
                         principalTable: "Lessons",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_PracticeExercises_Topics_TopicId",
+                        column: x => x.TopicId,
+                        principalTable: "Topics",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
                 });
 
             migrationBuilder.CreateTable(
-                name: "StudyCohorts",
+                name: "MentorTeachingProposals",
                 columns: table => new
                 {
                     Id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    PlanId = table.Column<int>(type: "integer", nullable: false),
-                    Name = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
                     MentorId = table.Column<int>(type: "integer", nullable: false),
-                    StartsAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                    EndsAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                    Capacity = table.Column<int>(type: "integer", nullable: false),
-                    CapacitySnapshot = table.Column<int>(type: "integer", nullable: true),
+                    CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
+                    ProgramType = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
+                    CoursePlanId = table.Column<int>(type: "integer", nullable: true),
+                    CourseTitle = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    CourseObjective = table.Column<string>(type: "character varying(1500)", maxLength: 1500, nullable: true),
+                    ExpectedStartDate = table.Column<DateOnly>(type: "date", nullable: true),
+                    CourseDurationWeeks = table.Column<int>(type: "integer", nullable: false),
+                    SessionDurationMinutes = table.Column<int>(type: "integer", nullable: false),
+                    WeeklySessionsJson = table.Column<string>(type: "jsonb", nullable: false),
+                    OptionalNotes = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
+                    OptionalAttachmentsJson = table.Column<string>(type: "jsonb", nullable: false),
+                    Status = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
+                    Revision = table.Column<int>(type: "integer", nullable: false),
+                    SubmissionIdempotencyKey = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: true),
+                    OpenEnrollmentIdempotencyKey = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: true),
+                    SubmittedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    ReviewedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    OpenedClassAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    ReviewedByAdminId = table.Column<int>(type: "integer", nullable: true),
+                    ReviewReason = table.Column<string>(type: "character varying(1500)", maxLength: 1500, nullable: true),
                     GroupPolicyId = table.Column<int>(type: "integer", nullable: true),
                     PolicyVersionSnapshot = table.Column<int>(type: "integer", nullable: true),
-                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                    Status = table.Column<string>(type: "text", nullable: false),
-                    Revision = table.Column<int>(type: "integer", nullable: false)
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    UpdatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    LastSavedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    IsHiddenFromMentorHistory = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    HiddenFromMentorAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_StudyCohorts", x => x.Id);
-                    table.CheckConstraint("CK_StudyCohort_Capacity", "\"Capacity\" > 0");
+                    table.PrimaryKey("PK_MentorTeachingProposals", x => x.Id);
+                    table.CheckConstraint("CK_MentorTeachingProposal_Duration", "\"CourseDurationWeeks\" BETWEEN 1 AND 104 AND \"SessionDurationMinutes\" BETWEEN 30 AND 240");
+                    table.CheckConstraint("CK_MentorTeachingProposal_ProgramType", "\"ProgramType\" IN ('StandardJlpt', 'IntensiveJlpt', 'ExamPrepJlpt', 'CustomJlpt')");
+                    table.CheckConstraint("CK_MentorTeachingProposal_Revision", "\"Revision\" > 0");
+                    table.CheckConstraint("CK_MentorTeachingProposal_Status", "\"Status\" IN ('Draft', 'PendingReview', 'ChangesRequested', 'Approved', 'OpenedClass', 'Rejected', 'Withdrawn')");
                     table.ForeignKey(
-                        name: "FK_StudyCohorts_MentorGroupPolicies_GroupPolicyId",
+                        name: "FK_MentorTeachingProposals_CertificateLevels_CertificateLevelId",
+                        column: x => x.CertificateLevelId,
+                        principalTable: "CertificateLevels",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorTeachingProposals_MentorGroupPolicies_GroupPolicyId",
                         column: x => x.GroupPolicyId,
                         principalTable: "MentorGroupPolicies",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_StudyCohorts_StudyCoursePlans_PlanId",
-                        column: x => x.PlanId,
+                        name: "FK_MentorTeachingProposals_StudyCoursePlans_CoursePlanId",
+                        column: x => x.CoursePlanId,
                         principalTable: "StudyCoursePlans",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_StudyCohorts_Users_MentorId",
+                        name: "FK_MentorTeachingProposals_Users_MentorId",
                         column: x => x.MentorId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorTeachingProposals_Users_ReviewedByAdminId",
+                        column: x => x.ReviewedByAdminId,
                         principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
@@ -1707,6 +1967,9 @@ namespace RikiPath.Infrastructure.Migrations
                     MockTestId = table.Column<int>(type: "integer", nullable: false),
                     SkillId = table.Column<int>(type: "integer", nullable: false),
                     CertificationSectionId = table.Column<int>(type: "integer", nullable: false),
+                    DurationMinutes = table.Column<int>(type: "integer", nullable: true),
+                    Instructions = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    SectionPolicyJson = table.Column<string>(type: "jsonb", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -1732,6 +1995,42 @@ namespace RikiPath.Infrastructure.Migrations
                         name: "FK_MockTestSections_MockTests_MockTestId",
                         column: x => x.MockTestId,
                         principalTable: "MockTests",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "LearnerNotes",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    Name = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                    Description = table.Column<string>(type: "text", nullable: true),
+                    UserId = table.Column<int>(type: "integer", nullable: false),
+                    FolderId = table.Column<int>(type: "integer", nullable: true),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    IsDefault = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    Revision = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_LearnerNotes", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_LearnerNotes_NotebookFolders_FolderId",
+                        column: x => x.FolderId,
+                        principalTable: "NotebookFolders",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_LearnerNotes_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                 });
@@ -1843,48 +2142,6 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "LearnerNoteEntries",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    VocabularyListId = table.Column<int>(type: "integer", nullable: false),
-                    VocabularyEntryId = table.Column<int>(type: "integer", nullable: true),
-                    KanjiEntryId = table.Column<int>(type: "integer", nullable: true),
-                    ManualWord = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
-                    ManualReading = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
-                    ManualMeaning = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
-                    Note = table.Column<string>(type: "text", nullable: true),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_LearnerNoteEntries", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_LearnerNoteEntries_Kanjis_KanjiEntryId",
-                        column: x => x.KanjiEntryId,
-                        principalTable: "Kanjis",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_LearnerNoteEntries_LearnerNotes_VocabularyListId",
-                        column: x => x.VocabularyListId,
-                        principalTable: "LearnerNotes",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                    table.ForeignKey(
-                        name: "FK_LearnerNoteEntries_Vocabularies_VocabularyEntryId",
-                        column: x => x.VocabularyEntryId,
-                        principalTable: "Vocabularies",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "LessonVocabularies",
                 columns: table => new
                 {
@@ -1906,6 +2163,92 @@ namespace RikiPath.Infrastructure.Migrations
                         principalTable: "Vocabularies",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "SrsCardTemplates",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    CardType = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    FrontText = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
+                    BackText = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
+                    Reading = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    Meaning = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    ExampleSentence = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    ExampleMeaning = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    UsageNotes = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
+                    AcceptedReadingsJson = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
+                    SynonymsJson = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
+                    AudioUrl = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
+                    JlptLevel = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: true),
+                    LessonId = table.Column<int>(type: "integer", nullable: true),
+                    VocabularyId = table.Column<int>(type: "integer", nullable: true),
+                    KanjiId = table.Column<int>(type: "integer", nullable: true),
+                    GrammarPatternId = table.Column<int>(type: "integer", nullable: true),
+                    Status = table.Column<string>(type: "character varying(24)", maxLength: 24, nullable: false),
+                    Version = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    SubmittedByUserId = table.Column<int>(type: "integer", nullable: true),
+                    ReviewedByAdminId = table.Column<int>(type: "integer", nullable: true),
+                    SubmittedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ReviewedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ReviewNote = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    UnpublishedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    UnpublishedReason = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    NormalizedContentKey = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_SrsCardTemplates", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_SrsCardTemplates_CertificateLevels_CertificateLevelId",
+                        column: x => x.CertificateLevelId,
+                        principalTable: "CertificateLevels",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_SrsCardTemplates_GrammarPatterns_GrammarPatternId",
+                        column: x => x.GrammarPatternId,
+                        principalTable: "GrammarPatterns",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_SrsCardTemplates_Kanjis_KanjiId",
+                        column: x => x.KanjiId,
+                        principalTable: "Kanjis",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_SrsCardTemplates_Lessons_LessonId",
+                        column: x => x.LessonId,
+                        principalTable: "Lessons",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_SrsCardTemplates_Users_ReviewedByAdminId",
+                        column: x => x.ReviewedByAdminId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_SrsCardTemplates_Users_SubmittedByUserId",
+                        column: x => x.SubmittedByUserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_SrsCardTemplates_Vocabularies_VocabularyId",
+                        column: x => x.VocabularyId,
+                        principalTable: "Vocabularies",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
                 });
 
             migrationBuilder.CreateTable(
@@ -1932,6 +2275,384 @@ namespace RikiPath.Infrastructure.Migrations
                         name: "FK_PracticeQuestions_PracticeExercises_PracticeExerciseId",
                         column: x => x.PracticeExerciseId,
                         principalTable: "PracticeExercises",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "MentorTeachingProposalEvents",
+                columns: table => new
+                {
+                    Id = table.Column<long>(type: "bigint", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    ProposalId = table.Column<int>(type: "integer", nullable: false),
+                    ActorUserId = table.Column<int>(type: "integer", nullable: false),
+                    ActorRole = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
+                    Action = table.Column<string>(type: "character varying(48)", maxLength: 48, nullable: false),
+                    FromStatus = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: true),
+                    ToStatus = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: true),
+                    RevisionAfter = table.Column<int>(type: "integer", nullable: false),
+                    Reason = table.Column<string>(type: "character varying(1500)", maxLength: 1500, nullable: true),
+                    SnapshotJson = table.Column<string>(type: "jsonb", nullable: true),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_MentorTeachingProposalEvents", x => x.Id);
+                    table.CheckConstraint("CK_MentorTeachingProposalEvent_RevisionAfter", "\"RevisionAfter\" > 0");
+                    table.ForeignKey(
+                        name: "FK_MentorTeachingProposalEvents_MentorTeachingProposals_Propos~",
+                        column: x => x.ProposalId,
+                        principalTable: "MentorTeachingProposals",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "StudyCohorts",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    PlanId = table.Column<int>(type: "integer", nullable: false),
+                    Name = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                    MentorId = table.Column<int>(type: "integer", nullable: false),
+                    StartsAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    EndsAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Capacity = table.Column<int>(type: "integer", nullable: false),
+                    CapacitySnapshot = table.Column<int>(type: "integer", nullable: true),
+                    GroupPolicyId = table.Column<int>(type: "integer", nullable: true),
+                    PolicyVersionSnapshot = table.Column<int>(type: "integer", nullable: true),
+                    SourceProposalId = table.Column<int>(type: "integer", nullable: true),
+                    TuitionPerSessionSnapshot = table.Column<decimal>(type: "numeric(18,0)", precision: 18, scale: 0, nullable: true),
+                    TotalTuitionSnapshot = table.Column<decimal>(type: "numeric(18,0)", precision: 18, scale: 0, nullable: true),
+                    TuitionPolicyVersionSnapshot = table.Column<int>(type: "integer", nullable: true),
+                    TuitionSnapshotAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    CourseDurationWeeks = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    EnrollmentOpensAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    EnrollmentClosesAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    EnrollmentClosedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    CancellationReason = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    CancelledAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Status = table.Column<string>(type: "text", nullable: false),
+                    Revision = table.Column<int>(type: "integer", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_StudyCohorts", x => x.Id);
+                    table.CheckConstraint("CK_StudyCohort_Capacity", "\"Capacity\" > 0");
+                    table.CheckConstraint("CK_StudyCohort_DurationWeeks", "\"CourseDurationWeeks\" >= 1");
+                    table.ForeignKey(
+                        name: "FK_StudyCohorts_MentorGroupPolicies_GroupPolicyId",
+                        column: x => x.GroupPolicyId,
+                        principalTable: "MentorGroupPolicies",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_StudyCohorts_MentorTeachingProposals_SourceProposalId",
+                        column: x => x.SourceProposalId,
+                        principalTable: "MentorTeachingProposals",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_StudyCohorts_StudyCoursePlans_PlanId",
+                        column: x => x.PlanId,
+                        principalTable: "StudyCoursePlans",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_StudyCohorts_Users_MentorId",
+                        column: x => x.MentorId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "MentorAvailabilities",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    MentorWeeklyAvailabilityId = table.Column<int>(type: "integer", nullable: true),
+                    MentorScheduleRuleId = table.Column<long>(type: "bigint", nullable: true),
+                    GenerationKey = table.Column<string>(type: "character varying(160)", maxLength: 160, nullable: true),
+                    PolicyVersion = table.Column<int>(type: "integer", nullable: true),
+                    GroupPolicyId = table.Column<int>(type: "integer", nullable: true),
+                    SessionMinutesSnapshot = table.Column<int>(type: "integer", nullable: true),
+                    RestMinutesSnapshot = table.Column<int>(type: "integer", nullable: true),
+                    LocalBusinessDate = table.Column<DateOnly>(type: "date", nullable: true),
+                    PublishedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ChangeRequestReason = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    ChangeRequestedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ChangeResolution = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    MentorId = table.Column<int>(type: "integer", nullable: false),
+                    StartTime = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    EndTime = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    RoomId = table.Column<Guid>(type: "uuid", nullable: false),
+                    AttendanceTrackingEnabled = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
+                    MaxLearners = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    BookedCount = table.Column<int>(type: "integer", nullable: false),
+                    RowVersion = table.Column<byte[]>(type: "bytea", rowVersion: true, nullable: true),
+                    xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false),
+                    IsApproved = table.Column<bool>(type: "boolean", nullable: false),
+                    AdminName = table.Column<string>(type: "text", nullable: true),
+                    CancelRequestedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CancelReason = table.Column<string>(type: "text", nullable: true),
+                    CancelRejectedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CancelRejectionReason = table.Column<string>(type: "text", nullable: true),
+                    RejectedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    RejectionReason = table.Column<string>(type: "text", nullable: true),
+                    TeachingProposalId = table.Column<int>(type: "integer", nullable: true),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_MentorAvailabilities", x => x.Id);
+                    table.UniqueConstraint("AK_MentorAvailabilities_Id_MentorId", x => new { x.Id, x.MentorId });
+                    table.CheckConstraint("CK_MentorAvailability_BookedCount", "\"BookedCount\" >= 0 AND \"BookedCount\" <= \"MaxLearners\"");
+                    table.CheckConstraint("CK_MentorAvailability_GeneratedSlot", "(\"GenerationKey\" IS NULL AND \"PolicyVersion\" IS NULL AND \"MentorScheduleRuleId\" IS NULL AND \"LocalBusinessDate\" IS NULL AND \"GroupPolicyId\" IS NULL AND \"SessionMinutesSnapshot\" IS NULL AND \"RestMinutesSnapshot\" IS NULL) OR (\"GenerationKey\" IS NOT NULL AND \"PolicyVersion\" IS NOT NULL AND \"PolicyVersion\" > 0 AND (\"MentorScheduleRuleId\" IS NOT NULL OR \"TeachingProposalId\" IS NOT NULL) AND \"LocalBusinessDate\" IS NOT NULL AND ((\"GroupPolicyId\" IS NULL AND \"SessionMinutesSnapshot\" IS NULL AND \"RestMinutesSnapshot\" IS NULL AND \"MaxLearners\" = 1 AND \"EndTime\" = \"StartTime\" + INTERVAL '90 minutes') OR (\"GroupPolicyId\" IS NOT NULL AND \"SessionMinutesSnapshot\" > 0 AND \"RestMinutesSnapshot\" >= 0 AND \"MaxLearners\" BETWEEN 1 AND 50 AND \"EndTime\" = \"StartTime\" + \"SessionMinutesSnapshot\" * INTERVAL '1 minute')))");
+                    table.ForeignKey(
+                        name: "FK_MentorAvailabilities_MentorGroupPolicies_GroupPolicyId",
+                        column: x => x.GroupPolicyId,
+                        principalTable: "MentorGroupPolicies",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorAvailabilities_MentorScheduleRules_MentorScheduleRule~",
+                        column: x => x.MentorScheduleRuleId,
+                        principalTable: "MentorScheduleRules",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorAvailabilities_MentorTeachingProposals_TeachingPropos~",
+                        column: x => x.TeachingProposalId,
+                        principalTable: "MentorTeachingProposals",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorAvailabilities_MentorWeeklyAvailabilities_MentorWeekl~",
+                        column: x => x.MentorWeeklyAvailabilityId,
+                        principalTable: "MentorWeeklyAvailabilities",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorAvailabilities_Users_MentorId",
+                        column: x => x.MentorId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "ContentPassages",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    PassageIdentity = table.Column<Guid>(type: "uuid", nullable: false),
+                    PassageCode = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: false),
+                    Title = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
+                    PassageText = table.Column<string>(type: "text", nullable: true),
+                    Instructions = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    ListeningSection = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: true),
+                    AudioUrl = table.Column<string>(type: "text", nullable: true),
+                    AudioTranscript = table.Column<string>(type: "text", nullable: true),
+                    ImageUrl = table.Column<string>(type: "text", nullable: true),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false),
+                    PlaybackPolicyJson = table.Column<string>(type: "jsonb", nullable: true),
+                    SourceReference = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    AiProvenanceJson = table.Column<string>(type: "jsonb", nullable: true),
+                    ContentFingerprint = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                    MockTestSectionId = table.Column<int>(type: "integer", nullable: true),
+                    Version = table.Column<int>(type: "integer", nullable: false),
+                    ParentPassageId = table.Column<int>(type: "integer", nullable: true),
+                    IsArchivedVersion = table.Column<bool>(type: "boolean", nullable: false),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_ContentPassages", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_ContentPassages_MockTestSections_MockTestSectionId",
+                        column: x => x.MockTestSectionId,
+                        principalTable: "MockTestSections",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "MockTestSectionResults",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    MockTestAttemptId = table.Column<int>(type: "integer", nullable: false),
+                    MockTestSectionId = table.Column<int>(type: "integer", nullable: false),
+                    CorrectCount = table.Column<int>(type: "integer", nullable: false),
+                    TotalCount = table.Column<int>(type: "integer", nullable: false),
+                    ScorePercent = table.Column<double>(type: "double precision", nullable: false),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_MockTestSectionResults", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_MockTestSectionResults_MockTestAttempts_MockTestAttemptId",
+                        column: x => x.MockTestAttemptId,
+                        principalTable: "MockTestAttempts",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_MockTestSectionResults_MockTestSections_MockTestSectionId",
+                        column: x => x.MockTestSectionId,
+                        principalTable: "MockTestSections",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "NotebookPages",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    UserId = table.Column<int>(type: "integer", nullable: false),
+                    LearnerNoteId = table.Column<int>(type: "integer", nullable: false),
+                    Title = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                    ContentJson = table.Column<string>(type: "jsonb", nullable: false, defaultValueSql: "'{\"type\":\"doc\",\"version\":1,\"blocks\":[]}'::jsonb"),
+                    ContentPlainText = table.Column<string>(type: "text", nullable: false, defaultValue: ""),
+                    ContentFormatVersion = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    ChecklistTotalCount = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    ChecklistCompletedCount = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    IsFavorite = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    FavoritedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    IsDefault = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    SourceType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: true),
+                    SourceId = table.Column<int>(type: "integer", nullable: true),
+                    SourcePath = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    SourceTitle = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    LastAutosavedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    Revision = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_NotebookPages", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_NotebookPages_LearnerNotes_LearnerNoteId",
+                        column: x => x.LearnerNoteId,
+                        principalTable: "LearnerNotes",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_NotebookPages_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "MentorPayoutAttempts",
+                columns: table => new
+                {
+                    Id = table.Column<long>(type: "bigint", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    PayoutObligationId = table.Column<long>(type: "bigint", nullable: false),
+                    AttemptNumber = table.Column<int>(type: "integer", nullable: false),
+                    ExecutionMethod = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    IdempotencyKey = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                    BatchId = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: true),
+                    Amount = table.Column<decimal>(type: "numeric(18,2)", precision: 18, scale: 2, nullable: false),
+                    Currency = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
+                    LockedBankAccountId = table.Column<long>(type: "bigint", nullable: true),
+                    InternalStatus = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false),
+                    ProviderStatus = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    ProviderPayoutId = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    TransferReference = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    EvidenceStorageKey = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    EvidenceNotes = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    ErrorCode = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    ErrorMessage = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    InitiatedByAdminId = table.Column<int>(type: "integer", nullable: false),
+                    ConfirmedByAdminId = table.Column<int>(type: "integer", nullable: true),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    CompletedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_MentorPayoutAttempts", x => x.Id);
+                    table.CheckConstraint("CK_MentorPayoutAttempt_ManualEvidence", "(\"ExecutionMethod\" <> 'ManualBankTransfer' OR \"InternalStatus\" <> 'Succeeded') OR (\"TransferReference\" IS NOT NULL AND \"EvidenceStorageKey\" IS NOT NULL)");
+                    table.CheckConstraint("CK_MentorPayoutAttempt_Positive", "\"Amount\" > 0 AND \"AttemptNumber\" >= 1");
+                    table.ForeignKey(
+                        name: "FK_MentorPayoutAttempts_MentorBankAccounts_LockedBankAccountId",
+                        column: x => x.LockedBankAccountId,
+                        principalTable: "MentorBankAccounts",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorPayoutAttempts_MentorPayoutObligations_PayoutObligati~",
+                        column: x => x.PayoutObligationId,
+                        principalTable: "MentorPayoutObligations",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorPayoutAttempts_Users_ConfirmedByAdminId",
+                        column: x => x.ConfirmedByAdminId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MentorPayoutAttempts_Users_InitiatedByAdminId",
+                        column: x => x.InitiatedByAdminId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "PracticeQuestionOptions",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    ImageUrl = table.Column<string>(type: "text", nullable: true),
+                    OptionText = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
+                    IsCorrect = table.Column<bool>(type: "boolean", nullable: false),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false),
+                    PracticeQuestionId = table.Column<int>(type: "integer", nullable: false),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_PracticeQuestionOptions", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_PracticeQuestionOptions_PracticeQuestions_PracticeQuestionId",
+                        column: x => x.PracticeQuestionId,
+                        principalTable: "PracticeQuestions",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                 });
@@ -2127,6 +2848,8 @@ namespace RikiPath.Infrastructure.Migrations
                     OrderSnapshot = table.Column<string>(type: "text", nullable: true),
                     ProviderPaymentReference = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: true),
                     PaymentConfirmedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    RefundedAmount = table.Column<decimal>(type: "numeric(18,0)", precision: 18, scale: 0, nullable: false),
+                    RefundedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     PaymentReviewReason = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
                     CheckoutUrl = table.Column<string>(type: "text", nullable: true),
                     PaymentExpiresAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -2146,6 +2869,7 @@ namespace RikiPath.Infrastructure.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_StudyCourses", x => x.Id);
+                    table.CheckConstraint("CK_StudyCourses_RefundedAmount", "\"RefundedAmount\" >= 0 AND \"RefundedAmount\" <= \"Amount\"");
                     table.ForeignKey(
                         name: "FK_StudyCourses_CertificateLevels_CertificateLevelId",
                         column: x => x.CertificateLevelId,
@@ -2197,40 +2921,64 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "MentorAvailabilities",
+                name: "StudyCohortSessions",
                 columns: table => new
                 {
                     Id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    MentorWeeklyAvailabilityId = table.Column<int>(type: "integer", nullable: true),
-                    MentorScheduleRuleId = table.Column<long>(type: "bigint", nullable: true),
-                    GenerationKey = table.Column<string>(type: "character varying(160)", maxLength: 160, nullable: true),
-                    PolicyVersion = table.Column<int>(type: "integer", nullable: true),
-                    GroupPolicyId = table.Column<int>(type: "integer", nullable: true),
-                    SessionMinutesSnapshot = table.Column<int>(type: "integer", nullable: true),
-                    RestMinutesSnapshot = table.Column<int>(type: "integer", nullable: true),
-                    LocalBusinessDate = table.Column<DateOnly>(type: "date", nullable: true),
-                    PublishedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ChangeRequestReason = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
-                    ChangeRequestedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ChangeResolution = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
-                    MentorId = table.Column<int>(type: "integer", nullable: false),
-                    StartTime = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                    EndTime = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                    RoomId = table.Column<Guid>(type: "uuid", nullable: false),
-                    AttendanceTrackingEnabled = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
-                    MaxLearners = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
-                    BookedCount = table.Column<int>(type: "integer", nullable: false),
-                    RowVersion = table.Column<byte[]>(type: "bytea", rowVersion: true, nullable: true),
+                    CohortId = table.Column<int>(type: "integer", nullable: false),
+                    Number = table.Column<int>(type: "integer", nullable: false),
+                    AvailabilityId = table.Column<int>(type: "integer", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_StudyCohortSessions", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_StudyCohortSessions_MentorAvailabilities_AvailabilityId",
+                        column: x => x.AvailabilityId,
+                        principalTable: "MentorAvailabilities",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_StudyCohortSessions_StudyCohorts_CohortId",
+                        column: x => x.CohortId,
+                        principalTable: "StudyCohorts",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "UserSubscriptions",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false),
-                    IsApproved = table.Column<bool>(type: "boolean", nullable: false),
-                    AdminName = table.Column<string>(type: "text", nullable: true),
-                    CancelRequestedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CancelReason = table.Column<string>(type: "text", nullable: true),
-                    CancelRejectedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CancelRejectionReason = table.Column<string>(type: "text", nullable: true),
-                    RejectedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    RejectionReason = table.Column<string>(type: "text", nullable: true),
+                    UserId = table.Column<int>(type: "integer", nullable: false),
+                    SubscriptionPlanId = table.Column<int>(type: "integer", nullable: false),
+                    MentorId = table.Column<int>(type: "integer", nullable: true),
+                    CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
+                    AmountPaid = table.Column<decimal>(type: "numeric(18,2)", nullable: false),
+                    PaymentStatus = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
+                    PaymentTransactionId = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    StartDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    EndDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    AiGradingQuota = table.Column<int>(type: "integer", nullable: false),
+                    AiGradingUsedCount = table.Column<int>(type: "integer", nullable: false),
+                    DurationDaysSnapshot = table.Column<int>(type: "integer", nullable: true),
+                    PlanNameSnapshot = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: true),
+                    PlanCategorySnapshot = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: true),
+                    PlanRevisionSnapshot = table.Column<int>(type: "integer", nullable: true),
+                    MeetingSessionsIncluded = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    MeetingSessionsUsed = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    MentorPracticeOutcomeJson = table.Column<string>(type: "text", nullable: true),
+                    MentorReviewPlan = table.Column<string>(type: "character varying(6000)", maxLength: 6000, nullable: true),
+                    MentorReviewSessionAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    MentorReviewCompletedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    PaymentExpiresAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    PendingMentorAvailabilityId = table.Column<int>(type: "integer", nullable: true),
+                    PendingMentorQuestion = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
+                    PurchasedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -2239,34 +2987,37 @@ namespace RikiPath.Infrastructure.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_MentorAvailabilities", x => x.Id);
-                    table.UniqueConstraint("AK_MentorAvailabilities_Id_MentorId", x => new { x.Id, x.MentorId });
-                    table.CheckConstraint("CK_MentorAvailability_BookedCount", "\"BookedCount\" >= 0 AND \"BookedCount\" <= \"MaxLearners\"");
-                    table.CheckConstraint("CK_MentorAvailability_GeneratedSlot", "(\"GenerationKey\" IS NULL AND \"PolicyVersion\" IS NULL AND \"MentorScheduleRuleId\" IS NULL AND \"LocalBusinessDate\" IS NULL AND \"GroupPolicyId\" IS NULL AND \"SessionMinutesSnapshot\" IS NULL AND \"RestMinutesSnapshot\" IS NULL) OR (\"GenerationKey\" IS NOT NULL AND \"PolicyVersion\" IS NOT NULL AND \"PolicyVersion\" > 0 AND \"MentorScheduleRuleId\" IS NOT NULL AND \"LocalBusinessDate\" IS NOT NULL AND ((\"GroupPolicyId\" IS NULL AND \"SessionMinutesSnapshot\" IS NULL AND \"RestMinutesSnapshot\" IS NULL AND \"MaxLearners\" = 1 AND \"EndTime\" = \"StartTime\" + INTERVAL '90 minutes') OR (\"GroupPolicyId\" IS NOT NULL AND \"SessionMinutesSnapshot\" > 0 AND \"RestMinutesSnapshot\" >= 0 AND \"MaxLearners\" BETWEEN 1 AND 4 AND \"EndTime\" = \"StartTime\" + \"SessionMinutesSnapshot\" * INTERVAL '1 minute')))");
+                    table.PrimaryKey("PK_UserSubscriptions", x => x.Id);
                     table.ForeignKey(
-                        name: "FK_MentorAvailabilities_MentorGroupPolicies_GroupPolicyId",
-                        column: x => x.GroupPolicyId,
-                        principalTable: "MentorGroupPolicies",
+                        name: "FK_UserSubscriptions_CertificateLevels_CertificateLevelId",
+                        column: x => x.CertificateLevelId,
+                        principalTable: "CertificateLevels",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_MentorAvailabilities_MentorScheduleRules_MentorScheduleRule~",
-                        column: x => x.MentorScheduleRuleId,
-                        principalTable: "MentorScheduleRules",
+                        name: "FK_UserSubscriptions_MentorAvailabilities_PendingMentorAvailab~",
+                        column: x => x.PendingMentorAvailabilityId,
+                        principalTable: "MentorAvailabilities",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_MentorAvailabilities_MentorWeeklyAvailabilities_MentorWeekl~",
-                        column: x => x.MentorWeeklyAvailabilityId,
-                        principalTable: "MentorWeeklyAvailabilities",
+                        name: "FK_UserSubscriptions_SubscriptionPlans_SubscriptionPlanId",
+                        column: x => x.SubscriptionPlanId,
+                        principalTable: "SubscriptionPlans",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_MentorAvailabilities_Users_MentorId",
+                        name: "FK_UserSubscriptions_Users_MentorId",
                         column: x => x.MentorId,
                         principalTable: "Users",
                         principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_UserSubscriptions_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
                 });
 
             migrationBuilder.CreateTable(
@@ -2275,6 +3026,7 @@ namespace RikiPath.Infrastructure.Migrations
                 {
                     Id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    QuestionIdentity = table.Column<Guid>(type: "uuid", nullable: false),
                     QuestionText = table.Column<string>(type: "text", nullable: false),
                     QuestionType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false, defaultValue: "SingleChoice"),
                     InteractionDataJson = table.Column<string>(type: "jsonb", nullable: true),
@@ -2284,7 +3036,24 @@ namespace RikiPath.Infrastructure.Migrations
                     ImageUrl = table.Column<string>(type: "text", nullable: true),
                     Explanation = table.Column<string>(type: "text", nullable: true),
                     SortOrder = table.Column<int>(type: "integer", nullable: false),
-                    PracticeTestSectionId = table.Column<int>(type: "integer", nullable: false),
+                    GroupSortOrder = table.Column<int>(type: "integer", nullable: false),
+                    PracticeTestSectionId = table.Column<int>(type: "integer", nullable: true),
+                    QuestionVersion = table.Column<int>(type: "integer", nullable: false),
+                    PassageId = table.Column<int>(type: "integer", nullable: true),
+                    TemplateKind = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: true),
+                    QuestionGroupTitle = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    PlaybackPolicyJson = table.Column<string>(type: "jsonb", nullable: true),
+                    SkillMetadataJson = table.Column<string>(type: "jsonb", nullable: true),
+                    OptionsJson = table.Column<string>(type: "jsonb", nullable: true),
+                    Difficulty = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: true),
+                    Topic = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: true),
+                    TagsJson = table.Column<string>(type: "jsonb", nullable: true),
+                    SourceType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false, defaultValue: "Manual"),
+                    SourceReference = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    AiProvenanceJson = table.Column<string>(type: "jsonb", nullable: true),
+                    ContentFingerprint = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                    ParentQuestionId = table.Column<int>(type: "integer", nullable: true),
+                    IsArchivedVersion = table.Column<bool>(type: "boolean", nullable: false),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -2295,6 +3064,12 @@ namespace RikiPath.Infrastructure.Migrations
                 {
                     table.PrimaryKey("PK_MockQuestions", x => x.Id);
                     table.ForeignKey(
+                        name: "FK_MockQuestions_ContentPassages_PassageId",
+                        column: x => x.PassageId,
+                        principalTable: "ContentPassages",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
                         name: "FK_MockQuestions_MockTestSections_PracticeTestSectionId",
                         column: x => x.PracticeTestSectionId,
                         principalTable: "MockTestSections",
@@ -2303,118 +3078,33 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "MockTestSectionResults",
+                name: "LearnerNoteEntries",
                 columns: table => new
                 {
                     Id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    MockTestAttemptId = table.Column<int>(type: "integer", nullable: false),
-                    MockTestSectionId = table.Column<int>(type: "integer", nullable: false),
-                    CorrectCount = table.Column<int>(type: "integer", nullable: false),
-                    TotalCount = table.Column<int>(type: "integer", nullable: false),
-                    ScorePercent = table.Column<double>(type: "double precision", nullable: false),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_MockTestSectionResults", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_MockTestSectionResults_MockTestAttempts_MockTestAttemptId",
-                        column: x => x.MockTestAttemptId,
-                        principalTable: "MockTestAttempts",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                    table.ForeignKey(
-                        name: "FK_MockTestSectionResults_MockTestSections_MockTestSectionId",
-                        column: x => x.MockTestSectionId,
-                        principalTable: "MockTestSections",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "MentorPayoutAttempts",
-                columns: table => new
-                {
-                    Id = table.Column<long>(type: "bigint", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    PayoutObligationId = table.Column<long>(type: "bigint", nullable: false),
-                    AttemptNumber = table.Column<int>(type: "integer", nullable: false),
-                    ExecutionMethod = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
-                    IdempotencyKey = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
-                    BatchId = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: true),
-                    Amount = table.Column<decimal>(type: "numeric(18,2)", precision: 18, scale: 2, nullable: false),
-                    Currency = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
-                    LockedBankAccountId = table.Column<long>(type: "bigint", nullable: true),
-                    InternalStatus = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false),
-                    ProviderStatus = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
-                    ProviderPayoutId = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
-                    TransferReference = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
-                    EvidenceStorageKey = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
-                    EvidenceNotes = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
-                    ErrorCode = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
-                    ErrorMessage = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
-                    InitiatedByAdminId = table.Column<int>(type: "integer", nullable: false),
-                    ConfirmedByAdminId = table.Column<int>(type: "integer", nullable: true),
-                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    CompletedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_MentorPayoutAttempts", x => x.Id);
-                    table.CheckConstraint("CK_MentorPayoutAttempt_ManualEvidence", "(\"ExecutionMethod\" <> 'ManualBankTransfer' OR \"InternalStatus\" <> 'Succeeded') OR (\"TransferReference\" IS NOT NULL AND \"EvidenceStorageKey\" IS NOT NULL)");
-                    table.CheckConstraint("CK_MentorPayoutAttempt_Positive", "\"Amount\" > 0 AND \"AttemptNumber\" >= 1");
-                    table.ForeignKey(
-                        name: "FK_MentorPayoutAttempts_MentorBankAccounts_LockedBankAccountId",
-                        column: x => x.LockedBankAccountId,
-                        principalTable: "MentorBankAccounts",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_MentorPayoutAttempts_MentorPayoutObligations_PayoutObligati~",
-                        column: x => x.PayoutObligationId,
-                        principalTable: "MentorPayoutObligations",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_MentorPayoutAttempts_Users_ConfirmedByAdminId",
-                        column: x => x.ConfirmedByAdminId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_MentorPayoutAttempts_Users_InitiatedByAdminId",
-                        column: x => x.InitiatedByAdminId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "ReviewCards",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    UserId = table.Column<int>(type: "integer", nullable: false),
-                    VocabularyNoteEntryId = table.Column<int>(type: "integer", nullable: true),
+                    VocabularyListId = table.Column<int>(type: "integer", nullable: false),
+                    NotebookPageId = table.Column<int>(type: "integer", nullable: true),
+                    VocabularyEntryId = table.Column<int>(type: "integer", nullable: true),
                     KanjiEntryId = table.Column<int>(type: "integer", nullable: true),
-                    GrammarPointId = table.Column<int>(type: "integer", nullable: true),
-                    Mode = table.Column<int>(type: "integer", nullable: false),
-                    EaseFactor = table.Column<double>(type: "double precision", nullable: false),
-                    IntervalDays = table.Column<int>(type: "integer", nullable: false),
-                    Repetitions = table.Column<int>(type: "integer", nullable: false),
-                    NextReviewDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                    LastReviewedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    WritingScore = table.Column<int>(type: "integer", nullable: true),
-                    WritingCorrectStrokeCount = table.Column<int>(type: "integer", nullable: true),
-                    WritingTotalStrokeCount = table.Column<int>(type: "integer", nullable: true),
-                    WritingPracticeMode = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true),
-                    WritingScoreUpdatedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    GrammarPatternId = table.Column<int>(type: "integer", nullable: true),
+                    ManualWord = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    ManualReading = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    ManualMeaning = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    Note = table.Column<string>(type: "text", nullable: true),
+                    ItemKind = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false, defaultValue: "manual"),
+                    HighlightColor = table.Column<string>(type: "character varying(24)", maxLength: 24, nullable: true),
+                    SourceType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: true),
+                    SourceId = table.Column<int>(type: "integer", nullable: true),
+                    SourcePath = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    SourceTitle = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    ContextSnippet = table.Column<string>(type: "character varying(600)", maxLength: 600, nullable: true),
+                    ExampleSentence = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    ExampleMeaning = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    TagsJson = table.Column<string>(type: "jsonb", nullable: false, defaultValueSql: "'[]'::jsonb"),
+                    IsFavorite = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    Revision = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -2423,59 +3113,37 @@ namespace RikiPath.Infrastructure.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_ReviewCards", x => x.Id);
+                    table.PrimaryKey("PK_LearnerNoteEntries", x => x.Id);
                     table.ForeignKey(
-                        name: "FK_ReviewCards_GrammarPatterns_GrammarPointId",
-                        column: x => x.GrammarPointId,
+                        name: "FK_LearnerNoteEntries_GrammarPatterns_GrammarPatternId",
+                        column: x => x.GrammarPatternId,
                         principalTable: "GrammarPatterns",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_ReviewCards_Kanjis_KanjiEntryId",
+                        name: "FK_LearnerNoteEntries_Kanjis_KanjiEntryId",
                         column: x => x.KanjiEntryId,
                         principalTable: "Kanjis",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_ReviewCards_LearnerNoteEntries_VocabularyNoteEntryId",
-                        column: x => x.VocabularyNoteEntryId,
-                        principalTable: "LearnerNoteEntries",
+                        name: "FK_LearnerNoteEntries_LearnerNotes_VocabularyListId",
+                        column: x => x.VocabularyListId,
+                        principalTable: "LearnerNotes",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                     table.ForeignKey(
-                        name: "FK_ReviewCards_Users_UserId",
-                        column: x => x.UserId,
-                        principalTable: "Users",
+                        name: "FK_LearnerNoteEntries_NotebookPages_NotebookPageId",
+                        column: x => x.NotebookPageId,
+                        principalTable: "NotebookPages",
                         principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "PracticeQuestionOptions",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    ImageUrl = table.Column<string>(type: "text", nullable: true),
-                    OptionText = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
-                    IsCorrect = table.Column<bool>(type: "boolean", nullable: false),
-                    SortOrder = table.Column<int>(type: "integer", nullable: false),
-                    PracticeQuestionId = table.Column<int>(type: "integer", nullable: false),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_PracticeQuestionOptions", x => x.Id);
+                        onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_PracticeQuestionOptions_PracticeQuestions_PracticeQuestionId",
-                        column: x => x.PracticeQuestionId,
-                        principalTable: "PracticeQuestions",
+                        name: "FK_LearnerNoteEntries_Vocabularies_VocabularyEntryId",
+                        column: x => x.VocabularyEntryId,
+                        principalTable: "Vocabularies",
                         principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
+                        onDelete: ReferentialAction.Restrict);
                 });
 
             migrationBuilder.CreateTable(
@@ -2805,33 +3473,6 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "StudyCohortSessions",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    CohortId = table.Column<int>(type: "integer", nullable: false),
-                    Number = table.Column<int>(type: "integer", nullable: false),
-                    AvailabilityId = table.Column<int>(type: "integer", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_StudyCohortSessions", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_StudyCohortSessions_MentorAvailabilities_AvailabilityId",
-                        column: x => x.AvailabilityId,
-                        principalTable: "MentorAvailabilities",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_StudyCohortSessions_StudyCohorts_CohortId",
-                        column: x => x.CohortId,
-                        principalTable: "StudyCohorts",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "StudyCourseSessions",
                 columns: table => new
                 {
@@ -2866,73 +3507,42 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "UserSubscriptions",
+                name: "MentorCreditGrants",
                 columns: table => new
                 {
-                    Id = table.Column<int>(type: "integer", nullable: false)
+                    Id = table.Column<long>(type: "bigint", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false),
-                    UserId = table.Column<int>(type: "integer", nullable: false),
-                    SubscriptionPlanId = table.Column<int>(type: "integer", nullable: false),
-                    MentorId = table.Column<int>(type: "integer", nullable: true),
+                    LearnerId = table.Column<int>(type: "integer", nullable: false),
+                    UserSubscriptionId = table.Column<int>(type: "integer", nullable: false),
                     CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
-                    AmountPaid = table.Column<decimal>(type: "numeric(18,2)", nullable: false),
-                    PaymentStatus = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
-                    PaymentTransactionId = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
-                    StartDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    EndDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    AiGradingQuota = table.Column<int>(type: "integer", nullable: false),
-                    AiGradingUsedCount = table.Column<int>(type: "integer", nullable: false),
-                    DurationDaysSnapshot = table.Column<int>(type: "integer", nullable: true),
-                    PlanNameSnapshot = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: true),
-                    PlanCategorySnapshot = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: true),
-                    PlanRevisionSnapshot = table.Column<int>(type: "integer", nullable: true),
-                    MeetingSessionsIncluded = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
-                    MeetingSessionsUsed = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
-                    MentorPracticeOutcomeJson = table.Column<string>(type: "text", nullable: true),
-                    MentorReviewPlan = table.Column<string>(type: "character varying(6000)", maxLength: 6000, nullable: true),
-                    MentorReviewSessionAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    MentorReviewCompletedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    PaymentExpiresAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    PendingMentorAvailabilityId = table.Column<int>(type: "integer", nullable: true),
-                    PendingMentorQuestion = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
-                    PurchasedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                    PolicyVersion = table.Column<int>(type: "integer", nullable: false),
+                    InitialQuantity = table.Column<int>(type: "integer", nullable: false),
+                    AvailableQuantity = table.Column<int>(type: "integer", nullable: false),
+                    EffectiveFromUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    ExpiresAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_UserSubscriptions", x => x.Id);
+                    table.PrimaryKey("PK_MentorCreditGrants", x => x.Id);
+                    table.CheckConstraint("CK_MentorCreditGrant_PolicyVersion", "\"PolicyVersion\" > 0");
+                    table.CheckConstraint("CK_MentorCreditGrant_Quantity", "\"InitialQuantity\" > 0 AND \"AvailableQuantity\" >= 0 AND \"AvailableQuantity\" <= \"InitialQuantity\"");
                     table.ForeignKey(
-                        name: "FK_UserSubscriptions_CertificateLevels_CertificateLevelId",
+                        name: "FK_MentorCreditGrants_CertificateLevels_CertificateLevelId",
                         column: x => x.CertificateLevelId,
                         principalTable: "CertificateLevels",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_UserSubscriptions_MentorAvailabilities_PendingMentorAvailab~",
-                        column: x => x.PendingMentorAvailabilityId,
-                        principalTable: "MentorAvailabilities",
+                        name: "FK_MentorCreditGrants_UserSubscriptions_UserSubscriptionId",
+                        column: x => x.UserSubscriptionId,
+                        principalTable: "UserSubscriptions",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
-                        name: "FK_UserSubscriptions_SubscriptionPlans_SubscriptionPlanId",
-                        column: x => x.SubscriptionPlanId,
-                        principalTable: "SubscriptionPlans",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_UserSubscriptions_Users_MentorId",
-                        column: x => x.MentorId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_UserSubscriptions_Users_UserId",
-                        column: x => x.UserId,
+                        name: "FK_MentorCreditGrants_Users_LearnerId",
+                        column: x => x.LearnerId,
                         principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
@@ -2946,6 +3556,7 @@ namespace RikiPath.Infrastructure.Migrations
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     OptionText = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
                     ImageUrl = table.Column<string>(type: "text", nullable: true),
+                    Explanation = table.Column<string>(type: "text", nullable: true),
                     IsCorrect = table.Column<bool>(type: "boolean", nullable: false),
                     SortOrder = table.Column<int>(type: "integer", nullable: false),
                     PracticeQuestionId = table.Column<int>(type: "integer", nullable: false),
@@ -2967,15 +3578,57 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "ReviewHistories",
+                name: "ReviewCards",
                 columns: table => new
                 {
                     Id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    ReviewItemId = table.Column<int>(type: "integer", nullable: false),
-                    Rating = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
-                    Quality = table.Column<int>(type: "integer", nullable: false),
-                    ReviewedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    UserId = table.Column<int>(type: "integer", nullable: false),
+                    VocabularyNoteEntryId = table.Column<int>(type: "integer", nullable: true),
+                    VocabularyId = table.Column<int>(type: "integer", nullable: true),
+                    KanjiEntryId = table.Column<int>(type: "integer", nullable: true),
+                    GrammarPointId = table.Column<int>(type: "integer", nullable: true),
+                    LessonId = table.Column<int>(type: "integer", nullable: true),
+                    SrsCardTemplateId = table.Column<int>(type: "integer", nullable: true),
+                    Mode = table.Column<int>(type: "integer", nullable: false),
+                    Status = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "Active"),
+                    LearningState = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "New"),
+                    CardType = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false, defaultValue: "Vocabulary"),
+                    SourceType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false, defaultValue: "Manual"),
+                    SourceId = table.Column<int>(type: "integer", nullable: true),
+                    SourceVersion = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    SourceLabel = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    NormalizedContentKey = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false, defaultValue: ""),
+                    SourceLinksJson = table.Column<string>(type: "character varying(4000)", maxLength: 4000, nullable: true),
+                    FrontText = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false, defaultValue: ""),
+                    BackText = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false, defaultValue: ""),
+                    Reading = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    Meaning = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    ExampleSentence = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    ExampleMeaning = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    ContextSnippet = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    JlptLevel = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: true),
+                    AudioUrl = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    PersonalNote = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    AcceptedReadingsJson = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
+                    SynonymsJson = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
+                    EaseFactor = table.Column<double>(type: "double precision", nullable: false),
+                    IntervalDays = table.Column<int>(type: "integer", nullable: false),
+                    Repetitions = table.Column<int>(type: "integer", nullable: false),
+                    Lapses = table.Column<int>(type: "integer", nullable: false),
+                    CorrectCount = table.Column<int>(type: "integer", nullable: false),
+                    IncorrectCount = table.Column<int>(type: "integer", nullable: false),
+                    Revision = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
+                    NextReviewDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    LastReviewedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    SuspendedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ArchivedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    MasteredAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    WritingScore = table.Column<int>(type: "integer", nullable: true),
+                    WritingCorrectStrokeCount = table.Column<int>(type: "integer", nullable: true),
+                    WritingTotalStrokeCount = table.Column<int>(type: "integer", nullable: true),
+                    WritingPracticeMode = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true),
+                    WritingScoreUpdatedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -2984,13 +3637,49 @@ namespace RikiPath.Infrastructure.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_ReviewHistories", x => x.Id);
+                    table.PrimaryKey("PK_ReviewCards", x => x.Id);
                     table.ForeignKey(
-                        name: "FK_ReviewHistories_ReviewCards_ReviewItemId",
-                        column: x => x.ReviewItemId,
-                        principalTable: "ReviewCards",
+                        name: "FK_ReviewCards_GrammarPatterns_GrammarPointId",
+                        column: x => x.GrammarPointId,
+                        principalTable: "GrammarPatterns",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_ReviewCards_Kanjis_KanjiEntryId",
+                        column: x => x.KanjiEntryId,
+                        principalTable: "Kanjis",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_ReviewCards_LearnerNoteEntries_VocabularyNoteEntryId",
+                        column: x => x.VocabularyNoteEntryId,
+                        principalTable: "LearnerNoteEntries",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_ReviewCards_Lessons_LessonId",
+                        column: x => x.LessonId,
+                        principalTable: "Lessons",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_ReviewCards_SrsCardTemplates_SrsCardTemplateId",
+                        column: x => x.SrsCardTemplateId,
+                        principalTable: "SrsCardTemplates",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_ReviewCards_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_ReviewCards_Vocabularies_VocabularyId",
+                        column: x => x.VocabularyId,
+                        principalTable: "Vocabularies",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
                 });
 
             migrationBuilder.CreateTable(
@@ -3039,88 +3728,6 @@ namespace RikiPath.Infrastructure.Migrations
                         principalTable: "CohortTransferRequests",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "MentorCreditGrants",
-                columns: table => new
-                {
-                    Id = table.Column<long>(type: "bigint", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    LearnerId = table.Column<int>(type: "integer", nullable: false),
-                    UserSubscriptionId = table.Column<int>(type: "integer", nullable: false),
-                    CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
-                    PolicyVersion = table.Column<int>(type: "integer", nullable: false),
-                    InitialQuantity = table.Column<int>(type: "integer", nullable: false),
-                    AvailableQuantity = table.Column<int>(type: "integer", nullable: false),
-                    EffectiveFromUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    ExpiresAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false),
-                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_MentorCreditGrants", x => x.Id);
-                    table.CheckConstraint("CK_MentorCreditGrant_PolicyVersion", "\"PolicyVersion\" > 0");
-                    table.CheckConstraint("CK_MentorCreditGrant_Quantity", "\"InitialQuantity\" > 0 AND \"AvailableQuantity\" >= 0 AND \"AvailableQuantity\" <= \"InitialQuantity\"");
-                    table.ForeignKey(
-                        name: "FK_MentorCreditGrants_CertificateLevels_CertificateLevelId",
-                        column: x => x.CertificateLevelId,
-                        principalTable: "CertificateLevels",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_MentorCreditGrants_UserSubscriptions_UserSubscriptionId",
-                        column: x => x.UserSubscriptionId,
-                        principalTable: "UserSubscriptions",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_MentorCreditGrants_Users_LearnerId",
-                        column: x => x.LearnerId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "MockTestAnswers",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    PracticeTestAttemptId = table.Column<int>(type: "integer", nullable: false),
-                    PracticeQuestionId = table.Column<int>(type: "integer", nullable: false),
-                    SelectedOptionId = table.Column<int>(type: "integer", nullable: true),
-                    ResponseJson = table.Column<string>(type: "jsonb", nullable: true),
-                    IsCorrect = table.Column<bool>(type: "boolean", nullable: false),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_MockTestAnswers", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_MockTestAnswers_MockQuestionOptions_SelectedOptionId",
-                        column: x => x.SelectedOptionId,
-                        principalTable: "MockQuestionOptions",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.SetNull);
-                    table.ForeignKey(
-                        name: "FK_MockTestAnswers_MockQuestions_PracticeQuestionId",
-                        column: x => x.PracticeQuestionId,
-                        principalTable: "MockQuestions",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_MockTestAnswers_MockTestAttempts_PracticeTestAttemptId",
-                        column: x => x.PracticeTestAttemptId,
-                        principalTable: "MockTestAttempts",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
                 });
 
             migrationBuilder.CreateTable(
@@ -3189,6 +3796,141 @@ namespace RikiPath.Infrastructure.Migrations
                         principalTable: "UserSubscriptions",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "MockTestAnswers",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    PracticeTestAttemptId = table.Column<int>(type: "integer", nullable: false),
+                    PracticeQuestionId = table.Column<int>(type: "integer", nullable: false),
+                    SelectedOptionId = table.Column<int>(type: "integer", nullable: true),
+                    ResponseJson = table.Column<string>(type: "jsonb", nullable: true),
+                    IsCorrect = table.Column<bool>(type: "boolean", nullable: false),
+                    AiExplanationJson = table.Column<string>(type: "jsonb", nullable: true),
+                    AiExplanationInputJson = table.Column<string>(type: "jsonb", nullable: true),
+                    AiExplanationGeneratedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    AiExplanationVersion = table.Column<int>(type: "integer", nullable: false),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_MockTestAnswers", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_MockTestAnswers_MockQuestionOptions_SelectedOptionId",
+                        column: x => x.SelectedOptionId,
+                        principalTable: "MockQuestionOptions",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_MockTestAnswers_MockQuestions_PracticeQuestionId",
+                        column: x => x.PracticeQuestionId,
+                        principalTable: "MockQuestions",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_MockTestAnswers_MockTestAttempts_PracticeTestAttemptId",
+                        column: x => x.PracticeTestAttemptId,
+                        principalTable: "MockTestAttempts",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "LearnerHighlights",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    UserId = table.Column<int>(type: "integer", nullable: false),
+                    TargetType = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false),
+                    TargetId = table.Column<int>(type: "integer", nullable: true),
+                    TargetKey = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    SourcePath = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    SourceTitle = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    SelectedText = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
+                    Color = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
+                    AnchorPrefix = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    AnchorSuffix = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    StartOffset = table.Column<int>(type: "integer", nullable: true),
+                    EndOffset = table.Column<int>(type: "integer", nullable: true),
+                    ContentVersionHash = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: true),
+                    Note = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    TranslationSnapshot = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    LinkedReviewCardId = table.Column<int>(type: "integer", nullable: true),
+                    LinkedNoteEntryId = table.Column<int>(type: "integer", nullable: true),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_LearnerHighlights", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_LearnerHighlights_LearnerNoteEntries_LinkedNoteEntryId",
+                        column: x => x.LinkedNoteEntryId,
+                        principalTable: "LearnerNoteEntries",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_LearnerHighlights_ReviewCards_LinkedReviewCardId",
+                        column: x => x.LinkedReviewCardId,
+                        principalTable: "ReviewCards",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_LearnerHighlights_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "ReviewHistories",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    ReviewItemId = table.Column<int>(type: "integer", nullable: false),
+                    Rating = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false),
+                    Quality = table.Column<int>(type: "integer", nullable: false),
+                    ReviewedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    StudyMode = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "flip"),
+                    UserAnswer = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    IsCorrect = table.Column<bool>(type: "boolean", nullable: true),
+                    ResponseTimeMs = table.Column<int>(type: "integer", nullable: true),
+                    PreviousIntervalDays = table.Column<int>(type: "integer", nullable: false),
+                    NewIntervalDays = table.Column<int>(type: "integer", nullable: false),
+                    PreviousEaseFactor = table.Column<double>(type: "double precision", nullable: false, defaultValue: 2.5),
+                    NewEaseFactor = table.Column<double>(type: "double precision", nullable: false, defaultValue: 2.5),
+                    PreviousState = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "New"),
+                    NewState = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "Learning"),
+                    IdempotencyKey = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: true),
+                    SessionReference = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_ReviewHistories", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_ReviewHistories_ReviewCards_ReviewItemId",
+                        column: x => x.ReviewItemId,
+                        principalTable: "ReviewCards",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
                 });
 
             migrationBuilder.CreateTable(
@@ -4036,17 +4778,45 @@ namespace RikiPath.Infrastructure.Migrations
 
             migrationBuilder.InsertData(
                 table: "Features",
-                columns: new[] { "Id", "CreatedBy", "CreatedDate", "Description", "IsDeleted", "ModifiedBy", "ModifiedDate", "Name" },
+                columns: new[] { "Id", "AccessMode", "Category", "Code", "CreatedBy", "CreatedDate", "CreditFeatureKey", "Description", "IsDeleted", "ModifiedBy", "ModifiedDate", "Name", "RoutePrefixesJson", "SortOrder" },
+                values: new object[] { 1, "PLAN_REQUIRED", "self_study", "LESSONS_CONTENT", null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, "Truy cập kho bài học JLPT đầy đủ theo cấp độ kèm nghe hiểu, đọc hiểu và lưu tiến độ.", false, null, null, "Thư viện bài học JLPT", "[\"/lessons\",\"/lesson-player\",\"/riki/listening\",\"/riki/reading\"]", 10 });
+
+            migrationBuilder.InsertData(
+                table: "Features",
+                columns: new[] { "Id", "AccessMode", "Category", "Code", "CreatedBy", "CreatedDate", "CreditFeatureKey", "Description", "IsCoreFree", "IsDeleted", "ModifiedBy", "ModifiedDate", "Name", "RoutePrefixesJson", "SortOrder" },
+                values: new object[] { 2, "FREE", "core_tools", "JAPANESE_LIBRARY", null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, "Tra cứu ngữ pháp, luyện viết Hiragana, Katakana và Kanji theo thứ tự nét miễn phí.", true, false, null, null, "Thư viện Kana, Kanji & Ngữ pháp", "[\"/grammar\",\"/kanji-writing\",\"/vocabulary-detail\"]", 3 });
+
+            migrationBuilder.InsertData(
+                table: "Features",
+                columns: new[] { "Id", "AccessMode", "Category", "Code", "CreatedBy", "CreatedDate", "CreditFeatureKey", "Description", "IsDeleted", "ModifiedBy", "ModifiedDate", "Name", "RoutePrefixesJson", "SortOrder" },
                 values: new object[,]
                 {
-                    { 1, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Truy cập lesson, từ vựng, ngữ pháp và kanji theo các chứng chỉ tiếng Nhật được cấu hình trong hệ thống.", false, null, null, "Thư viện học tiếng Nhật" },
-                    { 2, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Luyện viết hiragana, katakana và kanji theo thứ tự nét, xem lại lỗi và tiến độ luyện tập.", false, null, null, "Luyện viết Kana và Kanji" },
-                    { 3, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Làm bài luyện tập theo kỹ năng và cấp độ chứng chỉ tiếng Nhật.", false, null, null, "Bài luyện tập theo kỹ năng" },
-                    { 4, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Luyện đề thi thử và theo dõi kết quả theo chứng chỉ tiếng Nhật có trong hệ thống.", false, null, null, "Đề thi thử chứng chỉ" },
-                    { 5, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Xem tiến độ học lesson, kết quả luyện tập và lịch sử làm đề.", false, null, null, "Theo dõi tiến độ học" },
-                    { 6, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Sử dụng các chức năng AI hiện có để nhận gợi ý lộ trình và phản hồi bài làm tiếng Nhật.", false, null, null, "Hỗ trợ học tập bằng AI" },
-                    { 7, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Gói bao gồm 12 buổi ôn luyện trực tiếp 1-1 với Mentor.", false, null, null, "12 buổi meeting 1-1 với Mentor" },
-                    { 8, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Chọn lịch trống của Mentor; mỗi buổi đã đặt có phòng học trực tuyến realtime.", false, null, null, "Đặt lịch và phòng học trực tuyến" }
+                    { 3, "FREE", "practice_exam", "PRACTICE_EXERCISES", null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, "Làm bài luyện tập củng cố kỹ năng và bộ đề theo cấp độ JLPT.", false, null, null, "Bài luyện tập theo kỹ năng", "[\"/lesson-practice\",\"/practice-sets\"]", 20 },
+                    { 4, "FREE", "practice_exam", "MOCK_TESTS", null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, "Luyện đề thi thử JLPT mô phỏng đầy đủ 4 kỹ năng và theo dõi kết quả.", false, null, null, "Đề thi thử JLPT", "[\"/mock-test\",\"/mock-tests\",\"/exam-result\"]", 21 },
+                    { 5, "FREE", "self_study", "STANDARD_ROADMAP", null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, "Xem lộ trình học JLPT tiêu chuẩn theo mục tiêu, kết quả đánh giá năng lực và tiến độ học.", false, null, null, "Lộ trình tiêu chuẩn & Tiến độ học", "[\"/roadmap\"]", 11 },
+                    { 6, "CREDIT_REQUIRED", "ai_services", "AI_MOCK_EXPLANATION", null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "mock_test_explanation", "Nhận phân tích chi tiết đáp án đề thi thử từ trợ lý AI.", false, null, null, "Giải thích câu hỏi bằng AI", null, 33 },
+                    { 7, "DISABLED", "mentor_legacy", "MENTOR_1ON1_LEGACY", null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, "Gói cũ bao gồm 12 buổi ôn luyện trực tiếp 1-1 với Mentor (đã thay bằng lớp học nhóm).", false, null, null, "12 buổi meeting 1-1 với Mentor", null, 90 },
+                    { 8, "DISABLED", "mentor_legacy", "MENTOR_ROOM_LEGACY", null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, "Cấu hình lịch 1-1 cũ (lớp học nhóm dùng cơ chế ghi danh khóa học riêng).", false, null, null, "Đặt lịch và phòng học trực tuyến", null, 91 }
+                });
+
+            migrationBuilder.InsertData(
+                table: "Features",
+                columns: new[] { "Id", "AccessMode", "Category", "Code", "CreatedBy", "CreatedDate", "CreditFeatureKey", "Description", "IsCoreFree", "IsDeleted", "ModifiedBy", "ModifiedDate", "Name", "RoutePrefixesJson", "SortOrder" },
+                values: new object[,]
+                {
+                    { 9, "FREE", "core_tools", "PERSONAL_NOTEBOOK", null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), null, "Tạo thư mục, tệp ghi chú, trang bài học, highlight và mục đã lưu cá nhân miễn phí.", true, false, null, null, "Sổ tay cá nhân & Mini Notebook", "[\"/kanji-notebook\"]", 1 },
+                    { 10, "FREE", "core_tools", "SRS_STUDY", null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), null, "Ôn thẻ đến hạn, 4 chế độ ôn tự do, quản lý thẻ cá nhân và thư viện thẻ mẫu miễn phí.", true, false, null, null, "Ôn tập SRS & Thư viện thẻ mẫu", "[\"/daily-srs\"]", 2 }
+                });
+
+            migrationBuilder.InsertData(
+                table: "Features",
+                columns: new[] { "Id", "AccessMode", "Category", "Code", "CreatedBy", "CreatedDate", "CreditFeatureKey", "Description", "IsDeleted", "ModifiedBy", "ModifiedDate", "Name", "RoutePrefixesJson", "SortOrder" },
+                values: new object[,]
+                {
+                    { 11, "FREE", "practice_exam", "PLACEMENT_TEST", null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), null, "Làm bài đánh giá trình độ JLPT đầu vào để xác định cấp độ học phù hợp.", false, null, null, "Đánh giá năng lực đầu vào", "[\"/placement\"]", 19 },
+                    { 12, "CREDIT_REQUIRED", "ai_services", "AI_LEARNING_PATH", null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), "learning_path", "Tạo kế hoạch học tập chi tiết theo ngày bằng AI dựa trên điểm đánh giá và ngày thi.", false, null, null, "Lộ trình học cá nhân hóa bằng AI", null, 30 },
+                    { 13, "CREDIT_REQUIRED", "ai_services", "AI_SPEAKING", null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), "speaking", "Thu âm tiếng Nhật và nhận điểm phát âm, ngữ điệu cùng nhận xét chi tiết từ AI.", false, null, null, "Luyện nói & Chấm phát âm AI", "[\"/riki/speaking\",\"/speech\"]", 31 },
+                    { 14, "CREDIT_REQUIRED", "ai_services", "AI_WRITING", null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), "writing", "Viết câu và bài luận tiếng Nhật, nhận sửa lỗi ngữ pháp và chấm điểm từ AI.", false, null, null, "Luyện viết & Chấm bài luận AI", "[\"/riki/essay\",\"/sentence-studio\"]", 32 }
                 });
 
             migrationBuilder.InsertData(
@@ -4150,37 +4920,37 @@ namespace RikiPath.Infrastructure.Migrations
 
             migrationBuilder.InsertData(
                 table: "Kanjis",
-                columns: new[] { "Id", "AudioUrl", "Character", "CreatedBy", "CreatedDate", "ImageUrl", "IsDeleted", "KunYomi", "Meaning", "ModifiedBy", "ModifiedDate", "OnYomi", "SinoVietnamese", "StrokeCount", "StrokeOrderImageUrl", "UserAccountId" },
+                columns: new[] { "Id", "AudioUrl", "Character", "CreatedBy", "CreatedDate", "ImageUrl", "IsDeleted", "KunYomi", "Meaning", "ModifiedBy", "ModifiedDate", "OnYomi", "SinoVietnamese", "Status", "StrokeCount", "StrokeOrderImageUrl", "UnpublishedAtUtc", "UnpublishedReason", "UserAccountId", "Version" },
                 values: new object[,]
                 {
-                    { 910001, null, "日", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "ひ、か", "Mặt trời; ngày", null, null, "ニチ、ジツ", "Nhật", 4, null, null },
-                    { 910002, null, "月", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "つき", "Mặt trăng; tháng", null, null, "ゲツ、ガツ", "Nguyệt", 4, null, null },
-                    { 910003, null, "火", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "ひ、ほ", "Lửa", null, null, "カ", "Hỏa", 4, null, null },
-                    { 910004, null, "水", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "みず", "Nước", null, null, "スイ", "Thủy", 4, null, null },
-                    { 910005, null, "木", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "き、こ", "Cây; gỗ", null, null, "モク、ボク", "Mộc", 4, null, null },
-                    { 910006, null, "金", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "かね、かな", "Vàng; tiền", null, null, "キン、コン", "Kim", 8, null, null },
-                    { 910007, null, "土", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "つち", "Đất", null, null, "ド、ト", "Thổ", 3, null, null },
-                    { 910008, null, "山", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "やま", "Núi", null, null, "サン", "Sơn", 3, null, null },
-                    { 910009, null, "川", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "かわ", "Sông", null, null, "セン", "Xuyên", 3, null, null },
-                    { 910010, null, "人", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "ひと", "Người", null, null, "ジン、ニン", "Nhân", 2, null, null }
+                    { 910001, null, "日", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "ひ、か", "Mặt trời; ngày", null, null, "ニチ、ジツ", "Nhật", "Published", 4, null, null, null, null, 1 },
+                    { 910002, null, "月", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "つき", "Mặt trăng; tháng", null, null, "ゲツ、ガツ", "Nguyệt", "Published", 4, null, null, null, null, 1 },
+                    { 910003, null, "火", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "ひ、ほ", "Lửa", null, null, "カ", "Hỏa", "Published", 4, null, null, null, null, 1 },
+                    { 910004, null, "水", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "みず", "Nước", null, null, "スイ", "Thủy", "Published", 4, null, null, null, null, 1 },
+                    { 910005, null, "木", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "き、こ", "Cây; gỗ", null, null, "モク、ボク", "Mộc", "Published", 4, null, null, null, null, 1 },
+                    { 910006, null, "金", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "かね、かな", "Vàng; tiền", null, null, "キン、コン", "Kim", "Published", 8, null, null, null, null, 1 },
+                    { 910007, null, "土", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "つち", "Đất", null, null, "ド、ト", "Thổ", "Published", 3, null, null, null, null, 1 },
+                    { 910008, null, "山", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "やま", "Núi", null, null, "サン", "Sơn", "Published", 3, null, null, null, null, 1 },
+                    { 910009, null, "川", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "かわ", "Sông", null, null, "セン", "Xuyên", "Published", 3, null, null, null, null, 1 },
+                    { 910010, null, "人", null, new DateTime(2026, 10, 3, 0, 0, 0, 0, DateTimeKind.Utc), null, false, "ひと", "Người", null, null, "ジン、ニン", "Nhân", "Published", 2, null, null, null, null, 1 }
                 });
 
             migrationBuilder.InsertData(
                 table: "LanguageSkills",
-                columns: new[] { "Id", "CreatedBy", "CreatedDate", "Description", "IsDeleted", "ModifiedBy", "ModifiedDate", "Name" },
+                columns: new[] { "Id", "Code", "CreatedBy", "CreatedDate", "Description", "IsDeleted", "ModifiedBy", "ModifiedDate", "Name" },
                 values: new object[,]
                 {
-                    { 1, null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese vocabulary learning skill.", false, null, null, "Vocabulary" },
-                    { 2, null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese kanji learning skill.", false, null, null, "Kanji" },
-                    { 3, null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese grammar learning skill.", false, null, null, "Grammar" },
-                    { 4, null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese listening comprehension skill.", false, null, null, "Listening" },
-                    { 5, null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese reading comprehension skill.", false, null, null, "Reading" }
+                    { 1, "VOCABULARY", null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese vocabulary learning skill.", false, null, null, "Vocabulary" },
+                    { 2, "KANJI", null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese kanji learning skill.", false, null, null, "Kanji" },
+                    { 3, "GRAMMAR", null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese grammar learning skill.", false, null, null, "Grammar" },
+                    { 4, "LISTENING", null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese listening comprehension skill.", false, null, null, "Listening" },
+                    { 5, "READING", null, new DateTime(2026, 9, 29, 0, 0, 0, 0, DateTimeKind.Utc), "Japanese reading comprehension skill.", false, null, null, "Reading" }
                 });
 
             migrationBuilder.InsertData(
                 table: "MentorGroupPolicies",
-                columns: new[] { "Id", "AllowedSessionsPerWeekCsv", "CancellationLeadHours", "CheckoutHoldMinutes", "CourseDurationWeeks", "CreatedAtUtc", "CreatedByAdminId", "DailySessionCap", "DefaultSessionsPerWeek", "EffectiveFromUtc", "EnrollmentCutoffMinutesBeforeFirstSession", "HomeworkDeadlineDays", "KpiReportingPeriodDays", "LearnerTransferEnabled", "MaxLearners", "MentorReplacementEnabled", "MentorReplacementLeadHours", "MinLearnersToStart", "PlacementAttemptLimit", "PublicationHorizonDays", "RecurringWeekdayPatternsJson", "RemediationCompletionThresholdPercent", "RemediationThresholdComparison", "RequireAdminRemediationReview", "RequireOfficialExamEvidence", "ReschedulingLeadHours", "RestMinutes", "SessionMinutes", "TransferAllowedAfterSourceStart", "Version", "WeeklySessionCap" },
-                values: new object[] { 1, "2,3,4", 24, 10, 10, new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, 4, 3, new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc), 0, 7, 30, true, 4, true, 24, 1, 2, 30, "[[1,3,5],[2,4,6]]", 90m, ">", true, true, 24, 15, 90, false, 1, 0 });
+                columns: new[] { "Id", "CancellationLeadHours", "CheckoutHoldMinutes", "CreatedAtUtc", "CreatedByAdminId", "DeletedAtUtc", "DeletedByAdminId", "EffectiveFromUtc", "HomeworkDeadlineDays", "IsActive", "IsArchivedRevision", "IsDeleted", "KpiReportingPeriodDays", "LastAppliedAtUtc", "LastAppliedByAdminId", "LearnerTransferEnabled", "MaxLearners", "MentorReplacementEnabled", "MentorReplacementLeadHours", "MinimumPreparationDays", "MinimumPublishedEnrollmentDays", "PlacementAttemptLimit", "RemediationCompletionThresholdPercent", "RemediationThresholdComparison", "RequireAdminRemediationReview", "RequireOfficialExamEvidence", "ReschedulingLeadHours", "RestMinutes", "Revision", "SessionMinutes", "TransferAllowedAfterSourceStart", "TuitionPerSessionN2", "TuitionPerSessionN3", "TuitionPerSessionN4", "TuitionPerSessionN5", "UpdatedAtUtc", "UpdatedByAdminId", "Version" },
+                values: new object[] { 1, 24, 10, new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, null, null, new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc), 7, true, false, false, 30, new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc), null, true, 4, true, 24, 1, 7, 2, 90m, ">", true, true, 24, 15, 1, 90, false, 110000m, 90000m, 75000m, 60000m, null, null, 1 });
 
             migrationBuilder.InsertData(
                 table: "SubscriptionPlans",
@@ -4199,6 +4969,22 @@ namespace RikiPath.Infrastructure.Migrations
                 table: "SubscriptionPlans",
                 columns: new[] { "Id", "AiGradingQuota", "CertificateLevelId", "CreatedBy", "CreatedDate", "Description", "DurationDays", "IsActive", "IsDeleted", "IsPopular", "IsTrial", "MeetingSessionCount", "ModifiedBy", "ModifiedDate", "Name", "PlanCategory", "Price", "Revision", "SortOrder" },
                 values: new object[] { 7, 0, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Utc), "Gói demo gồm 12 buổi ôn luyện 1-1 với Mentor, thời hạn 90 ngày. Dữ liệu thanh toán demo được seed để kiểm thử đặt lịch trên frontend.", 90, true, false, false, false, 12, null, null, "Meeting 1-1 với Mentor - 12 buổi", "mentor_legacy", 1000m, 1, 7 });
+
+            migrationBuilder.InsertData(
+                table: "SubscriptionPlans",
+                columns: new[] { "Id", "AiGradingQuota", "CertificateLevelId", "CreatedBy", "CreatedDate", "Description", "DurationDays", "IsActive", "IsDeleted", "IsPopular", "IsTrial", "ModifiedBy", "ModifiedDate", "Name", "PlanCategory", "Price", "Revision", "SortOrder" },
+                values: new object[,]
+                {
+                    { 8101, 1, null, null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), "Một lượt luyện nói và chấm phát âm tiếng Nhật bằng AI.", 0, true, false, false, false, null, null, "Luyện nói AI - 1 lượt", "speaking", 1000m, 1, 10 },
+                    { 8102, 1, null, null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), "Một lượt chấm bài viết tiếng Nhật bằng AI.", 0, true, false, false, false, null, null, "Luyện viết AI - 1 lượt", "writing", 1000m, 1, 11 },
+                    { 8103, 1, null, null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), "Một lượt giải thích chi tiết đáp án đề thi thử bằng AI.", 0, true, false, false, false, null, null, "Giải thích đáp án AI - 1 lượt", "ai_grading", 1000m, 1, 12 },
+                    { 8104, 1, null, null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), "Một lượt tạo lộ trình học cá nhân hóa bằng AI.", 0, true, false, false, false, null, null, "Lộ trình học AI - 1 lượt", "learning_path", 1000m, 1, 13 }
+                });
+
+            migrationBuilder.InsertData(
+                table: "SubscriptionPlans",
+                columns: new[] { "Id", "AiGradingQuota", "CertificateLevelId", "CreatedBy", "CreatedDate", "Description", "DurationDays", "IsActive", "IsDeleted", "IsPopular", "IsTrial", "MeetingSessionCount", "ModifiedBy", "ModifiedDate", "Name", "PlanCategory", "Price", "Revision", "SortOrder" },
+                values: new object[] { 8105, 0, null, null, new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc), "Một buổi ôn luyện với mentor.", 30, true, false, false, false, 1, null, null, "Mentor - 1 buổi", "mentor_legacy", 1000m, 1, 14 });
 
             migrationBuilder.InsertData(
                 table: "Users",
@@ -4269,19 +5055,25 @@ namespace RikiPath.Infrastructure.Migrations
                     { 6, 4 },
                     { 6, 5 },
                     { 6, 6 },
+                    { 6, 8103 },
                     { 7, 7 },
-                    { 8, 7 }
+                    { 7, 8105 },
+                    { 8, 7 },
+                    { 8, 8105 },
+                    { 12, 8104 },
+                    { 13, 8101 },
+                    { 14, 8102 }
                 });
 
             migrationBuilder.InsertData(
                 table: "MentorAvailabilities",
-                columns: new[] { "Id", "AdminName", "AttendanceTrackingEnabled", "BookedCount", "CancelReason", "CancelRejectedAt", "CancelRejectionReason", "CancelRequestedAt", "ChangeRequestReason", "ChangeRequestedAt", "ChangeResolution", "CreatedBy", "CreatedDate", "EndTime", "GenerationKey", "GroupPolicyId", "IsApproved", "IsDeleted", "LocalBusinessDate", "MaxLearners", "MentorId", "MentorScheduleRuleId", "MentorWeeklyAvailabilityId", "ModifiedBy", "ModifiedDate", "PolicyVersion", "PublishedAt", "RejectedAt", "RejectionReason", "RestMinutesSnapshot", "RoomId", "SessionMinutesSnapshot", "StartTime" },
+                columns: new[] { "Id", "AdminName", "AttendanceTrackingEnabled", "BookedCount", "CancelReason", "CancelRejectedAt", "CancelRejectionReason", "CancelRequestedAt", "ChangeRequestReason", "ChangeRequestedAt", "ChangeResolution", "CreatedBy", "CreatedDate", "EndTime", "GenerationKey", "GroupPolicyId", "IsApproved", "IsDeleted", "LocalBusinessDate", "MaxLearners", "MentorId", "MentorScheduleRuleId", "MentorWeeklyAvailabilityId", "ModifiedBy", "ModifiedDate", "PolicyVersion", "PublishedAt", "RejectedAt", "RejectionReason", "RestMinutesSnapshot", "RoomId", "SessionMinutesSnapshot", "StartTime", "TeachingProposalId" },
                 values: new object[,]
                 {
-                    { 990001, "Seed Demo", true, 1, null, null, null, null, null, null, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 2, 10, 0, 0, 0, DateTimeKind.Unspecified), null, null, true, false, null, 4, 900002, null, null, null, null, null, null, null, null, null, new Guid("a1000000-0000-0000-0000-000000990001"), null, new DateTime(2026, 10, 2, 9, 0, 0, 0, DateTimeKind.Unspecified) },
-                    { 990002, "Seed Demo", true, 0, null, null, null, null, null, null, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 3, 14, 0, 0, 0, DateTimeKind.Unspecified), null, null, true, false, null, 4, 900002, null, null, null, null, null, null, null, null, null, new Guid("a1000000-0000-0000-0000-000000990002"), null, new DateTime(2026, 10, 3, 13, 0, 0, 0, DateTimeKind.Unspecified) },
-                    { 990003, "Seed Demo", true, 0, null, null, null, null, null, null, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 4, 10, 0, 0, 0, DateTimeKind.Unspecified), null, null, true, false, null, 4, 900003, null, null, null, null, null, null, null, null, null, new Guid("a1000000-0000-0000-0000-000000990003"), null, new DateTime(2026, 10, 4, 9, 0, 0, 0, DateTimeKind.Unspecified) },
-                    { 990004, "Seed Demo", true, 0, null, null, null, null, null, null, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 5, 14, 0, 0, 0, DateTimeKind.Unspecified), null, null, true, false, null, 4, 900003, null, null, null, null, null, null, null, null, null, new Guid("a1000000-0000-0000-0000-000000990004"), null, new DateTime(2026, 10, 5, 13, 0, 0, 0, DateTimeKind.Unspecified) }
+                    { 990001, "Seed Demo", true, 1, null, null, null, null, null, null, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 2, 10, 0, 0, 0, DateTimeKind.Unspecified), null, null, true, false, null, 4, 900002, null, null, null, null, null, null, null, null, null, new Guid("a1000000-0000-0000-0000-000000990001"), null, new DateTime(2026, 10, 2, 9, 0, 0, 0, DateTimeKind.Unspecified), null },
+                    { 990002, "Seed Demo", true, 0, null, null, null, null, null, null, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 3, 14, 0, 0, 0, DateTimeKind.Unspecified), null, null, true, false, null, 4, 900002, null, null, null, null, null, null, null, null, null, new Guid("a1000000-0000-0000-0000-000000990002"), null, new DateTime(2026, 10, 3, 13, 0, 0, 0, DateTimeKind.Unspecified), null },
+                    { 990003, "Seed Demo", true, 0, null, null, null, null, null, null, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 4, 10, 0, 0, 0, DateTimeKind.Unspecified), null, null, true, false, null, 4, 900003, null, null, null, null, null, null, null, null, null, new Guid("a1000000-0000-0000-0000-000000990003"), null, new DateTime(2026, 10, 4, 9, 0, 0, 0, DateTimeKind.Unspecified), null },
+                    { 990004, "Seed Demo", true, 0, null, null, null, null, null, null, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 5, 14, 0, 0, 0, DateTimeKind.Unspecified), null, null, true, false, null, 4, 900003, null, null, null, null, null, null, null, null, null, new Guid("a1000000-0000-0000-0000-000000990004"), null, new DateTime(2026, 10, 5, 13, 0, 0, 0, DateTimeKind.Unspecified), null }
                 });
 
             migrationBuilder.InsertData(
@@ -4295,13 +5087,26 @@ namespace RikiPath.Infrastructure.Migrations
 
             migrationBuilder.InsertData(
                 table: "UserSubscriptions",
+                columns: new[] { "Id", "AiGradingQuota", "AiGradingUsedCount", "AmountPaid", "CertificateLevelId", "CreatedBy", "CreatedDate", "DurationDaysSnapshot", "EndDate", "IsDeleted", "MeetingSessionsIncluded", "MentorId", "MentorPracticeOutcomeJson", "MentorReviewCompletedAt", "MentorReviewPlan", "MentorReviewSessionAt", "ModifiedBy", "ModifiedDate", "PaymentExpiresAt", "PaymentStatus", "PaymentTransactionId", "PendingMentorAvailabilityId", "PendingMentorQuestion", "PlanCategorySnapshot", "PlanNameSnapshot", "PlanRevisionSnapshot", "PurchasedAt", "StartDate", "SubscriptionPlanId", "UserId" },
+                values: new object[] { 990001, 0, 0, 459000m, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 90, new DateTime(2099, 12, 31, 23, 59, 59, 0, DateTimeKind.Unspecified), false, 12, null, null, null, null, null, null, null, null, "Paid", "DEMO-MENTOR-12-SESSIONS", null, null, "mentor_legacy", "Meeting 1-1 với Mentor - 12 buổi", 1, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 7, 900006 });
+
+            migrationBuilder.InsertData(
+                table: "UserSubscriptions",
                 columns: new[] { "Id", "AiGradingQuota", "AiGradingUsedCount", "AmountPaid", "CertificateLevelId", "CreatedBy", "CreatedDate", "DurationDaysSnapshot", "EndDate", "IsDeleted", "MeetingSessionsIncluded", "MeetingSessionsUsed", "MentorId", "MentorPracticeOutcomeJson", "MentorReviewCompletedAt", "MentorReviewPlan", "MentorReviewSessionAt", "ModifiedBy", "ModifiedDate", "PaymentExpiresAt", "PaymentStatus", "PaymentTransactionId", "PendingMentorAvailabilityId", "PendingMentorQuestion", "PlanCategorySnapshot", "PlanNameSnapshot", "PlanRevisionSnapshot", "PurchasedAt", "StartDate", "SubscriptionPlanId", "UserId" },
                 values: new object[,]
                 {
-                    { 990001, 0, 0, 459000m, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), null, new DateTime(2026, 12, 30, 23, 59, 59, 0, DateTimeKind.Unspecified), false, 12, 1, null, null, null, null, null, null, null, null, "Paid", "DEMO-MENTOR-12-SESSIONS", null, null, null, null, null, new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 7, 900006 },
                     { 990002, 0, 0, 459000m, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), null, new DateTime(2026, 12, 30, 23, 59, 59, 0, DateTimeKind.Unspecified), false, 12, 1, null, null, null, null, null, null, null, null, "Paid", "DEMO-MENTOR-12-SESSIONS-2", null, null, null, null, null, new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 7, 900007 },
                     { 990003, 0, 0, 459000m, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), null, new DateTime(2026, 12, 30, 23, 59, 59, 0, DateTimeKind.Unspecified), false, 12, 1, null, null, null, null, null, null, null, null, "Paid", "DEMO-MENTOR-12-SESSIONS-3", null, null, null, null, null, new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 7, 900008 },
                     { 990004, 0, 0, 459000m, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), null, new DateTime(2026, 12, 30, 23, 59, 59, 0, DateTimeKind.Unspecified), false, 12, 1, null, null, null, null, null, null, null, null, "Paid", "DEMO-MENTOR-12-SESSIONS-4", null, null, null, null, null, new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 7, 900009 }
+                });
+
+            migrationBuilder.InsertData(
+                table: "UserSubscriptions",
+                columns: new[] { "Id", "AiGradingQuota", "AiGradingUsedCount", "AmountPaid", "CertificateLevelId", "CreatedBy", "CreatedDate", "DurationDaysSnapshot", "EndDate", "IsDeleted", "MentorId", "MentorPracticeOutcomeJson", "MentorReviewCompletedAt", "MentorReviewPlan", "MentorReviewSessionAt", "ModifiedBy", "ModifiedDate", "PaymentExpiresAt", "PaymentStatus", "PaymentTransactionId", "PendingMentorAvailabilityId", "PendingMentorQuestion", "PlanCategorySnapshot", "PlanNameSnapshot", "PlanRevisionSnapshot", "PurchasedAt", "StartDate", "SubscriptionPlanId", "UserId" },
+                values: new object[,]
+                {
+                    { 990005, 15, 0, 3000m, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 90, new DateTime(2099, 12, 31, 23, 59, 59, 0, DateTimeKind.Unspecified), false, null, null, null, null, null, null, null, null, "Paid", "DEMO-FULL-ACCESS-SELF-STUDY", null, null, "self_study", "Tự học tiếng Nhật - 3 tháng", 1, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 6, 900006 },
+                    { 990006, 1, 0, 1000m, null, null, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), 0, null, false, null, null, null, null, null, null, null, null, "Paid", "DEMO-FULL-ACCESS-LEARNING-PATH", null, null, "learning_path", "Mua 1 lượt AI đề xuất lộ trình", 1, new DateTime(2026, 10, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), null, 8104, 900006 }
                 });
 
             migrationBuilder.InsertData(
@@ -4309,13 +5114,22 @@ namespace RikiPath.Infrastructure.Migrations
                 columns: new[] { "Id", "CertificationLevelId", "Code", "CreatedBy", "CreatedDate", "Description", "DurationMinutes", "IsDeleted", "MaxScore", "ModifiedBy", "ModifiedDate", "Name", "PassingScore", "SortOrder" },
                 values: new object[,]
                 {
-                    { 1, 1, "N5_VOCAB", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5285), "Phần thi kiểm tra chữ Hán, cách đọc và từ vựng cấp độ N5", null, false, 0, null, null, "Kiến thức ngôn ngữ (Từ vựng)", 0, 0 },
-                    { 2, 1, "N5_GRAMMAR_READING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5292), "Phần thi kiểm tra cấu trúc ngữ pháp và đọc hiểu đoạn văn ngắn cấp độ N5", null, false, 0, null, null, "Kiến thức ngôn ngữ (Ngữ pháp) & Đọc hiểu", 0, 0 },
-                    { 3, 1, "N5_LISTENING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5294), "Phần thi nghe hiểu tình huống giao tiếp hàng ngày cấp độ N5", null, false, 0, null, null, "Nghe hiểu", 0, 0 },
+                    { 1, 1, "N5_VOCAB", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5285), "Phần thi kiểm tra chữ Hán, cách đọc và từ vựng cấp độ N5", null, false, 0, null, null, "Kiến thức ngôn ngữ (Từ vựng)", 0, 1 },
+                    { 2, 1, "N5_GRAMMAR", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5292), "Phần thi kiểm tra cấu trúc ngữ pháp và sắp xếp câu cấp độ N5", null, false, 0, null, null, "Kiến thức ngôn ngữ (Ngữ pháp)", 0, 2 },
+                    { 3, 1, "N5_LISTENING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5294), "Phần thi nghe hiểu tình huống giao tiếp hàng ngày cấp độ N5", null, false, 0, null, null, "Nghe hiểu", 0, 4 },
                     { 4, 2, "N4_VOCAB", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5295), "Phần thi kiểm tra chữ Hán, cách đọc và từ vựng cấp độ N4", null, false, 0, null, null, "Kiến thức ngôn ngữ (Từ vựng)", 0, 0 },
                     { 5, 2, "N4_GRAMMAR", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5296), "Phần thi kiểm tra cấu trúc ngữ pháp và sắp xếp câu cấp độ N4", null, false, 0, null, null, "Kiến thức ngôn ngữ (Ngữ pháp)", 0, 0 },
                     { 6, 2, "N4_READING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5297), "Phần thi đọc hiểu văn bản, thông báo và biểu mẫu cấp độ N4", null, false, 0, null, null, "Đọc hiểu", 0, 0 },
-                    { 7, 2, "N4_LISTENING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5298), "Phần thi nghe hiểu hội thoại và tình huống thực tế cấp độ N4", null, false, 0, null, null, "Nghe hiểu", 0, 0 }
+                    { 7, 2, "N4_LISTENING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5298), "Phần thi nghe hiểu hội thoại và tình huống thực tế cấp độ N4", null, false, 0, null, null, "Nghe hiểu", 0, 0 },
+                    { 8, 3, "N3_VOCAB", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5300), "Phần thi kiểm tra chữ Hán, cách đọc và từ vựng cấp độ N3", null, false, 0, null, null, "Kiến thức ngôn ngữ (Từ vựng)", 0, 0 },
+                    { 9, 3, "N3_GRAMMAR", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5301), "Phần thi kiểm tra cấu trúc ngữ pháp và sắp xếp câu cấp độ N3", null, false, 0, null, null, "Kiến thức ngôn ngữ (Ngữ pháp)", 0, 0 },
+                    { 10, 3, "N3_READING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5302), "Phần thi đọc hiểu văn bản, thông báo và biểu mẫu cấp độ N3", null, false, 0, null, null, "Đọc hiểu", 0, 0 },
+                    { 11, 3, "N3_LISTENING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5303), "Phần thi nghe hiểu hội thoại và tình huống thực tế cấp độ N3", null, false, 0, null, null, "Nghe hiểu", 0, 0 },
+                    { 12, 4, "N2_VOCAB", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5304), "Phần thi kiểm tra chữ Hán, cách đọc và từ vựng cấp độ N2", null, false, 0, null, null, "Kiến thức ngôn ngữ (Từ vựng)", 0, 0 },
+                    { 13, 4, "N2_GRAMMAR", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5305), "Phần thi kiểm tra cấu trúc ngữ pháp và sắp xếp câu cấp độ N2", null, false, 0, null, null, "Kiến thức ngôn ngữ (Ngữ pháp)", 0, 0 },
+                    { 14, 4, "N2_READING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5306), "Phần thi đọc hiểu văn bản, thông báo và biểu mẫu cấp độ N2", null, false, 0, null, null, "Đọc hiểu", 0, 0 },
+                    { 15, 4, "N2_LISTENING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5307), "Phần thi nghe hiểu hội thoại và tình huống thực tế cấp độ N2", null, false, 0, null, null, "Nghe hiểu", 0, 0 },
+                    { 16, 1, "N5_READING", null, new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5308), "Phần thi đọc hiểu văn bản, thông báo và đoạn hội thoại ngắn cấp độ N5", null, false, 0, null, null, "Đọc hiểu", 0, 3 }
                 });
 
             migrationBuilder.InsertData(
@@ -4370,7 +5184,9 @@ namespace RikiPath.Infrastructure.Migrations
             migrationBuilder.CreateIndex(
                 name: "IX_CertificateSections_CertificationLevelId_Code",
                 table: "CertificateSections",
-                columns: new[] { "CertificationLevelId", "Code" });
+                columns: new[] { "CertificationLevelId", "Code" },
+                unique: true,
+                filter: "\"IsDeleted\" = false");
 
             migrationBuilder.CreateIndex(
                 name: "IX_CertificateTypes_Name",
@@ -4567,6 +5383,13 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "SubmittedByUserId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_ContentApprovalRequests_SubmittedByUserId_IdempotencyKey",
+                table: "ContentApprovalRequests",
+                columns: new[] { "SubmittedByUserId", "IdempotencyKey" },
+                unique: true,
+                filter: "\"IdempotencyKey\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_ContentAudioTranscriptions_AudioUrlHash",
                 table: "ContentAudioTranscriptions",
                 column: "AudioUrlHash",
@@ -4581,6 +5404,18 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "IX_ContentAudioTranscriptions_Status_NextAttemptAtUtc_LeaseExp~",
                 table: "ContentAudioTranscriptions",
                 columns: new[] { "Status", "NextAttemptAtUtc", "LeaseExpiresAtUtc" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ContentBankItems_EntityType_TargetEntityId",
+                table: "ContentBankItems",
+                columns: new[] { "EntityType", "TargetEntityId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ContentBankItems_OwnerUserId_EntityType_NaturalKey",
+                table: "ContentBankItems",
+                columns: new[] { "OwnerUserId", "EntityType", "NaturalKey" },
+                unique: true,
+                filter: "\"IsDeleted\" = false");
 
             migrationBuilder.CreateIndex(
                 name: "IX_ContentLevelMappings_CertificationLevelId_GrammarPatternId",
@@ -4619,6 +5454,21 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "VocabularyId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_ContentPassages_ContentFingerprint",
+                table: "ContentPassages",
+                column: "ContentFingerprint");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ContentPassages_MockTestSectionId",
+                table: "ContentPassages",
+                column: "MockTestSectionId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ContentPassages_PassageIdentity",
+                table: "ContentPassages",
+                column: "PassageIdentity");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_CourseAuditEntries_CourseId",
                 table: "CourseAuditEntries",
                 column: "CourseId");
@@ -4643,6 +5493,12 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "UserId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_Features_Code",
+                table: "Features",
+                column: "Code",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "IX_FeatureSubscriptionPlan_SubscriptionPlansId",
                 table: "FeatureSubscriptionPlan",
                 column: "SubscriptionPlansId");
@@ -4658,6 +5514,11 @@ namespace RikiPath.Infrastructure.Migrations
                 table: "GradingResults",
                 column: "PracticeSubmissionId",
                 unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_GrammarPatterns_Status",
+                table: "GrammarPatterns",
+                column: "Status");
 
             migrationBuilder.CreateIndex(
                 name: "IX_GrammarPatterns_Title",
@@ -4770,9 +5631,21 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "Character");
 
             migrationBuilder.CreateIndex(
+                name: "IX_Kanjis_Status",
+                table: "Kanjis",
+                column: "Status");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Kanjis_UserAccountId",
                 table: "Kanjis",
                 column: "UserAccountId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LanguageSkills_Code",
+                table: "LanguageSkills",
+                column: "Code",
+                unique: true,
+                filter: "\"Code\" IS NOT NULL");
 
             migrationBuilder.CreateIndex(
                 name: "IX_LanguageSkills_Name",
@@ -4797,9 +5670,44 @@ namespace RikiPath.Infrastructure.Migrations
                 columns: new[] { "UpdatedAtUtc", "Id" });
 
             migrationBuilder.CreateIndex(
+                name: "IX_LearnerHighlights_LinkedNoteEntryId",
+                table: "LearnerHighlights",
+                column: "LinkedNoteEntryId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerHighlights_LinkedReviewCardId",
+                table: "LearnerHighlights",
+                column: "LinkedReviewCardId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerHighlights_UserId_CreatedDate",
+                table: "LearnerHighlights",
+                columns: new[] { "UserId", "CreatedDate" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerHighlights_UserId_TargetKey",
+                table: "LearnerHighlights",
+                columns: new[] { "UserId", "TargetKey" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerHighlights_UserId_TargetType_TargetId",
+                table: "LearnerHighlights",
+                columns: new[] { "UserId", "TargetType", "TargetId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerNoteEntries_GrammarPatternId",
+                table: "LearnerNoteEntries",
+                column: "GrammarPatternId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_LearnerNoteEntries_KanjiEntryId",
                 table: "LearnerNoteEntries",
                 column: "KanjiEntryId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerNoteEntries_NotebookPageId_IsDeleted_SortOrder",
+                table: "LearnerNoteEntries",
+                columns: new[] { "NotebookPageId", "IsDeleted", "SortOrder" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_LearnerNoteEntries_VocabularyEntryId",
@@ -4807,9 +5715,26 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "VocabularyEntryId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_LearnerNoteEntries_VocabularyListId",
+                name: "IX_LearnerNoteEntries_VocabularyListId_IsDeleted",
                 table: "LearnerNoteEntries",
-                column: "VocabularyListId");
+                columns: new[] { "VocabularyListId", "IsDeleted" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerNotes_FolderId",
+                table: "LearnerNotes",
+                column: "FolderId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerNotes_UserId_FolderId_IsDeleted_SortOrder",
+                table: "LearnerNotes",
+                columns: new[] { "UserId", "FolderId", "IsDeleted", "SortOrder" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_LearnerNotes_UserId_IsDefault",
+                table: "LearnerNotes",
+                column: "UserId",
+                unique: true,
+                filter: "\"IsDeleted\" = false AND \"IsDefault\" = true");
 
             migrationBuilder.CreateIndex(
                 name: "IX_LearnerNotes_UserId_Name",
@@ -4859,9 +5784,19 @@ namespace RikiPath.Infrastructure.Migrations
                 columns: new[] { "CertificationLevelId", "SkillId" });
 
             migrationBuilder.CreateIndex(
+                name: "IX_Lessons_PrerequisiteLessonId",
+                table: "Lessons",
+                column: "PrerequisiteLessonId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Lessons_SkillId",
                 table: "Lessons",
                 column: "SkillId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Lessons_Status",
+                table: "Lessons",
+                column: "Status");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Lessons_TopicId",
@@ -4974,6 +5909,12 @@ namespace RikiPath.Infrastructure.Migrations
                 table: "MentorAvailabilities",
                 column: "RoomId",
                 unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorAvailabilities_TeachingProposalId",
+                table: "MentorAvailabilities",
+                column: "TeachingProposalId",
+                filter: "\"TeachingProposalId\" IS NOT NULL");
 
             migrationBuilder.CreateIndex(
                 name: "IX_MentorBankAccounts_MentorUserId_AccountVersion",
@@ -5203,16 +6144,38 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "CreatedByAdminId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_MentorGroupPolicies_EffectiveFromUtc",
+                name: "IX_MentorGroupPolicies_DeletedByAdminId",
                 table: "MentorGroupPolicies",
-                column: "EffectiveFromUtc",
-                unique: true);
+                column: "DeletedByAdminId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_MentorGroupPolicies_Version",
+                name: "IX_MentorGroupPolicies_EffectiveFromUtc",
+                table: "MentorGroupPolicies",
+                column: "EffectiveFromUtc");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorGroupPolicies_LastAppliedByAdminId",
+                table: "MentorGroupPolicies",
+                column: "LastAppliedByAdminId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorGroupPolicies_LiveVersion",
                 table: "MentorGroupPolicies",
                 column: "Version",
-                unique: true);
+                unique: true,
+                filter: "\"IsArchivedRevision\" = FALSE");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorGroupPolicies_SingleActive",
+                table: "MentorGroupPolicies",
+                column: "IsActive",
+                unique: true,
+                filter: "\"IsActive\" = TRUE");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorGroupPolicies_UpdatedByAdminId",
+                table: "MentorGroupPolicies",
+                column: "UpdatedByAdminId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_MentorHourlyRates_ConfiguredByAdminId",
@@ -5381,6 +6344,55 @@ namespace RikiPath.Infrastructure.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposalEvents_ProposalId_CreatedAtUtc",
+                table: "MentorTeachingProposalEvents",
+                columns: new[] { "ProposalId", "CreatedAtUtc" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposals_CertificateLevelId",
+                table: "MentorTeachingProposals",
+                column: "CertificateLevelId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposals_CoursePlanId",
+                table: "MentorTeachingProposals",
+                column: "CoursePlanId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposals_GroupPolicyId",
+                table: "MentorTeachingProposals",
+                column: "GroupPolicyId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposals_MentorId_OpenEnrollmentIdempotencyKey",
+                table: "MentorTeachingProposals",
+                columns: new[] { "MentorId", "OpenEnrollmentIdempotencyKey" },
+                unique: true,
+                filter: "\"OpenEnrollmentIdempotencyKey\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposals_MentorId_Status_UpdatedAtUtc",
+                table: "MentorTeachingProposals",
+                columns: new[] { "MentorId", "Status", "UpdatedAtUtc" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposals_MentorId_SubmissionIdempotencyKey",
+                table: "MentorTeachingProposals",
+                columns: new[] { "MentorId", "SubmissionIdempotencyKey" },
+                unique: true,
+                filter: "\"SubmissionIdempotencyKey\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposals_ReviewedByAdminId",
+                table: "MentorTeachingProposals",
+                column: "ReviewedByAdminId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MentorTeachingProposals_Status_SubmittedAtUtc",
+                table: "MentorTeachingProposals",
+                columns: new[] { "Status", "SubmittedAtUtc" });
+
+            migrationBuilder.CreateIndex(
                 name: "IX_MentorTeachingQualifications_CertificateLevelId",
                 table: "MentorTeachingQualifications",
                 column: "CertificateLevelId");
@@ -5410,9 +6422,24 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "PracticeQuestionId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_MockQuestions_PracticeTestSectionId",
+                name: "IX_MockQuestions_ContentFingerprint",
                 table: "MockQuestions",
-                column: "PracticeTestSectionId");
+                column: "ContentFingerprint");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MockQuestions_PassageId",
+                table: "MockQuestions",
+                column: "PassageId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MockQuestions_PracticeTestSectionId_IsArchivedVersion",
+                table: "MockQuestions",
+                columns: new[] { "PracticeTestSectionId", "IsArchivedVersion" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MockQuestions_QuestionIdentity",
+                table: "MockQuestions",
+                column: "QuestionIdentity");
 
             migrationBuilder.CreateIndex(
                 name: "IX_MockTestAnswers_PracticeQuestionId",
@@ -5489,6 +6516,42 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "SkillId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_NotebookFolders_UserId_IsDefault",
+                table: "NotebookFolders",
+                column: "UserId",
+                unique: true,
+                filter: "\"IsDeleted\" = false AND \"IsDefault\" = true");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_NotebookFolders_UserId_IsDeleted_SortOrder",
+                table: "NotebookFolders",
+                columns: new[] { "UserId", "IsDeleted", "SortOrder" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_NotebookFolders_UserId_NormalizedName",
+                table: "NotebookFolders",
+                columns: new[] { "UserId", "NormalizedName" },
+                unique: true,
+                filter: "\"IsDeleted\" = false");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_NotebookPages_LearnerNoteId_IsDeleted_SortOrder",
+                table: "NotebookPages",
+                columns: new[] { "LearnerNoteId", "IsDeleted", "SortOrder" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_NotebookPages_UserId_IsDefault",
+                table: "NotebookPages",
+                column: "UserId",
+                unique: true,
+                filter: "\"IsDeleted\" = false AND \"IsDefault\" = true");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_NotebookPages_UserId_IsDeleted_IsFavorite",
+                table: "NotebookPages",
+                columns: new[] { "UserId", "IsDeleted", "IsFavorite" });
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Notes_MentorBookingId",
                 table: "Notes",
                 column: "MentorBookingId",
@@ -5539,6 +6602,11 @@ namespace RikiPath.Infrastructure.Migrations
                 columns: new[] { "UserId", "PracticeExerciseId", "StartedAt" });
 
             migrationBuilder.CreateIndex(
+                name: "IX_PracticeExercises_CertificateLevelId",
+                table: "PracticeExercises",
+                column: "CertificateLevelId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_PracticeExercises_LanguageSkillId",
                 table: "PracticeExercises",
                 column: "LanguageSkillId");
@@ -5547,6 +6615,21 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "IX_PracticeExercises_LessonId_LanguageSkillId",
                 table: "PracticeExercises",
                 columns: new[] { "LessonId", "LanguageSkillId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_PracticeExercises_Scope_CertificateLevelId",
+                table: "PracticeExercises",
+                columns: new[] { "Scope", "CertificateLevelId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_PracticeExercises_Scope_TopicId",
+                table: "PracticeExercises",
+                columns: new[] { "Scope", "TopicId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_PracticeExercises_TopicId",
+                table: "PracticeExercises",
+                column: "TopicId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_PracticeQuestionOptions_PracticeQuestionId",
@@ -5597,10 +6680,28 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "KanjiEntryId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_ReviewCards_LessonId",
+                table: "ReviewCards",
+                column: "LessonId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ReviewCards_SrsCardTemplateId",
+                table: "ReviewCards",
+                column: "SrsCardTemplateId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ReviewCards_UserId_GrammarPointId_Mode",
+                table: "ReviewCards",
+                columns: new[] { "UserId", "GrammarPointId", "Mode" },
+                unique: true,
+                filter: "\"GrammarPointId\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_ReviewCards_UserId_KanjiEntryId_Mode",
                 table: "ReviewCards",
                 columns: new[] { "UserId", "KanjiEntryId", "Mode" },
-                unique: true);
+                unique: true,
+                filter: "\"KanjiEntryId\" IS NOT NULL");
 
             migrationBuilder.CreateIndex(
                 name: "IX_ReviewCards_UserId_NextReviewDate",
@@ -5608,14 +6709,111 @@ namespace RikiPath.Infrastructure.Migrations
                 columns: new[] { "UserId", "NextReviewDate" });
 
             migrationBuilder.CreateIndex(
+                name: "IX_ReviewCards_UserId_NormalizedContentKey_Mode",
+                table: "ReviewCards",
+                columns: new[] { "UserId", "NormalizedContentKey", "Mode" },
+                unique: true,
+                filter: "\"NormalizedContentKey\" <> '' AND \"IsDeleted\" = false");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ReviewCards_UserId_Status_LearningState_NextReviewDate",
+                table: "ReviewCards",
+                columns: new[] { "UserId", "Status", "LearningState", "NextReviewDate" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ReviewCards_UserId_VocabularyId_Mode",
+                table: "ReviewCards",
+                columns: new[] { "UserId", "VocabularyId", "Mode" },
+                unique: true,
+                filter: "\"VocabularyId\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ReviewCards_VocabularyId",
+                table: "ReviewCards",
+                column: "VocabularyId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_ReviewCards_VocabularyNoteEntryId",
                 table: "ReviewCards",
                 column: "VocabularyNoteEntryId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_ReviewHistories_ReviewItemId",
+                name: "IX_ReviewHistories_ReviewItemId_IdempotencyKey",
                 table: "ReviewHistories",
-                column: "ReviewItemId");
+                columns: new[] { "ReviewItemId", "IdempotencyKey" },
+                unique: true,
+                filter: "\"IdempotencyKey\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ReviewHistories_ReviewItemId_ReviewedAt",
+                table: "ReviewHistories",
+                columns: new[] { "ReviewItemId", "ReviewedAt" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ReviewHistories_SessionReference",
+                table: "ReviewHistories",
+                column: "SessionReference");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_CertificateLevelId",
+                table: "SrsCardTemplates",
+                column: "CertificateLevelId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_GrammarPatternId",
+                table: "SrsCardTemplates",
+                column: "GrammarPatternId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_KanjiId",
+                table: "SrsCardTemplates",
+                column: "KanjiId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_LessonId",
+                table: "SrsCardTemplates",
+                column: "LessonId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_NormalizedContentKey",
+                table: "SrsCardTemplates",
+                column: "NormalizedContentKey");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_ReviewedByAdminId",
+                table: "SrsCardTemplates",
+                column: "ReviewedByAdminId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_Status_JlptLevel_CardType",
+                table: "SrsCardTemplates",
+                columns: new[] { "Status", "JlptLevel", "CardType" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_SubmittedByUserId_Status",
+                table: "SrsCardTemplates",
+                columns: new[] { "SubmittedByUserId", "Status" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsCardTemplates_VocabularyId",
+                table: "SrsCardTemplates",
+                column: "VocabularyId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsReviewSessions_SessionKey",
+                table: "SrsReviewSessions",
+                column: "SessionKey",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsReviewSessions_UserId_SessionKind_Status_LastActivityAtU~",
+                table: "SrsReviewSessions",
+                columns: new[] { "UserId", "SessionKind", "Status", "LastActivityAtUtc" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SrsReviewSessions_UserId_Status_LastActivityAtUtc",
+                table: "SrsReviewSessions",
+                columns: new[] { "UserId", "Status", "LastActivityAtUtc" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_StudyCohortMentorAssignments_AssignedById",
@@ -5662,6 +6860,13 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "IX_StudyCohorts_PlanId",
                 table: "StudyCohorts",
                 column: "PlanId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StudyCohorts_SourceProposalId",
+                table: "StudyCohorts",
+                column: "SourceProposalId",
+                unique: true,
+                filter: "\"SourceProposalId\" IS NOT NULL");
 
             migrationBuilder.CreateIndex(
                 name: "IX_StudyCohortSessions_AvailabilityId",
@@ -5760,6 +6965,11 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "CertificateLevelId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_Topics_CertificateLevelId_SortOrder",
+                table: "Topics",
+                columns: new[] { "CertificateLevelId", "SortOrder" });
+
+            migrationBuilder.CreateIndex(
                 name: "IX_UserDeviceTokens_FcmToken",
                 table: "UserDeviceTokens",
                 column: "FcmToken");
@@ -5807,6 +7017,17 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "TargetCertificationLevelId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_UserSrsPreferences_DailyReminderEnabled_LastReminderSentLoc~",
+                table: "UserSrsPreferences",
+                columns: new[] { "DailyReminderEnabled", "LastReminderSentLocalDate" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_UserSrsPreferences_UserId",
+                table: "UserSrsPreferences",
+                column: "UserId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "IX_UserSubscriptions_CertificateLevelId",
                 table: "UserSubscriptions",
                 column: "CertificateLevelId");
@@ -5830,6 +7051,11 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "IX_UserSubscriptions_UserId_PaymentStatus_EndDate",
                 table: "UserSubscriptions",
                 columns: new[] { "UserId", "PaymentStatus", "EndDate" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Vocabularies_Status",
+                table: "Vocabularies",
+                column: "Status");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Vocabularies_UserAccountId",
@@ -5876,6 +7102,9 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "ContentAudioTranscriptions");
 
             migrationBuilder.DropTable(
+                name: "ContentBankItems");
+
+            migrationBuilder.DropTable(
                 name: "ContentLevelMappings");
 
             migrationBuilder.DropTable(
@@ -5916,6 +7145,9 @@ namespace RikiPath.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "LearnerFeedback");
+
+            migrationBuilder.DropTable(
+                name: "LearnerHighlights");
 
             migrationBuilder.DropTable(
                 name: "LearnerPracticeAnswers");
@@ -5984,6 +7216,9 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "MentorReviews");
 
             migrationBuilder.DropTable(
+                name: "MentorTeachingProposalEvents");
+
+            migrationBuilder.DropTable(
                 name: "MentorTeachingQualifications");
 
             migrationBuilder.DropTable(
@@ -6005,6 +7240,9 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "ReviewHistories");
 
             migrationBuilder.DropTable(
+                name: "SrsReviewSessions");
+
+            migrationBuilder.DropTable(
                 name: "StudyCohortMentorAssignments");
 
             migrationBuilder.DropTable(
@@ -6015,6 +7253,9 @@ namespace RikiPath.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "UserDeviceTokens");
+
+            migrationBuilder.DropTable(
+                name: "UserSrsPreferences");
 
             migrationBuilder.DropTable(
                 name: "CohortComplaints");
@@ -6089,10 +7330,10 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "MockQuestions");
 
             migrationBuilder.DropTable(
-                name: "GrammarPatterns");
+                name: "LearnerNoteEntries");
 
             migrationBuilder.DropTable(
-                name: "LearnerNoteEntries");
+                name: "SrsCardTemplates");
 
             migrationBuilder.DropTable(
                 name: "StudyCourses");
@@ -6104,13 +7345,16 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "MentorBookings");
 
             migrationBuilder.DropTable(
-                name: "MockTestSections");
+                name: "ContentPassages");
+
+            migrationBuilder.DropTable(
+                name: "NotebookPages");
+
+            migrationBuilder.DropTable(
+                name: "GrammarPatterns");
 
             migrationBuilder.DropTable(
                 name: "Kanjis");
-
-            migrationBuilder.DropTable(
-                name: "LearnerNotes");
 
             migrationBuilder.DropTable(
                 name: "Vocabularies");
@@ -6125,16 +7369,10 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "MentorCreditGrants");
 
             migrationBuilder.DropTable(
-                name: "CertificateSections");
+                name: "MockTestSections");
 
             migrationBuilder.DropTable(
-                name: "MockTests");
-
-            migrationBuilder.DropTable(
-                name: "StudyCoursePlans");
-
-            migrationBuilder.DropTable(
-                name: "LanguageSkills");
+                name: "LearnerNotes");
 
             migrationBuilder.DropTable(
                 name: "Topics");
@@ -6143,22 +7381,40 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "UserSubscriptions");
 
             migrationBuilder.DropTable(
+                name: "CertificateSections");
+
+            migrationBuilder.DropTable(
+                name: "LanguageSkills");
+
+            migrationBuilder.DropTable(
+                name: "MockTests");
+
+            migrationBuilder.DropTable(
+                name: "NotebookFolders");
+
+            migrationBuilder.DropTable(
                 name: "MentorAvailabilities");
 
             migrationBuilder.DropTable(
                 name: "SubscriptionPlans");
 
             migrationBuilder.DropTable(
-                name: "MentorGroupPolicies");
+                name: "MentorScheduleRules");
 
             migrationBuilder.DropTable(
-                name: "MentorScheduleRules");
+                name: "MentorTeachingProposals");
 
             migrationBuilder.DropTable(
                 name: "MentorWeeklyAvailabilities");
 
             migrationBuilder.DropTable(
                 name: "MentorSchedules");
+
+            migrationBuilder.DropTable(
+                name: "MentorGroupPolicies");
+
+            migrationBuilder.DropTable(
+                name: "StudyCoursePlans");
 
             migrationBuilder.DropTable(
                 name: "Users");

@@ -218,8 +218,8 @@ public sealed class ContentExportService(
 
         var bpWs = wb.AddWorksheet(isMixed ? "PracticeManifest" : "ExamBlueprint");
         string[] bpHeaders = isMixed
-            ? ["Title", "LevelCode", "ExamVersion", "Description", "IncludedSkills", "TimeLimitMinutes", "Source", "RightsStatus"]
-            : ["Title", "LevelCode", "ExamVersion", "Description", "TotalTimeLimitMinutes", "PassingRule", "Source", "RightsStatus"];
+            ? ["Title", "LevelCode", "ExamVersion", "Description", "IncludedSkills", "TimeLimitMinutes", "Source"]
+            : ["Title", "LevelCode", "ExamVersion", "Description", "TotalTimeLimitMinutes", "PassingRule", "Source"];
         WriteHeader(bpWs, bpHeaders);
         bpWs.Cell(2, 1).Value = CanonicalQuestionValidator.SanitizeSpreadsheetCell(test.Title);
         bpWs.Cell(2, 2).Value = levelCode;
