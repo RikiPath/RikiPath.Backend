@@ -161,6 +161,9 @@ public sealed class StudyCohortSessionConfig : IEntityTypeConfiguration<StudyCoh
     public void Configure(EntityTypeBuilder<StudyCohortSession> b)
     {
         b.ToTable("StudyCohortSessions"); b.HasKey(x => x.Id);
+        b.Property(x => x.Status).HasMaxLength(20).IsConcurrencyToken();
+        b.Property(x => x.ActualStartedAtUtc).HasColumnType("timestamp with time zone");
+        b.Property(x => x.ActualEndedAtUtc).HasColumnType("timestamp with time zone");
         b.HasIndex(x => x.AvailabilityId).IsUnique();
         b.HasIndex(x => new { x.CohortId, x.Number }).IsUnique();
         b.HasOne(x => x.Availability).WithMany().HasForeignKey(x => x.AvailabilityId).OnDelete(DeleteBehavior.Restrict);

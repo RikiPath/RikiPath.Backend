@@ -177,4 +177,6 @@ public sealed record MentorLearnerSkillProfileResponse(
     List<PreCoursePracticeSkillResponse>? PreCoursePracticeSkills = null,
     InClassCompetencyResponse? InClassCompetency = null,
     CompetencyComparisonResponse? Comparison = null,
-    List<ParallelSelfStudySkillResponse>? ParallelSelfStudySkills = null);
+    List<ParallelSelfStudySkillResponse>? ParallelSelfStudySkills = null,
+    string? TargetJlptLevel = null,
+    DateTime? TargetExamDate = null);

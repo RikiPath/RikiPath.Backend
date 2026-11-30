@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.Common;
 using RikiPath.Application.IRepositories;
 using RikiPath.Domain.Entities;
 
@@ -16,9 +17,9 @@ namespace RikiPath.Infrastructure.Repositories
         public async Task<(List<Notification> Items, int TotalCount)> GetByUserAsync(
             int userId, bool unreadOnly, int page, int pageSize)
         {
-            var query = _context.Notifications
+            var query = NotificationVisibilityPolicy.Visible(_context.Notifications
                 .AsNoTracking()
-                .Where(n => n.UserId == userId);
+                .Where(n => n.UserId == userId));
 
             if (unreadOnly)
             {
@@ -37,11 +38,13 @@ namespace RikiPath.Infrastructure.Repositories
         }
 
         public async Task<int> CountUnreadAsync(int userId)
-            => await _context.Notifications.CountAsync(x => x.UserId == userId && !x.IsRead);
+            => await NotificationVisibilityPolicy.Visible(_context.Notifications)
+                .CountAsync(x => x.UserId == userId && !x.IsRead);
 
         public async Task MarkAllAsReadAsync(int userId, DateTime? asOfUtc = null)
         {
-            var query = _context.Notifications.Where(n => n.UserId == userId && !n.IsRead);
+            var query = NotificationVisibilityPolicy.Visible(_context.Notifications
+                .Where(n => n.UserId == userId && !n.IsRead));
             if (asOfUtc.HasValue)
             {
                 var cutoff = asOfUtc.Value;

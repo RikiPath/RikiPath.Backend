@@ -12,6 +12,7 @@ namespace RikiPath.WebApi.Hubs;
 [Authorize]
 public sealed class MentorMeetingHub(
     IMentorMeetingAccessService meetingAccessService,
+    IClassSessionLifecycleService classSessionLifecycle,
     IMeetingNoteService meetingNoteService,
     IMentorAttendanceService? attendanceService = null,
     ILogger<MentorMeetingHub>? logger = null) : Hub
@@ -58,9 +59,22 @@ public sealed class MentorMeetingHub(
             JoinedRooms[Context.ConnectionId] = me;
         }
 
+        var group = Group(roomId);
+        await Groups.AddToGroupAsync(Context.ConnectionId, group);
+
+        if (isMentor && meeting.CohortId is int cohortId && meeting.SessionId is int sessionId)
+        {
+            var started = await classSessionLifecycle.StartFromMeetingAsync(cohortId, sessionId, userId, Context.ConnectionAborted);
+            if (!started.IsSuccess)
+            {
+                await RemoveConnectionAsync(Context.ConnectionId);
+                throw new HubException(started.ErrorMessage ?? "Không thể bắt đầu buổi học hợp lệ.");
+            }
+        }
+
         if (isNewConnection) meetingAccessService.TrackChatParticipantJoined(roomId);
 
-        // 2. Ghi nhận điểm danh và trạng thái hiện diện qua AttendanceService
+        // Lịch sử tham gia phòng chỉ là thông tin; điểm danh nghiệp vụ vẫn do Mentor chốt riêng.
         MentorAttendanceResponse? attendanceRecord = null;
         if (attendanceService is not null)
         {
@@ -70,9 +84,6 @@ public sealed class MentorMeetingHub(
                 attendanceRecord = recordResult.Result;
             }
         }
-
-        var group = Group(roomId);
-        await Groups.AddToGroupAsync(Context.ConnectionId, group);
 
         var self = ToPeer(Context.ConnectionId, me);
 
@@ -168,7 +179,20 @@ public sealed class MentorMeetingHub(
             }
         }
 
-        return new JoinMeetingRoomResponse { Self = self, Participants = others };
+        return new JoinMeetingRoomResponse
+        {
+            Self = self,
+            Participants = others,
+            CohortId = meeting.CohortId,
+            SessionId = meeting.SessionId,
+            ClassName = meeting.CohortName,
+            SessionNumber = meeting.SessionNumber,
+            CompletedSessions = meeting.CompletedSessions,
+            TotalSessions = meeting.TotalSessions,
+            ReturnPath = meeting.CohortId is int cid
+                ? (isMentor ? $"/mentor-study-courses/{cid}/" : learner?.CourseId is int courseId ? $"/my-courses/{courseId}/" : "/my-courses/")
+                : null,
+        };
     }
 
     public async Task LeaveRoom(Guid roomId)
@@ -371,4 +395,7 @@ public sealed class MentorMeetingHub(
     }
 
     private static string Group(Guid roomId) => $"mentor-meeting:{roomId:N}";
+
+    /// <summary>SignalR group of a meeting room (used by the API to close a room after "Kết thúc buổi học").</summary>
+    public static string GroupName(Guid roomId) => Group(roomId);
 }

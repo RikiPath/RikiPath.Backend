@@ -38,6 +38,10 @@ public sealed class StudyCohort
 
 public sealed class StudyCohortSession
 {
+    // Null means historical lifecycle is unknown; do not invent actual timestamps.
+    public string? Status { get; set; } = "Scheduled";
+    public DateTime? ActualStartedAtUtc { get; set; }
+    public DateTime? ActualEndedAtUtc { get; set; }
     public int Id { get; set; }
     public int CohortId { get; set; }
     public StudyCohort Cohort { get; set; } = null!;

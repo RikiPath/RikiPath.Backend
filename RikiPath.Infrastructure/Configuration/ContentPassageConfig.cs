@@ -18,6 +18,10 @@ public class ContentPassageConfig : IEntityTypeConfiguration<ContentPassage>
         builder.Property(x => x.SourceReference).HasMaxLength(300);
         builder.Property(x => x.AiProvenanceJson).HasColumnType("jsonb");
         builder.Property(x => x.ContentFingerprint).IsRequired().HasMaxLength(64);
+        // Retain legacy publication columns created by the canonical migrations.
+        // Review state now lives in ContentApprovalRequests/ContentBankItems.
+        builder.Property<int>("PublishStatus");
+        builder.Property<DateTime?>("PublishedAt").HasColumnType("timestamp without time zone");
 
         // ContentPassage chỉ có hai quan hệ:
         // MockTestSection (1) -> ContentPassage (N),

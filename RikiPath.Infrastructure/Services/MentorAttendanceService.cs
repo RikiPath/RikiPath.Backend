@@ -42,27 +42,29 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
         DateTime nowUtc,
         CancellationToken cancellationToken)
     {
-        var cohortSession = await _context.Set<StudyCohortSession>()
+        // Root the no-tracking query at the class (StudyCohort), not at StudyCohortSession: including
+        // Session -> Cohort -> Sessions loops back to the root entity type, which EF Core rejects for
+        // no-tracking queries ("Include path 'Cohort->Sessions' results in a cycle") and surfaced as HTTP 500.
+        // The loaded graph and every eligibility rule below stay identical.
+        var cohort = await _context.StudyCohorts
             .AsNoTracking()
-            .Include(cs => cs.Cohort)
-                .ThenInclude(c => c.GroupPolicy)
-            .Include(cs => cs.Cohort)
-                .ThenInclude(c => c.Enrollments)
-            .Include(cs => cs.Cohort)
-                .ThenInclude(c => c.Sessions)
-                    .ThenInclude(s => s.Availability)
-                        .ThenInclude(a => a.GroupPolicy)
+            .Include(c => c.GroupPolicy)
+            .Include(c => c.Enrollments)
+            .Include(c => c.Sessions)
+                .ThenInclude(s => s.Availability)
+                    .ThenInclude(a => a.GroupPolicy)
             .AsSplitQuery()
-            .FirstOrDefaultAsync(cs => cs.AvailabilityId == slot.Id, cancellationToken);
+            .FirstOrDefaultAsync(c => c.Sessions.Any(s => s.AvailabilityId == slot.Id), cancellationToken);
 
-        if (cohortSession is null)
+        var cohortSession = cohort?.Sessions.FirstOrDefault(s => s.AvailabilityId == slot.Id);
+        if (cohort is null || cohortSession is null)
         {
             return (true, false, null);
         }
 
-        var cohort = cohortSession.Cohort;
         var cohortStatus = cohort.Status?.Trim() ?? string.Empty;
         if (string.Equals(cohortStatus, "Cancelled", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(cohortStatus, "Completed", StringComparison.OrdinalIgnoreCase)
             || string.Equals(cohortStatus, "Draft", StringComparison.OrdinalIgnoreCase))
         {
             return (false, true, "Lớp học chưa được kích hoạt hoặc đã bị hủy.");
@@ -102,15 +104,28 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
             return (false, true, "Lớp học chưa có học viên ghi danh chính thức để bắt đầu.");
         }
 
-        if (!string.Equals(cohortStatus, "Completed", StringComparison.OrdinalIgnoreCase)
-            && cohort.EnrollmentClosedAtUtc is null
-            && enrollmentCutoffUtc > nowUtc)
+        if (!cohort.EnrollmentClosedAtUtc.HasValue)
         {
             return (false, true, "Lớp học vẫn đang trong thời gian tuyển sinh; phòng học chưa khả dụng.");
         }
 
+        var validSessions = cohort.Sessions
+            .Where(s => s.Availability is not null && s.Availability.IsApproved && !s.Availability.IsDeleted
+                && s.Availability.RejectedAt == null)
+            .OrderBy(s => s.Number)
+            .ToList();
+        var nextSession = validSessions.FirstOrDefault(s => s.Status is null or "Scheduled" or "InProgress");
+        if (nextSession is null || nextSession.Id != cohortSession.Id
+            || validSessions.Any(s => s.Status == "InProgress" && s.Id != nextSession.Id)
+            || validSessions.Any(s => s.Number < nextSession.Number
+                && s.Status is not ("Completed" or "Cancelled" or "Rescheduled")))
+            return (false, true, "Buổi học không phải buổi kế tiếp hợp lệ của lớp.");
+
         return (true, true, null);
     }
+
+    private Task<bool> IsClassSessionLiveAsync(int slotId, CancellationToken ct) => _context.StudyCohorts.AnyAsync(c => c.EnrollmentClosedAtUtc != null && c.Status != "Cancelled"
+            && c.Status != "Completed" && c.Sessions.Any(s => s.AvailabilityId == slotId && s.Status == "InProgress"), ct);
 
     public async Task<bool> CanAccessRoomAsync(Guid roomId, int userId, CancellationToken cancellationToken = default)
     {
@@ -125,10 +140,6 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
 
         if (slot is null) return false;
 
-        // Cho phép vào phòng từ 15 phút trước giờ bắt đầu đến 30 phút sau giờ kết thúc
-        if (nowUtc < slot.StartTime.AddMinutes(-15) || nowUtc > slot.EndTime.AddMinutes(30))
-            return false;
-
         // Quản trị viên (Admin) luôn có quyền giám sát
         var claim = _claimService.GetUserClaim();
         if (claim.Role == Role.Admin)
@@ -136,6 +147,8 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
 
         var (cohortEligible, isCohortSlot, _) = await EvaluateCohortRoomEligibilityAsync(slot, nowUtc, cancellationToken);
         if (isCohortSlot && !cohortEligible)
+            return false;
+        if (!isCohortSlot && (nowUtc < slot.StartTime.AddMinutes(-15) || nowUtc > slot.EndTime.AddMinutes(30)))
             return false;
 
         // Nếu là Mentor phụ trách
@@ -145,7 +158,9 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
             var hasEligibleCourse = await _context.StudyCourses.AnyAsync(
                 c => (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
                     && (c.Status == "Active" || c.Status == "Ready")
-                    && c.Sessions.Any(s => s.AvailabilityId == slot.Id && s.Status == "Scheduled"),
+                    && c.Sessions.Any(s => s.AvailabilityId == slot.Id && (s.Status == "Scheduled"
+                        || _context.StudyCohorts.Any(cg => cg.EnrollmentClosedAtUtc != null
+                            && cg.Sessions.Any(cs => cs.AvailabilityId == slot.Id && cs.Status == "InProgress")))),
                 cancellationToken);
             if (!isCohortSlot && !hasEligibleCourse)
                 return false;
@@ -157,7 +172,9 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
         if (await _context.StudyCourses.AnyAsync(c => c.LearnerId == userId
             && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
             && (c.Status == "Active" || c.Status == "Ready")
-            && c.Sessions.Any(s => s.AvailabilityId == slot.Id && s.Status == "Scheduled"), cancellationToken)) return true;
+            && c.Sessions.Any(s => s.AvailabilityId == slot.Id && (s.Status == "Scheduled"
+                        || _context.StudyCohorts.Any(cg => cg.EnrollmentClosedAtUtc != null
+                            && cg.Sessions.Any(cs => cs.AvailabilityId == slot.Id && cs.Status == "InProgress")))), cancellationToken)) return true;
 
         return false;
     }
@@ -181,13 +198,11 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
             if (slot is null)
                 return ApiResponse<MentorAttendanceResponse>.Fail("Không tìm thấy phòng họp hợp lệ.", HttpStatusCode.NotFound);
 
-            // Chỉ ghi nhận điểm danh trong cửa sổ mở phòng thực tế (tối đa 15 phút trước giờ bắt đầu tới 30 phút sau giờ kết thúc).
-            if (nowUtc < slot.StartTime.AddMinutes(-15) || nowUtc > slot.EndTime.AddMinutes(30))
-                return ApiResponse<MentorAttendanceResponse>.Fail("Buổi học chưa mở hoặc đã kết thúc.", HttpStatusCode.Conflict);
-
             var (cohortEligible, isCohortSlot, cohortReason) = await EvaluateCohortRoomEligibilityAsync(slot, nowUtc, cancellationToken);
             if (isCohortSlot && !cohortEligible)
                 return ApiResponse<MentorAttendanceResponse>.Fail(cohortReason ?? "Lớp học chưa đủ điều kiện vào phòng.", HttpStatusCode.Conflict);
+            if (!isCohortSlot && (nowUtc < slot.StartTime.AddMinutes(-15) || nowUtc > slot.EndTime.AddMinutes(30)))
+                return ApiResponse<MentorAttendanceResponse>.Fail("Buổi học chưa mở hoặc đã kết thúc.", HttpStatusCode.Conflict);
 
             var isMentor = slot.MentorId == userId && slot.Mentor?.Role == Role.Mentor;
             string participantName = string.Empty;
@@ -203,7 +218,9 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
                 if (!await _context.StudyCourses.AnyAsync(c => c.LearnerId == userId
                     && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
                     && (c.Status == "Active" || c.Status == "Ready")
-                    && c.Sessions.Any(s => s.AvailabilityId == slot.Id && s.Status == "Scheduled"), cancellationToken))
+                    && c.Sessions.Any(s => s.AvailabilityId == slot.Id && (s.Status == "Scheduled"
+                        || _context.StudyCohorts.Any(cg => cg.EnrollmentClosedAtUtc != null
+                            && cg.Sessions.Any(cs => cs.AvailabilityId == slot.Id && cs.Status == "InProgress")))), cancellationToken))
                     return ApiResponse<MentorAttendanceResponse>.Fail("Bạn không có lịch hẹn hợp lệ cho phòng họp này.", HttpStatusCode.Forbidden);
 
                 var learnerAccount = await _context.Users.FindAsync([userId], cancellationToken);
@@ -215,7 +232,9 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
                     && (c.Status == "Active" || c.Status == "Ready")
                     && (isMentor || c.LearnerId == userId))
                 .SelectMany(c => c.Sessions)
-                .Where(s => s.AvailabilityId == slot.Id && s.Status == "Scheduled")
+                .Where(s => s.AvailabilityId == slot.Id && (s.Status == "Scheduled"
+                        || _context.StudyCohorts.Any(cg => cg.EnrollmentClosedAtUtc != null
+                            && cg.Sessions.Any(cs => cs.AvailabilityId == slot.Id && cs.Status == "InProgress"))))
                 .Select(s => (int?)s.Id)
                 .FirstOrDefaultAsync(cancellationToken);
             var isCohortSession = courseSessionId.HasValue || (isMentor && isCohortSlot && cohortEligible);
@@ -413,10 +432,67 @@ public sealed class MentorAttendanceService : IMentorAttendanceService
 
         if (!canAccess)
         {
+            // A member opening the room of a session that has officially ended sees "Buổi học đã kết thúc",
+            // not a generic denial. Access stays revoked; the old room URL can never be re-entered.
+            var ended = await ResolveEndedSessionAsync(roomId, claim.Id, cancellationToken);
+            if (ended is not null)
+                return ApiResponse<RoomAccessCheckResponse>.FailWithResult(ended, "Buổi học đã kết thúc.", HttpStatusCode.Gone, "SESSION_ENDED");
             return ApiResponse<RoomAccessCheckResponse>.Fail(response.Reason ?? "Truy cập bị từ chối.", HttpStatusCode.Forbidden);
         }
 
         return ApiResponse<RoomAccessCheckResponse>.Success(response, HttpStatusCode.OK, "Được phép tham gia phòng họp.");
+    }
+
+    // Projection only (no Include graph): the completed class session behind this room and the caller's membership.
+    private async Task<RoomAccessCheckResponse?> ResolveEndedSessionAsync(Guid roomId, int userId, CancellationToken ct)
+    {
+        var info = await _context.StudyCohorts.AsNoTracking()
+            .SelectMany(c => c.Sessions.Where(s => s.Availability.RoomId == roomId && s.Status == "Completed")
+                .Select(s => new
+                {
+                    CohortId = c.Id,
+                    c.Name,
+                    s.Number,
+                    s.AvailabilityId,
+                    MentorId = s.Availability.MentorId,
+                    CohortMentorId = c.MentorId,
+                    Completed = c.Sessions.Count(x => x.Status == "Completed" && x.Availability.IsApproved
+                        && !x.Availability.IsDeleted && x.Availability.RejectedAt == null),
+                    Total = c.Sessions.Count(x => x.Status != "Cancelled" && x.Status != "Rescheduled"
+                        && x.Availability.IsApproved && !x.Availability.IsDeleted && x.Availability.RejectedAt == null),
+                }))
+            .FirstOrDefaultAsync(ct);
+        if (info is null) return null;
+
+        string? returnPath = null;
+        if (userId == info.MentorId || userId == info.CohortMentorId)
+        {
+            returnPath = $"/mentor-study-courses/{info.CohortId}/";
+        }
+        else
+        {
+            var courseId = await _context.StudyCourses.AsNoTracking()
+                .Where(c => c.CohortId == info.CohortId && c.LearnerId == userId
+                    && c.Sessions.Any(s => s.AvailabilityId == info.AvailabilityId))
+                .OrderByDescending(c => c.Id)
+                .Select(c => (int?)c.Id)
+                .FirstOrDefaultAsync(ct);
+            if (courseId is null) return null; // not a member: keep the generic denial
+            returnPath = $"/my-courses/{courseId}/";
+        }
+
+        return new RoomAccessCheckResponse
+        {
+            RoomId = roomId,
+            CanAccess = false,
+            SessionEnded = true,
+            Reason = "Buổi học đã kết thúc.",
+            ClassName = info.Name,
+            SessionNumber = info.Number,
+            CompletedSessions = info.Completed,
+            TotalSessions = info.Total,
+            ReturnPath = returnPath,
+        };
     }
 
     public async Task<ApiResponse<List<MentorAttendanceResponse>>> GetRoomAttendanceAsync(

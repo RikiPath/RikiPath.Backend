@@ -6,7 +6,7 @@ using RikiPath.Application.Responses;
 namespace RikiPath.WebApi.Controllers;
 
 [ApiController]
-[Authorize(Roles = "Mentor")]
+[Authorize(Roles = "Mentor,Admin")]
 [Route("api/mentor/learners")]
 public sealed class MentorLearnersController(IMentorLearnerSkillProfileService skillProfiles) : ControllerBase
 {

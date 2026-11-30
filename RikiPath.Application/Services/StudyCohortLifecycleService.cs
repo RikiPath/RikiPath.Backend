@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.Common;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
@@ -260,13 +261,13 @@ public sealed partial class StudyCourseService
                 admins.Select(id => (id,
                     kind == CohortScheduleRequest.KindShiftWeeks ? "Yêu cầu dời lịch lớp mới" : "Yêu cầu hủy lớp trống",
                     kind == CohortScheduleRequest.KindShiftWeeks
-                        ? $"Lớp {cohort.Name} chưa có học viên; đề nghị dời toàn bộ lịch thêm {weeks} tuần."
-                        : $"Lớp {cohort.Name} chưa có học viên; đề nghị hủy lớp.",
+                        ? $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} chưa có học viên; đề nghị dời toàn bộ lịch thêm {weeks} tuần."
+                        : $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} chưa có học viên; đề nghị hủy lớp.",
                     "CohortScheduleRequest", (string?)link)));
             if (e.Blockers.Count > 0)
                 QueueNotifications($"cohort-schedule:{request.Id}:payment-blocker", "StudyCohort", cohort.Id.ToString(),
                     admins.Select(id => (id, "Lớp có giao dịch cần đối soát trước khi dời lịch",
-                        $"Lớp {cohort.Name} có {e.Blockers.Count} giao dịch đang giữ chỗ/chờ đối soát/đang xem xét. Yêu cầu #{request.Id} chỉ được duyệt sau khi đối soát xong.",
+                        $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} có {e.Blockers.Count} giao dịch đang giữ chỗ/chờ đối soát/đang xem xét. Yêu cầu #{request.Id} chỉ được duyệt sau khi đối soát xong.",
                         "CohortPaymentReconciliation", (string?)link)));
             await uow.SaveChangesAsync(token);
             changed = true;
@@ -395,7 +396,7 @@ public sealed partial class StudyCourseService
                 Rule(cohort.Sessions.Count == countBefore, "COHORT_SHIFT_INVARIANT", "Số buổi của lớp bị thay đổi ngoài dự kiến.", HttpStatusCode.Conflict);
                 detail = $"Quản trị viên đã phê duyệt dời toàn bộ {countBefore} buổi thêm {weeks} tuần; ngày bắt đầu mới {LocalTime(cohort.StartsAt):dd/MM/yyyy}.";
                 title = "Lịch lớp đã được dời";
-                message = $"Lớp {cohort.Name} được dời {weeks} tuần; buổi đầu tiên mới bắt đầu {LocalTime(cohort.StartsAt):HH:mm dd/MM/yyyy}.";
+                message = $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} được dời {weeks} tuần; buổi đầu tiên mới bắt đầu {LocalTime(cohort.StartsAt):HH:mm dd/MM/yyyy}.";
             }
             else
             {
@@ -414,7 +415,7 @@ public sealed partial class StudyCourseService
                 }
                 detail = "Quản trị viên đã phê duyệt hủy lớp chưa có học viên.";
                 title = "Lớp đã được hủy";
-                message = $"Lớp {cohort.Name} chưa có học viên đã được hủy.";
+                message = $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} chưa có học viên đã được hủy.";
             }
             cohort.Revision++;
             request.Status = CohortScheduleRequest.Approved;

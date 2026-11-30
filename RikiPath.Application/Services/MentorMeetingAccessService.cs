@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Responses.MentorMeetings;
 using RikiPath.Domain.Entities;
@@ -76,8 +76,7 @@ namespace RikiPath.Application.Services
         {
             var nowUtc = DateTime.UtcNow;
             var slot = await unitOfWork.MentorAvailabilities.GetActiveSlotByRoomIdAsync(roomId, cancellationToken);
-            if (slot is null || slot.IsDeleted || !slot.IsApproved || slot.RejectedAt != null
-                || nowUtc < slot.StartTime.AddMinutes(-15) || nowUtc >= slot.EndTime.AddMinutes(30))
+            if (slot is null || slot.IsDeleted || !slot.IsApproved || slot.RejectedAt != null)
                 return null;
 
             var cohort = await unitOfWork.StudyCohorts.Query().AsNoTracking()
@@ -88,6 +87,12 @@ namespace RikiPath.Application.Services
                         .ThenInclude(a => a.GroupPolicy)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(x => x.Sessions.Any(s => s.AvailabilityId == slot.Id), cancellationToken);
+            int? cohortId = null;
+            int? cohortSessionId = null;
+            int? cohortSessionNumber = null;
+            var completedSessions = 0;
+            var totalSessions = 0;
+            var canJoinCohortSession = false;
 
             if (cohort is not null)
             {
@@ -121,11 +126,35 @@ namespace RikiPath.Application.Services
                 if (confirmedEnrolledCount < 1)
                     return null;
 
-                if (!string.Equals(cohortStatus, "Completed", StringComparison.OrdinalIgnoreCase)
-                    && cohort.EnrollmentClosedAtUtc is null
-                    && enrollmentCutoffUtc > nowUtc)
+                if (!cohort.EnrollmentClosedAtUtc.HasValue)
                     return null;
+
+                var validSessions = cohort.Sessions
+                    .Where(s => s.Availability is not null && s.Availability.IsApproved
+                        && !s.Availability.IsDeleted && s.Availability.RejectedAt == null)
+                    .OrderBy(s => s.Number)
+                    .ToList();
+                var nextSession = validSessions.FirstOrDefault(s => s.Status is null or "Scheduled" or "InProgress");
+                if (nextSession is null || nextSession.AvailabilityId != slot.Id
+                    || nextSession.Status is not (null or "Scheduled" or "InProgress"))
+                    return null;
+
+                if (validSessions.Any(s => s.Number < nextSession.Number
+                    && s.Status is not ("Completed" or "Cancelled" or "Rescheduled")))
+                    return null;
+                if (validSessions.Any(s => s.Status == "InProgress" && s.Id != nextSession.Id))
+                    return null;
+
+                cohortSessionId = nextSession.Id;
+                cohortSessionNumber = nextSession.Number;
+                var required = validSessions.Where(s => s.Status is not ("Cancelled" or "Rescheduled")).ToList();
+                completedSessions = required.Count(s => s.Status == "Completed");
+                totalSessions = required.Count;
+                cohortId = cohort.Id;
+                canJoinCohortSession = true;
             }
+            else if (nowUtc < slot.StartTime.AddMinutes(-15) || nowUtc >= slot.EndTime.AddMinutes(30))
+                return null;
 
             // Giữ đúng guard cũ: chỉ coi là Mentor hợp lệ nếu Role thực sự là Mentor
             // (phòng vệ trường hợp dữ liệu Mentor bị sai/thiếu).
@@ -142,8 +171,9 @@ namespace RikiPath.Application.Services
             var courseLearners = await unitOfWork.StudyCourses.Query()
                 .Where(c => (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
                     && (c.Status == "Active" || c.Status == "Ready")
-                    && c.Sessions.Any(s => s.AvailabilityId == slot.Id && s.Status == "Scheduled"))
-                .Select(c => new MeetingParticipantResponse { UserId = c.LearnerId,
+                    && c.Sessions.Any(s => s.AvailabilityId == slot.Id
+                        && (cohort == null ? s.Status == "Scheduled" : canJoinCohortSession)))
+                .Select(c => new MeetingParticipantResponse { UserId = c.LearnerId, CourseId = c.Id,
                     Name = (c.Learner.FirstName + " " + c.Learner.LastName).Trim(), IsMentor = false }).ToListAsync(cancellationToken);
             if (cohort is null && courseLearners.Count == 0)
                 return null;
@@ -151,6 +181,12 @@ namespace RikiPath.Application.Services
             return new MeetingAccessInfoResponse
             {
                 Capacity = slot.MaxLearners,
+                CohortId = cohortId,
+                SessionId = cohortSessionId,
+                CohortName = cohort?.Name,
+                SessionNumber = cohortSessionNumber,
+                CompletedSessions = completedSessions,
+                TotalSessions = totalSessions,
                 Mentor = mentor,
                 Learners = learners
             };
