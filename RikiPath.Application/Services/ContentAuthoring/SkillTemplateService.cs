@@ -215,8 +215,8 @@ public sealed class SkillTemplateService : ISkillTemplateService
             ("PracticeManifest", "Required", "Thông tin bộ đề luyện tập ghép nhiều kỹ năng"),
             ("QuestionSelection", "Required", "Chọn câu hỏi sẵn từ QuestionBankItemId hoặc thêm câu hỏi mới ở sheet Questions"),
         ], ["SingleChoice", "MultipleChoice", "FillBlank", "Ordering"]);
-        AddDataSheet(wb, "PracticeManifest", ["Title", "LevelCode", "Description", "IncludedSkills", "TimeLimitMinutes", "ShowAnswersAfterSubmit", "ShowExplanationsAfterSubmit", "Source", "RightsStatus"], [
-            ["Luyện tập tổng hợp N4 - Tuần 1", "N4", "Bộ đề ghép Từ vựng, Hán tự và Ngữ pháp", "Vocabulary,Kanji,Grammar", "20", "TRUE", "TRUE", "Biên soạn nội bộ", "Owned"]
+        AddDataSheet(wb, "PracticeManifest", ["Title", "LevelCode", "Description", "IncludedSkills", "TimeLimitMinutes", "ShowAnswersAfterSubmit", "ShowExplanationsAfterSubmit", "Source"], [
+            ["Luyện tập tổng hợp N4 - Tuần 1", "N4", "Bộ đề ghép Từ vựng, Hán tự và Ngữ pháp", "Vocabulary,Kanji,Grammar", "20", "TRUE", "TRUE", "Biên soạn nội bộ"]
         ]);
         AddDataSheet(wb, "QuestionSelection", ["SectionOrder", "SectionTitle", "SkillName", "DurationMinutes", "QuestionBankItemId", "QuestionCountFromBank"], [
             ["1", "Từ vựng & Hán tự", "Vocabulary", "10", "", "5"],
@@ -236,8 +236,8 @@ public sealed class SkillTemplateService : ISkillTemplateService
             ("Passages.ImageUrl", "Optional", "Có thể để trống nếu đoạn đọc/nghe không có hình ảnh."),
             ("Questions.ImageUrl", "Optional", "Có thể để trống nếu câu hỏi không có hình ảnh."),
         ], ["SingleChoice", "MultipleChoice", "FillBlank", "Ordering", "VisualMultipleChoice"]);
-        AddDataSheet(wb, "ExamBlueprint", ["Title", "LevelCode", "ExamVersion", "Description", "TotalTimeLimitMinutes", "PassingRule", "ShowAnswersAfterSubmit", "Source", "RightsStatus"], [
-            ["JLPT N4 Mock Exam Blueprint #1", "N4", "1", "Đề thi thử chuẩn cấu trúc JLPT N4", "125", "SectionAndTotalScore", "TRUE", "Nội bộ", "Owned"]
+        AddDataSheet(wb, "ExamBlueprint", ["Title", "LevelCode", "ExamVersion", "Description", "TotalTimeLimitMinutes", "PassingRule", "ShowAnswersAfterSubmit", "Source"], [
+            ["JLPT N4 Mock Exam Blueprint #1", "N4", "1", "Đề thi thử chuẩn cấu trúc JLPT N4", "125", "SectionAndTotalScore", "TRUE", "Nội bộ"]
         ]);
         AddDataSheet(wb, "Sections", ["SectionOrder", "CertificateSectionCode", "Title", "SkillName", "DurationMinutes", "Instructions"], [
             ["1", "N4_VOCAB", "Từ vựng - Chữ viết", "Vocabulary", "25", "Chọn đáp án đúng nhất."],

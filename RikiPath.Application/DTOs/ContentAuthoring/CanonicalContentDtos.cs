@@ -225,5 +225,4 @@ public sealed class ReviewHistoryEntryDto
     public string ActorName { get; set; } = string.Empty;
     public DateTime AtUtc { get; set; }
     public string? Note { get; set; }
-    public bool RightsConfirmed { get; set; }
 }
