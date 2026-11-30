@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using RikiPath.Application.Handlers;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
@@ -21,7 +23,8 @@ namespace RikiPath.Application.Services
         IEnumerable<ISheetImportHandler> sheetHandlers,
         IEnumerable<IApprovalDiffBuilder> diffBuilders,
         IContentApprovalNotifierService notifier,
-        IContentAudioTranscriptionService? audioTranscriptions = null) : IContentApprovalService
+        IContentAudioTranscriptionService? audioTranscriptions = null,
+        ILogger<ContentApprovalService>? logger = null) : IContentApprovalService
     {
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -443,7 +446,7 @@ namespace RikiPath.Application.Services
                 }, cancellationToken);
 
                 if (conflictOrFail is not null) return conflictOrFail;
-                if (processed is not null) await NotifyAuthorsAsync([processed], cancellationToken);
+                if (processed is not null) await TryNotifyAuthorsAsync([processed], cancellationToken);
 
                 return ApiResponse<bool>.Success(true);
             }
@@ -459,8 +462,25 @@ namespace RikiPath.Application.Services
             {
                 return ApiResponse<bool>.Fail("Yêu cầu vừa được xử lý bởi thao tác khác. Vui lòng tải lại.", System.Net.HttpStatusCode.Conflict);
             }
-            catch (Exception)
+            catch (DbUpdateException ex)
             {
+                logger?.LogError(ex, "Database rejected content approval request {RequestId} (SQLSTATE {SqlState}).",
+                    requestId, GetSqlState(ex));
+                var schemaMismatch = IsMissingPassagePublishStatus(ex);
+                return ApiResponse<bool>.Fail(DescribeDatabaseFailure(ex),
+                    schemaMismatch ? System.Net.HttpStatusCode.InternalServerError : System.Net.HttpStatusCode.BadRequest,
+                    schemaMismatch ? "CONTENT_SCHEMA_MISMATCH" : "CONTENT_APPROVAL_DB_WRITE_FAILED");
+            }
+            catch (DbException ex)
+            {
+                logger?.LogError(ex, "Database command failed for content approval request {RequestId} (SQLSTATE {SqlState}).",
+                    requestId, ex.SqlState);
+                return ApiResponse<bool>.Fail("Không thể đọc hoặc lưu yêu cầu duyệt do lỗi cơ sở dữ liệu.",
+                    System.Net.HttpStatusCode.InternalServerError, "CONTENT_APPROVAL_DB_ERROR");
+            }
+            catch (Exception ex)
+            {
+                logger?.LogError(ex, "Content approval request {RequestId} failed.", requestId);
                 return ApiResponse<bool>.Fail("Không thể duyệt yêu cầu lúc này. Vui lòng thử lại sau.", System.Net.HttpStatusCode.InternalServerError);
             }
         }
@@ -563,7 +583,7 @@ namespace RikiPath.Application.Services
                 }, cancellationToken);
 
                 if (fail is not null) return fail;
-                if (notifyTargets.Count > 0) await NotifyAuthorsAsync(notifyTargets, cancellationToken);
+                if (notifyTargets.Count > 0) await TryNotifyAuthorsAsync(notifyTargets, cancellationToken);
                 return ApiResponse<BulkReviewResponse>.Success(result);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -713,12 +733,22 @@ namespace RikiPath.Application.Services
                 {
                     result.Failures.Add(new BulkReviewItemResult { RequestId = item.RequestId, Reason = ex.Message });
                 }
-                catch (DbUpdateException)
+                catch (DbUpdateConcurrencyException)
                 {
                     result.Failures.Add(new BulkReviewItemResult
                     {
                         RequestId = item.RequestId,
                         Reason = "Dữ liệu mục này vừa thay đổi hoặc bị xung đột. Vui lòng tải lại."
+                    });
+                }
+                catch (DbUpdateException ex)
+                {
+                    logger?.LogError(ex, "Database rejected content approval request {RequestId} (SQLSTATE {SqlState}).",
+                        item.RequestId, GetSqlState(ex));
+                    result.Failures.Add(new BulkReviewItemResult
+                    {
+                        RequestId = item.RequestId,
+                        Reason = DescribeDatabaseFailure(ex)
                     });
                 }
                 catch (Exception)
@@ -732,7 +762,7 @@ namespace RikiPath.Application.Services
             }
 
             if (reviewed.Count > 0)
-                await NotifyAuthorsAsync(reviewed, cancellationToken);
+                await TryNotifyAuthorsAsync(reviewed, cancellationToken);
 
             if (result.SuccessCount == 0 && result.Failures.Count > 0)
                 return ApiResponse<BulkReviewResponse>.Fail(
@@ -740,6 +770,36 @@ namespace RikiPath.Application.Services
 
             return ApiResponse<BulkReviewResponse>.Success(result);
         }
+
+        private static string? GetSqlState(Exception exception)
+        {
+            for (var current = exception; current is not null; current = current.InnerException)
+                if (current is DbException databaseException && !string.IsNullOrWhiteSpace(databaseException.SqlState))
+                    return databaseException.SqlState;
+            return null;
+        }
+
+        private static bool IsMissingPassagePublishStatus(Exception exception)
+        {
+            for (var current = exception; current is not null; current = current.InnerException)
+                if (current is DbException databaseException && databaseException.SqlState == "23502" &&
+                    databaseException.Message.Contains("ContentPassages", StringComparison.Ordinal) &&
+                    databaseException.Message.Contains("PublishStatus", StringComparison.Ordinal))
+                    return true;
+            return false;
+        }
+
+        private static string DescribeDatabaseFailure(DbUpdateException exception) =>
+            IsMissingPassagePublishStatus(exception)
+                ? "Database vẫn bắt buộc ContentPassages.PublishStatus nhưng model hiện tại không ghi cột này. Cần đồng bộ schema database."
+                : GetSqlState(exception) switch
+        {
+            "23503" => "Không thể lưu đề thi vì cấp độ, kỹ năng hoặc dữ liệu tham chiếu không hợp lệ.",
+            "23505" => "Không thể lưu vì dữ liệu đề thi trùng với bản ghi đã có.",
+            "23502" => "Không thể lưu đề thi vì thiếu dữ liệu bắt buộc.",
+            "22001" => "Không thể lưu đề thi vì một trường văn bản vượt quá độ dài cho phép.",
+            _ => "Database từ chối lưu nội dung. Vui lòng liên hệ quản trị viên với mã yêu cầu duyệt."
+        };
 
         public async Task<ApiResponse<List<ContentApprovalListItemResponse>>> GetMyApprovalsAsync(CancellationToken cancellationToken)
         {
@@ -793,6 +853,23 @@ namespace RikiPath.Application.Services
                     .Select(request => (request.RowKey, request.ReviewNote ?? "Không có ghi chú"))
                     .ToList();
                 await notifier.NotifyAuthorOnReviewResultAsync(group.Key, group.Count(), rejected, cancellationToken);
+            }
+        }
+
+        private async Task TryNotifyAuthorsAsync(IEnumerable<ContentApprovalRequest> reviewed, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await NotifyAuthorsAsync(reviewed, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Approval is already committed; notification failure must not turn it into a false 500.
+                logger?.LogError(ex, "Content approval was saved but author notification failed.");
             }
         }
 
@@ -1454,8 +1531,6 @@ namespace RikiPath.Application.Services
         private async Task ApplyMockTestApprovalAsync(ContentApprovalRequest req, CancellationToken cancellationToken)
         {
             _ = audioTranscriptions;
-            if (JlptBlueprintPolicy.IsRightsBlocked(req.RightsStatus))
-                throw new InvalidOperationException("Trạng thái bản quyền trong yêu cầu duyệt chưa cho phép xuất bản đề thi.");
             var p = JsonSerializer.Deserialize<MockTestImportPayloadResponse>(req.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("Payload MockTest rỗng.");
 
@@ -1530,7 +1605,7 @@ namespace RikiPath.Application.Services
                     CertificateLevelId = p.CertificateLevelId,
                     ExamKind = resolvedKind,
                     IsManagedWorkflow = true,
-                    Sections = p.Sections!.Select(s => CreateImportedSection(s, sectionIdByCode, p.CertificateLevelId)).ToList()
+                    Sections = p.Sections!.Select(s => CreateImportedSection(s, sectionIdByCode)).ToList()
                 };
 
                 // Transcription is asynchronous. Do not enqueue/read audio inside
@@ -1580,7 +1655,7 @@ namespace RikiPath.Application.Services
                     }
 
                     var replacementSections = p.Sections.Select(section =>
-                        CreateImportedSection(section, sectionIdByCode, p.CertificateLevelId)).ToList();
+                        CreateImportedSection(section, sectionIdByCode)).ToList();
                     (test.Sections ??= []).AddRange(replacementSections);
                 }
 
@@ -1590,7 +1665,7 @@ namespace RikiPath.Application.Services
         }
 
         private static MockTestSection CreateImportedSection(MockTestSectionPayloadResponse source,
-            IReadOnlyDictionary<string, int> sectionIdsByCode, int levelId)
+            IReadOnlyDictionary<string, int> sectionIdsByCode)
         {
             var passageEntities = source.Passages.Select(passage => new ContentPassage
             {

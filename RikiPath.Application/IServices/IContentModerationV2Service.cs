@@ -18,7 +18,6 @@ public sealed class ModerateContentV2Request
 {
     public ModerationDecision Decision { get; set; }
     public string? ReviewNote { get; set; }
-    public bool RightsConfirmed { get; set; }
 }
 
 public sealed class UnpublishContentRequest
@@ -40,8 +39,6 @@ public sealed class ModerationQueueItemDto
     public int AuthorUserId { get; set; }
     public string SourceType { get; set; } = string.Empty;
     public string? SourceReference { get; set; }
-    public string? RightsStatus { get; set; }
-    public bool RightsConfirmed { get; set; }
     public string? LevelCode { get; set; }
     public string? SkillName { get; set; }
     public AiProvenanceDto? AiProvenance { get; set; }

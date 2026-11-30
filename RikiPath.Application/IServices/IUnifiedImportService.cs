@@ -45,7 +45,6 @@ public sealed class UnifiedImportExamPreviewDto
     public int TimeLimitMinutes { get; set; }
     public string? Description { get; set; }
     public string? SourceReference { get; set; }
-    public string? RightsStatus { get; set; }
     public List<string> IncludedSkills { get; set; } = [];
     public List<UnifiedImportSectionPreviewDto> Sections { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
