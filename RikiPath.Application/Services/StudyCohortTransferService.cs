@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.Common;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
@@ -412,9 +413,9 @@ public sealed partial class StudyCourseService
             AddTransferEvent(request, "Approved", $"Quản trị viên đã phê duyệt chuyển sang lớp {target.Name}.");
             QueueNotifications($"cohort-transfer:{request.Id}:approved", "CohortTransferRequest", request.Id.ToString(),
             [
-                (request.LearnerId, "Yêu cầu chuyển lớp đã được duyệt", $"Bạn đã được chuyển sang lớp {target.Name}.", "CohortTransfer", $"/my-courses/{destination.Id}"),
-                (sourceCohort.MentorId, "Thay đổi danh sách lớp", $"Một học viên đã chuyển khỏi lớp {sourceCohort.Name}.", "CohortRoster", $"/mentor/cohorts/{sourceCohort.Id}"),
-                (target.MentorId, "Thay đổi danh sách lớp", $"Một học viên mới chuyển vào lớp {target.Name}.", "CohortRoster", $"/mentor/cohorts/{target.Id}")
+                (request.LearnerId, "Yêu cầu chuyển lớp đã được duyệt", $"Bạn đã được chuyển sang {NotificationDisplayNormalizer.ClassSubject(target.Name, lowercasePrefix: true)}.", "CohortTransfer", $"/my-courses/{destination.Id}"),
+                (sourceCohort.MentorId, "Thay đổi danh sách lớp", $"Một học viên đã chuyển khỏi {NotificationDisplayNormalizer.ClassSubject(sourceCohort.Name, lowercasePrefix: true)}.", "CohortRoster", $"/mentor/cohorts/{sourceCohort.Id}"),
+                (target.MentorId, "Thay đổi danh sách lớp", $"Một học viên mới chuyển vào {NotificationDisplayNormalizer.ClassSubject(target.Name, lowercasePrefix: true)}.", "CohortRoster", $"/mentor/cohorts/{target.Id}")
             ]);
             await uow.SaveChangesAsync(token);
             changed = true;

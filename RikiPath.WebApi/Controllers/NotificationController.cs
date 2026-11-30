@@ -10,9 +10,14 @@ namespace RikiPath.WebApi.Controllers
     public class NotificationController(INotificationService notificationService) : ControllerBase
     {
         [HttpGet]
-        public async Task<IActionResult> GetMyNotifications([FromQuery] bool onlyUnread = false, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
+        public async Task<IActionResult> GetMyNotifications(
+            [FromQuery] bool onlyUnread = false,
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 20,
+            [FromQuery] bool onlyActionable = false,
+            CancellationToken cancellationToken = default)
         {
-            var result = await notificationService.GetMyNotificationsAsync(onlyUnread, page, pageSize, cancellationToken);
+            var result = await notificationService.GetMyNotificationsAsync(onlyUnread, page, pageSize, cancellationToken, onlyActionable);
             return StatusCode((int)result.StatusCode, result);
         }
 
@@ -20,6 +25,13 @@ namespace RikiPath.WebApi.Controllers
         public async Task<IActionResult> GetUnreadCount(CancellationToken cancellationToken)
         {
             var result = await notificationService.GetUnreadCountAsync(cancellationToken);
+            return StatusCode((int)result.StatusCode, result);
+        }
+
+        [HttpGet("actionable-count")]
+        public async Task<IActionResult> GetActionableCount(CancellationToken cancellationToken)
+        {
+            var result = await notificationService.GetActionableCountAsync(cancellationToken);
             return StatusCode((int)result.StatusCode, result);
         }
 

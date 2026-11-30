@@ -175,10 +175,17 @@ public sealed class MentorTeachingProposalService(
             })
             .ToListAsync(ct);
 
+        var openedProposalIds = unitOfWork.StudyCohorts.Query()
+            .AsNoTracking()
+            .Where(c => c.MentorId == claims.Id && c.SourceProposalId != null)
+            .Select(c => c.SourceProposalId!.Value);
+
         var allProposals = await QueryProposalsWithIncludes()
             .Where(p => p.MentorId == claims.Id
                 && p.Status != MentorTeachingProposalStatus.Withdrawn
-                && !p.IsHiddenFromMentorHistory)
+                && p.Status != MentorTeachingProposalStatus.OpenedClass
+                && !p.IsHiddenFromMentorHistory
+                && !openedProposalIds.Contains(p.Id))
             .OrderByDescending(p => p.UpdatedAtUtc)
             .ToListAsync(ct);
 
@@ -229,10 +236,17 @@ public sealed class MentorTeachingProposalService(
         if (policyError is not null)
             return policyError;
 
+        var openedProposalIds = unitOfWork.StudyCohorts.Query()
+            .AsNoTracking()
+            .Where(c => c.MentorId == claims.Id && c.SourceProposalId != null)
+            .Select(c => c.SourceProposalId!.Value);
+
         var query = QueryProposalsWithIncludes()
             .Where(p => p.MentorId == claims.Id
                 && p.Status != MentorTeachingProposalStatus.Withdrawn
-                && !p.IsHiddenFromMentorHistory);
+                && p.Status != MentorTeachingProposalStatus.OpenedClass
+                && !p.IsHiddenFromMentorHistory
+                && !openedProposalIds.Contains(p.Id));
         if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "ALL", StringComparison.OrdinalIgnoreCase))
         {
             var normalizedStatus = status.Trim();
@@ -1238,16 +1252,13 @@ public sealed class MentorTeachingProposalService(
                 HttpStatusCode.Conflict,
                 "PROPOSAL_NOT_APPROVED");
 
-        var minEnrollmentDays = policy!.MinimumPublishedEnrollmentDays > 0
-            ? policy.MinimumPublishedEnrollmentDays
-            : MentorSlotPolicy.MinimumPublishedEnrollmentDays;
         var todayVn = DateOnly.FromDateTime(LocalTime(nowUtc));
-        var minDeadlineDate = todayVn.AddDays(minEnrollmentDays);
+        var minDeadlineDate = todayVn;
         var requestedDeadline = request?.EnrollmentDeadlineLocalDate ?? minDeadlineDate;
 
         if (requestedDeadline < minDeadlineDate)
             return ApiResponse<ApprovalSchedulePreviewResponse>.Fail(
-                $"Hạn tuyển sinh phải cách thời điểm hiện tại ít nhất {minEnrollmentDays} ngày (tối thiểu từ {minDeadlineDate:dd/MM/yyyy}).",
+                $"Hạn tuyển sinh không được trước ngày {minDeadlineDate:dd/MM/yyyy}.",
                 HttpStatusCode.BadRequest,
                 "ENROLLMENT_DEADLINE_TOO_EARLY");
 
@@ -1281,14 +1292,11 @@ public sealed class MentorTeachingProposalService(
         if (policyError is not null)
             return policyError;
 
-        var minEnrollmentDays = policy!.MinimumPublishedEnrollmentDays > 0
-            ? policy.MinimumPublishedEnrollmentDays
-            : MentorSlotPolicy.MinimumPublishedEnrollmentDays;
         var todayVn = DateOnly.FromDateTime(LocalTime(nowUtc));
-        var minDeadlineDate = todayVn.AddDays(minEnrollmentDays);
+        var minDeadlineDate = todayVn;
         if (request.EnrollmentDeadlineLocalDate < minDeadlineDate)
             return ApiResponse<OpenEnrollmentConfirmResponse>.Fail(
-                $"Hạn tuyển sinh phải cách thời điểm hiện tại ít nhất {minEnrollmentDays} ngày (tối thiểu từ {minDeadlineDate:dd/MM/yyyy}).",
+                $"Hạn tuyển sinh không được trước ngày {minDeadlineDate:dd/MM/yyyy}.",
                 HttpStatusCode.BadRequest,
                 "ENROLLMENT_DEADLINE_TOO_EARLY");
 
@@ -1455,6 +1463,34 @@ public sealed class MentorTeachingProposalService(
 
                 var levelCode = proposal.CertificateLevel?.Code ?? "JLPT";
                 var vnStart = LocalTime(createdCohort.StartsAt);
+                var openedAdminIds = await unitOfWork.UserAccounts.Query().AsNoTracking()
+                    .Where(u => u.Role == Role.Admin && !u.IsDeleted && u.Id != proposal.MentorId)
+                    .Select(u => u.Id)
+                    .ToListAsync(token);
+
+                var openedNotifications = new List<object>
+                {
+                    new
+                    {
+                        UserId = proposal.MentorId,
+                        Title = $"Lớp {levelCode} đã mở tuyển sinh",
+                        Message = $"Lớp \"{createdCohort.Name}\" ({createdSlots.Count} buổi) đã mở tuyển sinh đến hết {request.EnrollmentDeadlineLocalDate:dd/MM/yyyy} và dự kiến bắt đầu ngày {vnStart:dd/MM/yyyy}.",
+                        Type = "CohortLifecycle",
+                        LinkUrl = $"/mentor-study-courses/?detail={createdCohort.Id}",
+                    },
+                };
+                foreach (var adminId in openedAdminIds)
+                {
+                    openedNotifications.Add(new
+                    {
+                        UserId = adminId,
+                        Title = $"Lớp {levelCode} đã mở tuyển sinh",
+                        Message = $"Giáo viên {mentorName} vừa mở tuyển sinh lớp \"{createdCohort.Name}\" ({createdSlots.Count} buổi), hạn tuyển sinh {request.EnrollmentDeadlineLocalDate:dd/MM/yyyy} và dự kiến bắt đầu ngày {vnStart:dd/MM/yyyy}.",
+                        Type = "CohortLifecycle",
+                        LinkUrl = $"/admin/study-courses/?cohortId={createdCohort.Id}",
+                    });
+                }
+
                 unitOfWork.AddMentorOutboxEvent(new MentorOutboxEvent
                 {
                     EventKey = $"proposal-opened-class:{proposal.Id}:c{createdCohort.Id}",
@@ -1464,17 +1500,7 @@ public sealed class MentorTeachingProposalService(
                     EventVersion = 1,
                     PayloadJson = JsonSerializer.Serialize(new
                     {
-                        Notifications = new[]
-                        {
-                            new
-                            {
-                                UserId = proposal.MentorId,
-                                Title = $"Lớp {levelCode} đã mở tuyển sinh",
-                                Message = $"Lớp \"{createdCohort.Name}\" ({createdSlots.Count} buổi) đã mở tuyển sinh đến hết {request.EnrollmentDeadlineLocalDate:dd/MM/yyyy} và dự kiến bắt đầu ngày {vnStart:dd/MM/yyyy}.",
-                                Type = "CohortLifecycle",
-                                LinkUrl = $"/mentor-study-courses/{createdCohort.Id}/",
-                            },
-                        },
+                        Notifications = openedNotifications,
                     }),
                     CreatedAtUtc = nowUtc,
                     AvailableAtUtc = nowUtc,
@@ -1515,6 +1541,7 @@ public sealed class MentorTeachingProposalService(
         if (sidebarNotifier is not null)
         {
             await sidebarNotifier.NotifyUsersAsync([claims.Id], "proposal_opened_class", ct);
+            await sidebarNotifier.NotifyAdminsAsync("proposal_opened_class", ct);
         }
 
         var loaded = await QueryProposalsWithIncludes(includeEvents: true).FirstAsync(p => p.Id == id, ct);
@@ -3029,7 +3056,7 @@ public sealed class MentorTeachingProposalService(
     {
         var candidate = CandidateFromEntity(proposal, policy);
         var (resolvedLevelCode, issues) = await EvaluateProposalStructureAsync(candidate, policy, ct);
-        var prepDays = Math.Max(MentorSlotPolicy.MinimumPreparationDays, policy.MinimumPreparationDays);
+        var prepDays = 0;
         var restMinutes = Math.Max(0, policy.RestMinutes);
         var sessionMinutes = policy.SessionMinutes;
         var weeklyCount = candidate.WeeklySessions.Count;
@@ -3678,8 +3705,8 @@ public sealed class MentorTeachingProposalService(
         AllowedGridSteps = [15, 30],
         OperatingStartMinute = DefaultOperatingStartMinute,
         OperatingEndMinute = DefaultOperatingEndMinute,
-        MinimumPreparationDays = p.MinimumPreparationDays,
-        MinimumPublishedEnrollmentDays = p.MinimumPublishedEnrollmentDays,
+        MinimumPreparationDays = 0,
+        MinimumPublishedEnrollmentDays = 0,
         CheckoutHoldMinutes = p.CheckoutHoldMinutes,
         MinCourseDurationWeeks = MentorSlotPolicy.MinCourseDurationWeeks,
         MaxCourseDurationWeeksTechnical = MentorSlotPolicy.MaxCourseDurationWeeksTechnical,

@@ -13,6 +13,7 @@ public sealed record CohortDeadlineProcessResult(
 /// </summary>
 public interface ICohortEnrollmentDeadlineService
 {
+    Task<CohortDeadlineProcessResult> CloseEarlyAsync(int cohortId, int mentorId, CancellationToken ct = default);
     Task<CohortDeadlineProcessResult> ProcessCohortIfPastCutoffAsync(int cohortId, CancellationToken ct = default);
     Task<int> ProcessAllPastCutoffCohortsAsync(CancellationToken ct = default);
 }

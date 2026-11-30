@@ -40,7 +40,12 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
     [HttpGet("users/{id:int}")]
     public async Task<IActionResult> GetUser(int id, CancellationToken ct)
     {
-        var user = await uow.UserAccounts.GetByIdAsync(id, ct);
+        var user = await uow.UserAccounts.Query().AsNoTracking()
+            .Include(x => x.TargetCertificateLevel)
+            .Include(x => x.AssessedCertificateLevel)
+            .Include(x => x.StartingCertificateLevel)
+            .Include(x => x.SelfDeclaredCertificateLevel)
+            .FirstOrDefaultAsync(x => x.Id == id, ct);
         return user is null ? NotFound(new { errorMessage = "Không tìm thấy người dùng." }) : Ok(UserDto(user));
     }
 
@@ -254,6 +259,12 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
         IsActive = !u.IsDeleted,
         u.CreatedDate,
         LastActivityAt = u.ModifiedDate ?? u.CreatedDate,
+        TargetJlptLevel = u.TargetCertificateLevel?.Code,
+        AssessedJlptLevel = u.AssessedCertificateLevel?.Code,
+        StartingJlptLevel = u.StartingCertificateLevel?.Code,
+        DeclaredJlptLevel = u.SelfDeclaredCertificateLevel?.Code ?? u.DeclaredJlptCertificateCode,
+        PlacementDecision = u.PlacementDecision.ToString(),
+        u.TargetExamDate,
     };
 }
 

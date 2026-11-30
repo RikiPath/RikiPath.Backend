@@ -34,6 +34,9 @@ public sealed class SidebarCounterNotifier(
                 await hubContext.Clients
                     .Group($"user_{userId}")
                     .SendAsync("SidebarCountersChanged", payload, cancellationToken);
+                await hubContext.Clients
+                    .Group($"user_{userId}")
+                    .SendAsync("NotificationsSynced", payload, cancellationToken);
             }
             catch
             {

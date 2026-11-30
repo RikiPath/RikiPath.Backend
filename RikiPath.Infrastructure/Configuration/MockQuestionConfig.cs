@@ -28,6 +28,21 @@ namespace RikiPath.Infrastructure.Configuration
             builder.Property(x => x.Topic).HasMaxLength(150);
             builder.Property(x => x.MockTestSectionId).HasColumnName("PracticeTestSectionId");
             builder.Property(x => x.AudioTranscript).HasColumnType("text");
+            // These legacy columns and relationships still exist in the migration chain.
+            // Keep them mapped while the active review data is stored in ContentBankItems.
+            builder.Property<int>("CertificateLevelId");
+            builder.Property<int>("LanguageSkillId");
+            builder.Property<int>("PublishStatus");
+            builder.Property<DateTime?>("PublishedAt").HasColumnType("timestamp without time zone");
+            builder.Property<string>("RightsStatus").HasMaxLength(100);
+            builder.Property<int?>("SourceQuestionId");
+
+            builder.HasOne<CertificateLevel>().WithMany()
+                .HasForeignKey("CertificateLevelId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            builder.HasOne<LanguageSkill>().WithMany()
+                .HasForeignKey("LanguageSkillId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            builder.HasOne<MockQuestion>().WithMany()
+                .HasForeignKey("SourceQuestionId").OnDelete(DeleteBehavior.SetNull);
 
             builder.HasOne(x => x.Passage)
                 .WithMany(x => x.Questions)
@@ -41,6 +56,9 @@ namespace RikiPath.Infrastructure.Configuration
 
             builder.HasIndex(x => x.QuestionIdentity);
             builder.HasIndex(x => x.ContentFingerprint);
+            builder.HasIndex("LanguageSkillId");
+            builder.HasIndex("SourceQuestionId");
+            builder.HasIndex("CertificateLevelId", "LanguageSkillId", "PublishStatus", "IsArchivedVersion");
             builder.HasIndex(x => new { x.MockTestSectionId, x.IsArchivedVersion });
         }
     }
