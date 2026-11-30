@@ -12,9 +12,13 @@ public static partial class NotificationDisplayNormalizer
 {
     private static readonly (Regex Pattern, string Replacement)[] PhraseRules =
     [
+        // Legacy class names sometimes already contain the "Lớp" prefix.
+        (new Regex(@"(?<![\p{L}\p{N}_])Lớp\s+Lớp(?=\s)", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Lớp"),
         // Mixed English-Vietnamese legacy phrasing
         (new Regex(@"\bAdmin\s+đã\s+approve\s+proposal\s+của\s+Mentor\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Quản trị viên đã phê duyệt đề xuất mở lớp của giáo viên"),
         (new Regex(@"\bAdmin\s+đã\s+approve\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Quản trị viên đã phê duyệt"),
+        // Keep historical assignment notices on the current Learner-facing wording.
+        (new Regex(@"^Có bài tập mới$", RegexOptions.Compiled), "Bạn được giao bài tập mới"),
 
         // Admin / Ban quản trị / Bộ phận quản trị → Quản trị viên (system actor phrases only)
         (new Regex(@"\bBan quản trị\b", RegexOptions.Compiled), "Quản trị viên"),
@@ -52,6 +56,16 @@ public static partial class NotificationDisplayNormalizer
         (new Regex(@"\(PaymentEnrollment\)", RegexOptions.Compiled), "(Thanh toán & Ghi danh)"),
         (new Regex(@"\(Other\)", RegexOptions.Compiled), "(Khác)"),
     ];
+
+    public static string ClassSubject(string? name, bool lowercasePrefix = false)
+    {
+        var value = name?.Trim() ?? string.Empty;
+        var subject = value.StartsWith("Lớp ", StringComparison.OrdinalIgnoreCase) ||
+                      value.Equals("Lớp", StringComparison.OrdinalIgnoreCase)
+            ? value
+            : string.IsNullOrEmpty(value) ? "Lớp" : $"Lớp {value}";
+        return lowercasePrefix ? $"l{subject[1..]}" : $"L{subject[1..]}";
+    }
 
     public static string Normalize(string? text)
     {

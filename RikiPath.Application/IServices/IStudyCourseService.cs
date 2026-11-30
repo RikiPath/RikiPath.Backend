@@ -69,9 +69,12 @@ public interface IStudyCourseService
     Task<ApiResponse<object>> CreateCohortMentorReviewAsync(int courseId, CreateCohortMentorReviewRequest request, CancellationToken ct);
     Task<ApiResponse<object>> UpdateCohortMentorReviewAsync(int courseId, int reviewId, UpdateCohortMentorReviewRequest request, CancellationToken ct);
     Task<ApiResponse<object>> CohortMentorReviewsAsync(int courseId, CancellationToken ct);
+    Task<ApiResponse<object>> CohortClassMentorReviewsAsync(int cohortId, CancellationToken ct);
     Task<ApiResponse<object>> MentorCohortReviewSummaryAsync(int mentorId, CancellationToken ct);
-    Task<ApiResponse<object>> CreateCohortComplaintAsync(int courseId, string? category, string? message, int? mentorId, bool refundReviewRequested, Guid idempotencyKey, IFormFile? evidence, CancellationToken ct);
+    Task<ApiResponse<object>> CreateCohortComplaintAsync(int courseId, string? category, string? message, int? mentorId, bool refundReviewRequested, Guid idempotencyKey, IFormFile? evidence, string? title, int? courseSessionId, CancellationToken ct);
     Task<ApiResponse<object>> CohortComplaintsAsync(string? status, CancellationToken ct);
+    Task<ApiResponse<object>> CohortComplaintWorkflowAsync(int complaintId, ComplaintWorkflowRequest request, CancellationToken ct);
+    Task<PrivateVerificationReadResult?> CohortComplaintSupplementEvidenceAsync(int complaintId, int eventId, CancellationToken ct);
     Task<ApiResponse<object>> CohortComplaintDetailAsync(int complaintId, CancellationToken ct);
     Task<ApiResponse<object>> RespondCohortComplaintAsync(int complaintId, RespondCohortComplaintRequest request, CancellationToken ct);
     Task<ApiResponse<object>> DecideCohortComplaintAsync(int complaintId, DecideCohortComplaintRequest request, CancellationToken ct);

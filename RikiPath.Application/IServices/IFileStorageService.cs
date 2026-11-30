@@ -18,5 +18,11 @@ namespace RikiPath.Application.IServices
             Stream fileStream, string contentType, int ownerId, CancellationToken cancellationToken);
         Task VerifyPrivateVerificationAsync(string storedUrl, CancellationToken cancellationToken);
         Task<PrivateVerificationReadResult> OpenPrivateVerificationAsync(string storedUrl, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Removes a private object that was uploaded but never referenced (compensation after a failed save).
+        /// Never call it for a reference already persisted in the database.
+        /// </summary>
+        Task DeletePrivateVerificationAsync(string storedUrl, CancellationToken cancellationToken);
     }
 }

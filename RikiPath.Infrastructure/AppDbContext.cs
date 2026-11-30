@@ -73,6 +73,8 @@ namespace RikiPath.Infrastructure
         public DbSet<HomeworkAssignment> HomeworkAssignments { get; set; }
         public DbSet<HomeworkAssignmentLesson> HomeworkAssignmentLessons { get; set; }
         public DbSet<HomeworkSubmission> HomeworkSubmissions { get; set; }
+        public DbSet<HomeworkAssignmentAttachment> HomeworkAssignmentAttachments { get; set; }
+        public DbSet<HomeworkSubmissionFile> HomeworkSubmissionFiles { get; set; }
 
         // AI learning path & AI grading
         public DbSet<RecommendedLearningPath> RecommendedLearningPaths { get; set; }
@@ -187,6 +189,8 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new LearnerPracticeAnswerConfig());
             modelBuilder.ApplyConfiguration(new HomeworkAssignmentConfig());
             modelBuilder.ApplyConfiguration(new HomeworkSubmissionConfig());
+            modelBuilder.ApplyConfiguration(new HomeworkAssignmentAttachmentConfig());
+            modelBuilder.ApplyConfiguration(new HomeworkSubmissionFileConfig());
 
             modelBuilder.ApplyConfiguration(new RecommendedLearningPathConfig());
             modelBuilder.ApplyConfiguration(new PracticeSubmissionConfig());
@@ -255,6 +259,7 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new CohortScheduleRequestConfig());
             modelBuilder.ApplyConfiguration(new CohortScheduleRequestEventConfig());
             modelBuilder.ApplyConfiguration(new CohortMentorReviewConfig());
+            modelBuilder.ApplyConfiguration(new CohortLearningFeedbackConfig());
             modelBuilder.ApplyConfiguration(new CohortComplaintConfig());
             modelBuilder.ApplyConfiguration(new CohortComplaintEventConfig());
             modelBuilder.ApplyConfiguration(new StudyCourseConfig());

@@ -103,9 +103,10 @@ public sealed class MentorLearnerSkillProfileService(
         int learnerId, int? cohortId = null, CancellationToken cancellationToken = default)
     {
         var actor = claims.GetUserClaim();
+        var isAdminActor = actor.Role == Role.Admin;
         var isMentorActor = actor.Role == Role.Mentor;
         var isSelfLearnerActor = actor.Role == Role.Learner && actor.Id == learnerId;
-        if (!isMentorActor && !isSelfLearnerActor)
+        if (!isAdminActor && !isMentorActor && !isSelfLearnerActor)
             return ApiResponse<MentorLearnerSkillProfileResponse>.Fail(
                 "Bạn không có quyền xem hồ sơ năng lực học viên này.", HttpStatusCode.Forbidden);
         if (learnerId <= 0)
@@ -127,7 +128,9 @@ public sealed class MentorLearnerSkillProfileService(
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(x => x.Id == cohortId.Value, cancellationToken);
 
-            if (cohort is null || (isMentorActor && cohort.MentorId != actor.Id))
+            if (cohort is null)
+                return ApiResponse<MentorLearnerSkillProfileResponse>.NotFound("Không tìm thấy lớp học.");
+            if (isMentorActor && cohort.MentorId != actor.Id)
                 return ApiResponse<MentorLearnerSkillProfileResponse>.Fail(
                     "Bạn chỉ được xem hồ sơ học viên thuộc lớp nhóm do mình phụ trách.", HttpStatusCode.Forbidden);
 
@@ -165,7 +168,7 @@ public sealed class MentorLearnerSkillProfileService(
                 .Where(c => c.LearnerId == learnerId
                     && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
                     && (c.Status == "Active" || c.Status == "Completed" || c.Status == "Ready")
-                    && (isSelfLearnerActor || c.MentorId == actor.Id || (c.Cohort != null && c.Cohort.MentorId == actor.Id)))
+                    && (isAdminActor || isSelfLearnerActor || c.MentorId == actor.Id || (c.Cohort != null && c.Cohort.MentorId == actor.Id)))
                 .OrderByDescending(c => c.Id)
                 .FirstOrDefaultAsync(cancellationToken);
 
@@ -179,7 +182,16 @@ public sealed class MentorLearnerSkillProfileService(
 
         var learner = await uow.UserAccounts.Query().AsNoTracking()
             .Where(u => u.Id == learnerId && !u.IsDeleted)
-            .Select(u => new { u.Id, u.FirstName, u.LastName, u.AvatarUrl })
+            .Select(u => new
+            {
+                u.Id,
+                u.FirstName,
+                u.LastName,
+                u.AvatarUrl,
+                TargetJlptLevel = u.TargetCertificateLevel != null ? u.TargetCertificateLevel.Code : null,
+                AssessedJlptLevel = u.AssessedCertificateLevel != null ? u.AssessedCertificateLevel.Code : null,
+                u.TargetExamDate,
+            })
             .SingleOrDefaultAsync(cancellationToken);
         if (learner is null)
             return ApiResponse<MentorLearnerSkillProfileResponse>.NotFound("Không tìm thấy học viên.");
@@ -1199,7 +1211,7 @@ public sealed class MentorLearnerSkillProfileService(
             cohortId,
             scopeType,
             enrollmentId,
-            baselinePlacement?.AssessedJlptLevel,
+            baselinePlacement?.AssessedJlptLevel ?? learner.AssessedJlptLevel,
             skillMetrics,
             hwStats,
             cohortContext,
@@ -1207,6 +1219,8 @@ public sealed class MentorLearnerSkillProfileService(
             preCoursePracticeSkills,
             inClassCompetency,
             comparison,
-            parallelSelfStudySkills));
+            parallelSelfStudySkills,
+            learner.TargetJlptLevel,
+            learner.TargetExamDate));
     }
 }

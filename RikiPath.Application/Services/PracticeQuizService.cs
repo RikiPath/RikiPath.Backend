@@ -240,9 +240,12 @@ public class PracticeQuizService(
         try
         {
             var userId = claimService.GetUserClaim().Id;
+            // Homework practice follows the homework deadline: no late attempts after DueAt.
+            var homeworkNowUtc = DateTime.UtcNow;
             if (assignmentId.HasValue && !await unitOfWork.HomeworkAssignments.Query().AnyAsync(assignment =>
                     assignment.Id == assignmentId && assignment.LearnerId == userId && !assignment.IsDeleted &&
-                    assignment.Status == "Assigned" && assignment.Exercises.Any(link =>
+                    assignment.Status == "Assigned" && (assignment.DueAt == null || assignment.DueAt > homeworkNowUtc) &&
+                    assignment.Exercises.Any(link =>
                         link.PracticeExerciseId == practiceExerciseId), cancellationToken))
                 return ApiResponse<PracticeExerciseAttemptResponse>.NotFound("Không tìm thấy bài luyện tập được giao.");
 
@@ -389,9 +392,11 @@ public class PracticeQuizService(
             var attempt = await unitOfWork.PracticeExerciseAttempts.GetByIdAsync(attemptId, cancellationToken);
             if (attempt is null || attempt.IsDeleted || attempt.UserId != userId || attempt.HomeworkAssignmentId != assignmentId)
                 return ApiResponse<PracticeExerciseAttemptResultResponse>.NotFound("Không tìm thấy lượt làm bài.");
+            var homeworkNowUtc = DateTime.UtcNow;
             if (assignmentId.HasValue && !await unitOfWork.HomeworkAssignments.Query().AnyAsync(assignment =>
                     assignment.Id == assignmentId && assignment.LearnerId == userId && !assignment.IsDeleted &&
-                    assignment.Status == "Assigned", cancellationToken))
+                    assignment.Status == "Assigned" && (assignment.DueAt == null || assignment.DueAt > homeworkNowUtc),
+                    cancellationToken))
                 return ApiResponse<PracticeExerciseAttemptResultResponse>.Fail("Bài tập đã đóng.",
                     HttpStatusCode.Conflict, "HOMEWORK_CLOSED");
             if (attempt.IsCompleted)

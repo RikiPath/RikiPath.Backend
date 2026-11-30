@@ -104,7 +104,7 @@ namespace RikiPath.Application.Services
                         Message = sb.ToString().TrimEnd(),
                         Type = "CONTENT_REJECTED_PARTIAL",
                         IsRead = false,
-                        LinkUrl = "/author-dashboard",
+                        LinkUrl = "/author-dashboard/?status=Rejected",
                         CreatedDate = now
                     };
                 }

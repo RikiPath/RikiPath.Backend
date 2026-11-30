@@ -34,7 +34,7 @@ public sealed class CohortComplaintConfig : IEntityTypeConfiguration<CohortCompl
             t.HasCheckConstraint("CK_CohortComplaint_Category",
                 "\"Category\" IN ('TeachingQuality', 'MentorConduct', 'Schedule', 'PaymentEnrollment', 'Other')");
             t.HasCheckConstraint("CK_CohortComplaint_Status",
-                "\"Status\" IN ('Open', 'UnderReview', 'Resolved', 'Rejected')");
+                "\"Status\" IN ('Open', 'UnderReview', 'NeedsInformation', 'Resolved', 'Rejected', 'Withdrawn')");
             t.HasCheckConstraint("CK_CohortComplaint_Message",
                 "length(btrim(\"Message\")) BETWEEN 10 AND 2000");
             t.HasCheckConstraint("CK_CohortComplaint_RefundReview",
@@ -45,6 +45,10 @@ public sealed class CohortComplaintConfig : IEntityTypeConfiguration<CohortCompl
         b.HasKey(x => x.Id);
         b.Property(x => x.Category).HasMaxLength(30).IsRequired();
         b.Property(x => x.Message).HasMaxLength(2000).IsRequired();
+        b.Property(x => x.Title).HasMaxLength(200);
+        b.Property(x => x.MentorDisclosure).HasMaxLength(2000);
+        b.Property(x => x.MentorAccessGrantedAtUtc).HasColumnType("timestamp with time zone");
+        b.HasOne(x => x.CourseSession).WithMany().HasForeignKey(x => x.CourseSessionId).OnDelete(DeleteBehavior.Restrict);
         b.Property(x => x.EvidenceUrl).HasMaxLength(500);
         b.Property(x => x.Status).HasMaxLength(20).IsRequired();
         b.Property(x => x.MentorResponse).HasMaxLength(2000);
@@ -65,11 +69,33 @@ public sealed class CohortComplaintConfig : IEntityTypeConfiguration<CohortCompl
     }
 }
 
+public sealed class CohortLearningFeedbackConfig : IEntityTypeConfiguration<CohortLearningFeedback>
+{
+    public void Configure(EntityTypeBuilder<CohortLearningFeedback> b)
+    {
+        b.ToTable("CohortLearningFeedback"); b.HasKey(x => x.Id);
+        b.Property(x => x.Topic).HasMaxLength(30).IsRequired();
+        b.Property(x => x.Message).HasMaxLength(2000).IsRequired();
+        b.Property(x => x.Response).HasMaxLength(2000);
+        b.Property(x => x.EvidenceUrl).HasMaxLength(500);
+        b.Property(x => x.CreatedAtUtc).HasColumnType("timestamp with time zone");
+        b.Property(x => x.RespondedAtUtc).HasColumnType("timestamp with time zone");
+        b.Property(x => x.Revision).IsConcurrencyToken();
+        b.HasIndex(x => new { x.LearnerId, x.IdempotencyKey }).IsUnique();
+        b.HasOne(x => x.Course).WithMany().HasForeignKey(x => x.CourseId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne(x => x.CourseSession).WithMany().HasForeignKey(x => x.CourseSessionId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne(x => x.Learner).WithMany().HasForeignKey(x => x.LearnerId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne(x => x.Mentor).WithMany().HasForeignKey(x => x.MentorId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<UserAccount>().WithMany().HasForeignKey(x => x.RespondedById).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
 public sealed class CohortComplaintEventConfig : IEntityTypeConfiguration<CohortComplaintEvent>
 {
     public void Configure(EntityTypeBuilder<CohortComplaintEvent> b)
     {
         b.ToTable("CohortComplaintEvents");
+        b.Property(x => x.EvidenceUrl).HasMaxLength(500);
         b.HasKey(x => x.Id);
         b.Property(x => x.Action).HasMaxLength(40).IsRequired();
         b.Property(x => x.ActorRole).HasMaxLength(20).IsRequired();

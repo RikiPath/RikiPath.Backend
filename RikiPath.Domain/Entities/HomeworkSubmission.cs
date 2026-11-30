@@ -20,4 +20,5 @@ public class HomeworkSubmission : Base
     public int RevisionCount { get; set; } = 1;
     public DateTime? LastRevisedAtUtc { get; set; }
     public GradingResult? GradingResult { get; set; }
+    public List<HomeworkSubmissionFile> Files { get; set; } = new();
 }
