@@ -542,16 +542,10 @@ internal class Program
         // 10. Middleware Pipeline
         app.UseForwardedHeaders();
         app.UseMiddleware<RequestObservabilityAndSecurityMiddleware>();
-        if (app.Environment.IsDevelopment())
-        {
-            app.UseDeveloperExceptionPage();
-        }
-        else
-        {
-            // Lỗi chưa xử lý trả về ApiResponse chuẩn qua GlobalApiExceptionHandler (không lộ stack trace/SQL).
-            app.UseExceptionHandler();
-            app.UseHsts();
-        }
+        // API errors have the same safe, correlated response in every environment.
+        // DeveloperExceptionPage can include request headers and credentials in ProblemDetails.
+        app.UseExceptionHandler();
+        if (!app.Environment.IsDevelopment()) app.UseHsts();
         app.UseSwagger();
         app.UseSwaggerUI(c =>
         {

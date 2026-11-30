@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.Common;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
@@ -238,9 +239,9 @@ public sealed partial class StudyCourseService
                 "REPLACEMENT_INVARIANT", "Sĩ số hoặc ghi danh bị thay đổi ngoài dự kiến.", HttpStatusCode.Conflict);
             var learnerIds = enrollments.Where(x => x.Status == "Active" && x.PaymentStatus is "Paid" or "PartiallyRefunded").Select(x => x.LearnerId).ToList();
             QueueNotifications($"cohort-mentor-replacement:{assignment.Id}", "StudyCohort", cohort.Id.ToString(),
-                learnerIds.Select(id => (id, "Lớp học có Giáo viên mới", $"Từ buổi {e.FromSessionNumber}, lớp {cohort.Name} sẽ do Giáo viên mới phụ trách.", "CohortMentorReplaced", (string?)"/my-courses"))
-                    .Append((r.MentorId, "Bạn được phân công lớp mới", $"Bạn phụ trách lớp {cohort.Name} từ buổi {e.FromSessionNumber}.", "CohortMentorReplaced", (string?)$"/mentor/cohorts/{cohort.Id}"))
-                    .Append((previousMentorId, "Thay đổi phân công lớp", $"Lớp {cohort.Name} đã được chuyển cho Giáo viên khác phụ trách từ buổi {e.FromSessionNumber}.", "CohortMentorReplaced", (string?)"/mentor/cohorts")));
+                learnerIds.Select(id => (id, "Lớp học có Giáo viên mới", $"Từ buổi {e.FromSessionNumber}, {NotificationDisplayNormalizer.ClassSubject(cohort.Name, lowercasePrefix: true)} sẽ do Giáo viên mới phụ trách.", "CohortMentorReplaced", (string?)"/my-courses"))
+                    .Append((r.MentorId, "Bạn được phân công lớp mới", $"Bạn phụ trách {NotificationDisplayNormalizer.ClassSubject(cohort.Name, lowercasePrefix: true)} từ buổi {e.FromSessionNumber}.", "CohortMentorReplaced", (string?)$"/mentor/cohorts/{cohort.Id}"))
+                    .Append((previousMentorId, "Thay đổi phân công lớp", $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} đã được chuyển cho Giáo viên khác phụ trách từ buổi {e.FromSessionNumber}.", "CohortMentorReplaced", (string?)"/mentor/cohorts")));
             await uow.SaveChangesAsync(token);
             result = new { AssignmentId = assignment.Id, CohortId = cohort.Id, assignment.MentorId, assignment.PreviousMentorId,
                 assignment.EffectiveFromSessionNumber, assignment.AffectedSessionCount, CohortRevision = cohort.Revision, Idempotent = false };

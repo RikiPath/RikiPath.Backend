@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.Common;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Responses;
 using RikiPath.Domain.Entities;
@@ -248,21 +249,24 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                 }
                 cohort.Revision++;
                 recipients = roster.Select(c => c.LearnerId).Append(cohort.MentorId).Distinct().ToList();
-                var eventType = start ? "SessionStarted" : cohort.Status == "Completed" ? "CohortCompleted" : "SessionCompleted";
-                uow.AddMentorOutboxEvent(new MentorOutboxEvent
+                if (!start && cohort.Status == "Completed")
                 {
-                    EventKey = $"class-session:{session.Id}:{eventType}", AggregateType = "StudyCohort", AggregateId = cohort.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    EventType = "CohortLearningNotification", EventVersion = 1,
-                    PayloadJson = JsonSerializer.Serialize(new { Notifications = recipients.Select(id => new {
-                        UserId = id, Title = start ? "Buổi học đã bắt đầu" : cohort.Status == "Completed" ? "Khóa học đã hoàn thành" : "Buổi học đã hoàn thành",
-                        Message = cohort.Status == "Completed" && id != cohort.MentorId
-                            ? $"Khóa học {cohort.Name} đã hoàn thành; bạn có thể đánh giá Giáo viên."
-                            : nextOpened is not null
-                                ? $"Lớp {cohort.Name} — buổi {session.Number} đã hoàn thành; buổi {nextOpened.Number} đã mở."
-                                : $"Lớp {cohort.Name} — buổi {session.Number}.", Type = eventType,
-                        LinkUrl = id == cohort.MentorId ? $"/mentor-study-courses/{cohort.Id}/" : $"/my-courses/{roster.First(c => c.LearnerId == id).Id}/"
-                    }) }), CreatedAtUtc = DateTime.UtcNow, AvailableAtUtc = DateTime.UtcNow
-                });
+                    // Notify once for the completed course, not for each started/completed session.
+                    uow.AddMentorOutboxEvent(new MentorOutboxEvent
+                    {
+                        EventKey = $"class-session:{session.Id}:CohortCompleted", AggregateType = "StudyCohort",
+                        AggregateId = cohort.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        EventType = "CohortLearningNotification", EventVersion = 1,
+                        PayloadJson = JsonSerializer.Serialize(new { Notifications = recipients.Select(id => new {
+                            UserId = id, Title = "Khóa học đã hoàn thành",
+                            Message = id == cohort.MentorId
+                                ? $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} đã hoàn thành toàn bộ buổi học."
+                                : $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} đã hoàn thành toàn bộ buổi học; bạn có thể đánh giá Giáo viên.",
+                            Type = "CohortCompleted",
+                            LinkUrl = id == cohort.MentorId ? $"/mentor-study-courses/{cohort.Id}/" : $"/my-courses/{roster.First(c => c.LearnerId == id).Id}/"
+                        }) }), CreatedAtUtc = DateTime.UtcNow, AvailableAtUtc = DateTime.UtcNow
+                    });
+                }
                 if (!start && pendingAttendance > 0)
                 {
                     // Một công việc duy nhất cho mỗi buổi (EventKey unique); actionable count tự hết khi bổ sung đủ.
@@ -273,7 +277,7 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                         EventType = "CohortLearningNotification", EventVersion = 1,
                         PayloadJson = JsonSerializer.Serialize(new { Notifications = new[] { new {
                             UserId = session.Availability.MentorId, Title = "Chưa hoàn tất điểm danh",
-                            Message = $"Lớp {cohort.Name} — buổi {session.Number} còn {pendingAttendance} học viên chưa được điểm danh.",
+                            Message = $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} — buổi {session.Number} còn {pendingAttendance} học viên chưa được điểm danh.",
                             Type = "AttendancePending",
                             LinkUrl = $"/mentor-study-courses/{cohort.Id}/?section=attendance&session={session.Number}"
                         } } }), CreatedAtUtc = DateTime.UtcNow, AvailableAtUtc = DateTime.UtcNow

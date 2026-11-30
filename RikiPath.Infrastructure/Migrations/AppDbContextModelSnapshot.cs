@@ -2015,6 +2015,12 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("PlaybackPolicyJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<int>("PublishStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("timestamp without time zone");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
@@ -2736,6 +2742,70 @@ namespace RikiPath.Infrastructure.Migrations
                     b.ToTable("HomeworkAssignments");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.HomeworkAssignmentAttachment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<Guid>("FileKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<int>("HomeworkAssignmentId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("ModifiedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StorageReference")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FileKey");
+
+                    b.HasIndex("HomeworkAssignmentId");
+
+                    b.ToTable("HomeworkAssignmentAttachments");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.HomeworkAssignmentExercise", b =>
                 {
                     b.Property<int>("HomeworkAssignmentId")
@@ -2838,6 +2908,65 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("LessonId");
 
                     b.ToTable("HomeworkSubmissions");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.HomeworkSubmissionFile", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<Guid>("FileKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<int>("HomeworkSubmissionId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("ModifiedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StorageReference")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FileKey");
+
+                    b.HasIndex("HomeworkSubmissionId");
+
+                    b.ToTable("HomeworkSubmissionFiles");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.JlptExamSchedule", b =>
@@ -7686,6 +7815,9 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AudioUrl")
                         .HasColumnType("text");
 
+                    b.Property<int>("CertificateLevelId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("ContentFingerprint")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -7719,6 +7851,9 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("LanguageSkillId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("MockTestSectionId")
                         .HasColumnType("integer")
                         .HasColumnName("PracticeTestSectionId");
@@ -7741,6 +7876,12 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("PlaybackPolicyJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<int>("PublishStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("timestamp without time zone");
+
                     b.Property<string>("QuestionGroupTitle")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -7762,10 +7903,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("QuestionVersion")
                         .HasColumnType("integer");
 
+                    b.Property<string>("RightsStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("SkillMetadataJson")
                         .HasColumnType("jsonb");
 
                     b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("SourceQuestionId")
                         .HasColumnType("integer");
 
                     b.Property<string>("SourceReference")
@@ -7794,11 +7942,17 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("ContentFingerprint");
 
+                    b.HasIndex("LanguageSkillId");
+
                     b.HasIndex("PassageId");
 
                     b.HasIndex("QuestionIdentity");
 
+                    b.HasIndex("SourceQuestionId");
+
                     b.HasIndex("MockTestSectionId", "IsArchivedVersion");
+
+                    b.HasIndex("CertificateLevelId", "LanguageSkillId", "PublishStatus", "IsArchivedVersion");
 
                     b.ToTable("MockQuestions");
                 });
@@ -7907,6 +8061,16 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Property<int?>("ParentExamId")
                         .HasColumnType("integer");
+
+                    b.Property<int>("PublishStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("RightsStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<string>("SourceReference")
                         .HasMaxLength(300)
@@ -11845,6 +12009,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("StudyCourse");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.HomeworkAssignmentAttachment", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.HomeworkAssignment", "HomeworkAssignment")
+                        .WithMany("Attachments")
+                        .HasForeignKey("HomeworkAssignmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("HomeworkAssignment");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.HomeworkAssignmentExercise", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.HomeworkAssignment", "HomeworkAssignment")
@@ -11907,6 +12082,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("Learner");
 
                     b.Navigation("Lesson");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.HomeworkSubmissionFile", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.HomeworkSubmission", "HomeworkSubmission")
+                        .WithMany("Files")
+                        .HasForeignKey("HomeworkSubmissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("HomeworkSubmission");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.JlptLevelPayCoefficient", b =>
@@ -12965,6 +13151,18 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MockQuestion", b =>
                 {
+                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", null)
+                        .WithMany()
+                        .HasForeignKey("CertificateLevelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", null)
+                        .WithMany()
+                        .HasForeignKey("LanguageSkillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("RikiPath.Domain.Entities.MockTestSection", "MockTestSection")
                         .WithMany("Questions")
                         .HasForeignKey("MockTestSectionId")
@@ -12973,6 +13171,11 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasOne("RikiPath.Domain.Entities.ContentPassage", "Passage")
                         .WithMany("Questions")
                         .HasForeignKey("PassageId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("RikiPath.Domain.Entities.MockQuestion", null)
+                        .WithMany()
+                        .HasForeignKey("SourceQuestionId")
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("MockTestSection");
@@ -13761,6 +13964,8 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.HomeworkAssignment", b =>
                 {
+                    b.Navigation("Attachments");
+
                     b.Navigation("Exercises");
 
                     b.Navigation("HomeworkAssignmentLessons");
@@ -13770,6 +13975,8 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.HomeworkSubmission", b =>
                 {
+                    b.Navigation("Files");
+
                     b.Navigation("GradingResult");
                 });
 

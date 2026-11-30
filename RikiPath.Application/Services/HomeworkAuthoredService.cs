@@ -18,7 +18,13 @@ public sealed partial class HomeworkService
     private const string SpeakingHomework = "Speaking";
     private const int AudioLimit = 5 * 1024 * 1024;
 
-    private sealed record AuthoredDefinition(string Type, string Level, HomeworkAuthoredQuestion[] Questions);
+// Legacy authored homework (MultipleChoice / Writing / Speaking) keeps Type/Level/Questions. New class homework has
+    // Type = null and may only carry the Mentor's private AnswerGuide (đáp án / hướng dẫn chấm) — never sent to learners.
+    private sealed record AuthoredDefinition(string? Type, string? Level, HomeworkAuthoredQuestion[]? Questions, string? AnswerGuide = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public HomeworkAuthoredQuestion[] QuestionList => Questions ?? [];
+    }
 
     private static AuthoredDefinition? ReadAuthoredDefinition(string? json) =>
         json is null ? null : JsonSerializer.Deserialize<AuthoredDefinition>(json, HomeworkJson);
@@ -94,17 +100,24 @@ public sealed partial class HomeworkService
     }
 
     private static bool HasValidSelections(AuthoredDefinition definition, int[]? selected) =>
-        selected is not null && selected.Length == definition.Questions.Length &&
-        selected.Select((option, index) => option >= 0 && option < definition.Questions[index].Options.Length).All(valid => valid);
+        selected is not null && selected.Length == definition.QuestionList.Length &&
+        selected.Select((option, index) => option >= 0 && option < definition.QuestionList[index].Options.Length).All(valid => valid);
 
     private static HomeworkItem WithAuthoredDefinition(HomeworkItem item, HomeworkAssignment assignment, Role role)
     {
         if (ReadAuthoredDefinition(assignment.AuthoredDefinitionJson) is not { } definition)
             return item;
-        var questions = role is Role.Mentor or Role.Admin
-            ? definition.Questions
-            : definition.Questions.Select(question => new HomeworkAuthoredQuestion(question.Question, question.Options)).ToArray();
-        return item with { AssignmentType = definition.Type, JlptLevel = definition.Level, Questions = questions };
+        var staff = role is Role.Mentor or Role.Admin;
+        var questions = staff
+            ? definition.QuestionList
+            : definition.QuestionList.Select(question => new HomeworkAuthoredQuestion(question.Question, question.Options)).ToArray();
+        return item with
+        {
+            AssignmentType = definition.Type,
+            JlptLevel = definition.Level,
+            Questions = questions.Length > 0 ? questions : null,
+            AnswerGuide = staff ? definition.AnswerGuide : null,
+        };
     }
 
     public async Task<ApiResponse<HomeworkSubmissionDetail>> SubmitAudioAsync(int id, IFormFile? file, CancellationToken ct)

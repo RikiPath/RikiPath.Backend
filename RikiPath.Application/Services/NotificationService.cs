@@ -120,7 +120,7 @@ namespace RikiPath.Application.Services
             bool onlyUnread,
             CancellationToken cancellationToken)
         {
-            var candidateQuery = unitOfWork.Notifications.Query()
+            var candidateQuery = NotificationVisibilityPolicy.Visible(unitOfWork.Notifications.Query())
                 .AsNoTracking()
                 .Where(n => n.UserId == userId
                     && (NotificationSemanticResolver.ActionableCandidateTypes.Contains(n.Type)
@@ -325,6 +325,8 @@ namespace RikiPath.Application.Services
 
             {
 
+                if (NotificationVisibilityPolicy.IsSuppressed(type, title)) return;
+
                 var userId = claimService.GetUserClaim().Id;
 
                 var user = await unitOfWork.UserAccounts.GetByIdAsync(userId);
@@ -450,6 +452,14 @@ namespace RikiPath.Application.Services
         {
             try
             {
+                // Old queued outbox events must not recreate retired session notices.
+                if (NotificationVisibilityPolicy.IsSuppressed(type, title))
+                    return ApiResponse<NotificationResponse>.Success(new NotificationResponse
+                    {
+                        Title = title, Message = message, Type = type, LinkUrl = linkUrl,
+                        IsRead = false, CreatedAt = DateTime.UtcNow,
+                    });
+
                 var targetUser = await unitOfWork.UserAccounts.GetByIdAsync(targetUserId, cancellationToken);
                 if (targetUser is not null && !NotificationPreferenceHelper.ShouldDeliverInApp(targetUser, type))
                 {
@@ -666,7 +676,8 @@ namespace RikiPath.Application.Services
 
         public async Task BroadcastPersistedNotificationAsync(Notification notification, CancellationToken cancellationToken = default)
         {
-            if (notification is null || notification.UserId <= 0 || hubContext is null)
+            if (notification is null || notification.UserId <= 0 || hubContext is null
+                || NotificationVisibilityPolicy.IsSuppressed(notification.Type, notification.Title))
                 return;
 
             try

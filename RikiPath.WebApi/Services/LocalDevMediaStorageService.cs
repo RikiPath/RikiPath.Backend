@@ -103,6 +103,7 @@ public sealed class LocalDevMediaStorageService : IFileStorageService
             "image/jpeg" => ".jpg",
             "image/png" => ".png",
             _ => HomeworkAudioFormat.Extension(contentType)
+                ?? HomeworkDocumentFormat.Extension(contentType)
                 ?? throw new ArgumentException("Loại tệp không được hỗ trợ.", nameof(contentType))
         };
 
@@ -128,6 +129,14 @@ public sealed class LocalDevMediaStorageService : IFileStorageService
         var path = ResolvePrivatePath(storedUrl);
         if (!File.Exists(path))
             throw new FileNotFoundException("Không tìm thấy tài liệu.", storedUrl);
+        return Task.CompletedTask;
+    }
+
+    public Task DeletePrivateVerificationAsync(string storedUrl, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = ResolvePrivatePath(storedUrl);
+        if (File.Exists(path)) File.Delete(path);
         return Task.CompletedTask;
     }
 

@@ -7,7 +7,7 @@ namespace RikiPath.WebApi.Services;
 /// <summary>Kho chứng chỉ riêng tư chỉ dành cho môi trường MentorQA cô lập.</summary>
 public sealed class LocalQaFileStorageService : IFileStorageService
 {
-    private const int MaxDocumentBytes = 5 * 1024 * 1024;
+    private const int MaxDocumentBytes = 10 * 1024 * 1024;
     private static readonly Regex ReferencePattern = new(
         @"^/(?<owner>[1-9][0-9]*)/(?<file>[a-f0-9]{32}\.(?:pdf|jpg|png|wav|mp3|m4a|webm))$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -40,7 +40,7 @@ public sealed class LocalQaFileStorageService : IFileStorageService
             "application/pdf" => "pdf",
             "image/jpeg" => "jpg",
             "image/png" => "png",
-            _ => HomeworkAudioFormat.Extension(contentType)?.TrimStart('.')
+            _ => (HomeworkAudioFormat.Extension(contentType) ?? HomeworkDocumentFormat.Extension(contentType))?.TrimStart('.')
                 ?? throw new ArgumentException("Loại tệp không được hỗ trợ.", nameof(contentType))
         };
         await using var document = new MemoryStream();
@@ -87,6 +87,7 @@ public sealed class LocalQaFileStorageService : IFileStorageService
         {
             ".pdf" => "application/pdf", ".jpg" => "image/jpeg", ".png" => "image/png",
             ".wav" => "audio/wav", ".mp3" => "audio/mpeg", ".m4a" => "audio/mp4", ".webm" => "audio/webm",
+            ".docx" => HomeworkDocumentFormat.DocxMediaType,
             _ => throw new ArgumentException("Loại chứng chỉ không hợp lệ.", nameof(storedUrl))
         };
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -103,6 +104,15 @@ public sealed class LocalQaFileStorageService : IFileStorageService
 
     public Task DeleteAsync(string storedFileName, string folder, CancellationToken cancellationToken)
         => throw new NotSupportedException("Kho QA không tự xóa tài liệu.");
+
+    // Only used to compensate an upload that was never saved (failed giao bài); persisted references are never deleted.
+    public Task DeletePrivateVerificationAsync(string storedUrl, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = Resolve(storedUrl);
+        if (File.Exists(path)) File.Delete(path);
+        return Task.CompletedTask;
+    }
 
     private string Resolve(string reference)
     {
@@ -130,6 +140,7 @@ public sealed class LocalQaFileStorageService : IFileStorageService
         "image/jpeg" => bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF,
         "image/png" => length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
             bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A,
+        HomeworkDocumentFormat.DocxMediaType => HomeworkDocumentFormat.HasZipSignature(bytes.AsSpan(0, (int)length)),
         _ => HomeworkAudioFormat.Detect(bytes.AsSpan(0, (int)length)) == contentType
     };
 }

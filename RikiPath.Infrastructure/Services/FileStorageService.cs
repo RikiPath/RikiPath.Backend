@@ -46,4 +46,8 @@ public sealed class FileStorageService(
 
     public Task<PrivateVerificationReadResult> OpenPrivateVerificationAsync(string reference, CancellationToken ct) =>
         audio.TryGetObjectKey(reference, out _) ? audio.OpenAsync(reference, ct) : supabase.OpenPrivateVerificationAsync(reference, ct);
+
+    // Compensation for unreferenced uploads; audio recordings are cleaned through their own lifecycle.
+    public Task DeletePrivateVerificationAsync(string reference, CancellationToken ct) =>
+        audio.TryGetObjectKey(reference, out _) ? audio.DeleteAsync(reference, ct) : supabase.DeletePrivateVerificationAsync(reference, ct);
 }

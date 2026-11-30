@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RikiPath.Application;
+using RikiPath.Application.Common;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
 using RikiPath.Domain.Entities;
@@ -323,7 +324,7 @@ public sealed class CohortEnrollmentDeadlineService(
                         {
                             UserId = cohort.MentorId,
                             Title = "Lớp của bạn đã sẵn sàng!",
-                            Message = $"Lớp {cohort.Name} ({levelLabel}) đã được chốt với {confirmedCount} học viên. Hãy chuẩn bị cho buổi dạy đầu tiên.",
+                            Message = $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} ({levelLabel}) đã được chốt với {confirmedCount} học viên. Hãy chuẩn bị cho buổi dạy đầu tiên.",
                             Type = "CohortOpened",
                             LinkUrl = $"/mentor-study-courses/{cohort.Id}/",
                         },
@@ -336,7 +337,7 @@ public sealed class CohortEnrollmentDeadlineService(
                         {
                             UserId = enrollment.LearnerId,
                             Title = "Lớp học của bạn đã mở!",
-                            Message = $"Lớp {cohort.Name} ({levelLabel}) đã sẵn sàng. Hãy xem lịch học và chuẩn bị cho buổi học đầu tiên.",
+                            Message = $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} ({levelLabel}) đã sẵn sàng. Hãy xem lịch học và chuẩn bị cho buổi học đầu tiên.",
                             Type = "CohortOpened",
                             LinkUrl = $"/my-courses/{enrollment.Id}/",
                         });

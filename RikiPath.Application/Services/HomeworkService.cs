@@ -31,7 +31,8 @@ public sealed partial class HomeworkService(
     IEmailTemplateService? emailTemplates = null,
     AppSettings? appSettings = null,
     ISidebarCounterNotifier? sidebarNotifier = null,
-    INotificationService? notificationService = null)
+    INotificationService? notificationService = null,
+    Microsoft.Extensions.Caching.Memory.IMemoryCache? memoryCache = null)
 {
     private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     private static readonly string[] SupportedLevels = ["N5", "N4", "N3", "N2", "N1"];
@@ -100,7 +101,8 @@ public sealed partial class HomeworkService(
             : ApiResponse<int>.Fail(batch.ErrorMessage ?? "Không thể giao bài tập cho lớp nhóm.", (HttpStatusCode)batch.StatusCode, batch.ErrorCode, errors: batch.Errors);
     }
 
-    public async Task<ApiResponse<List<int>>> CreateCohortAssignmentsAsync(int cohortId, CreateHomeworkRequest request, CancellationToken ct)
+    public async Task<ApiResponse<List<int>>> CreateCohortAssignmentsAsync(int cohortId, CreateHomeworkRequest request, CancellationToken ct,
+        HomeworkCreateExtras? extras = null)
     {
         var user = claims.GetUserClaim();
         if (user.Role != Role.Mentor)
@@ -151,7 +153,9 @@ public sealed partial class HomeworkService(
 
         List<(int LearnerId, int CourseId)> recipients;
         string scope;
-        Guid? groupKey = null;
+        // Every giao bài gets one group key (also for selected learners) so all recipient rows share attachments and
+        // are shown as one assignment.
+        Guid? groupKey = Guid.NewGuid();
         if (request.TargetLearnerIds is { Count: > 0 })
         {
             var distinctTargets = request.TargetLearnerIds.Distinct().ToList();
@@ -165,31 +169,126 @@ public sealed partial class HomeworkService(
         {
             recipients = activeEnrollments.Select(e => (e.LearnerId, e.Id)).ToList();
             scope = "CohortCommon";
-            groupKey = Guid.NewGuid();
         }
+
+        // Mentor decides the deadline; it is required for every new giao bài (no silent policy default).
+        if (!request.DueAt.HasValue)
+            return ApiResponse<List<int>>.Fail("Hãy chọn ngày và giờ hạn nộp.", HttpStatusCode.BadRequest, "HOMEWORK_DUE_REQUIRED");
+        var answerGuide = extras?.AnswerGuide?.Trim();
+        if (answerGuide?.Length > 10000)
+            return ApiResponse<List<int>>.Fail("Đáp án / hướng dẫn chấm tối đa 10.000 ký tự.");
+
+        // Legacy online formats (trắc nghiệm / viết / nói) still validate here for old clients; the current Web only
+        // sends content + files. The Mentor's answer guide is stored privately in the same definition JSON.
+        var authoredError = ValidateAuthoredDefinition(new HomeworkContentRequest(
+                request.Title, request.Instructions, request.DueAt, request.LessonIds, request.PracticeExerciseIds,
+                request.AssignmentType, request.JlptLevel, request.Questions),
+            out var authoredDefinition);
+        if (authoredError is not null)
+            return ApiResponse<List<int>>.Fail(authoredError, HttpStatusCode.BadRequest, "HOMEWORK_FORMAT_INVALID");
+        if (!string.IsNullOrEmpty(answerGuide))
+            authoredDefinition = authoredDefinition is null
+                ? new AuthoredDefinition(null, null, [], answerGuide)
+                : authoredDefinition with { AnswerGuide = answerGuide };
+        var authoredJson = authoredDefinition is null ? null : JsonSerializer.Serialize(authoredDefinition, HomeworkJson);
+        var promptUploads = extras?.PromptFiles ?? [];
+        var answerUploads = extras?.AnswerFiles ?? [];
 
         var defaultDeadlineDays = groupPolicies is null
             ? 7
             : (await groupPolicies.GetEffectiveAsync(DateTime.UtcNow, ct))?.HomeworkDeadlineDays ?? 7;
-        var validated = await ValidateAssignmentContentAsync(request, DateTime.UtcNow.AddDays(defaultDeadlineDays), ct);
+        var validated = await ValidateAssignmentContentAsync(request, DateTime.UtcNow.AddDays(defaultDeadlineDays), ct,
+            hasAuthoredQuestions: authoredDefinition is { Questions.Length: > 0 } || promptUploads.Count > 0);
         if (validated.Error is not null)
             return ApiResponse<List<int>>.Fail(validated.Error.ErrorMessage ?? "Yêu cầu giao bài không hợp lệ.", (HttpStatusCode)validated.Error.StatusCode);
 
+        // Upload each file once before anything is saved: a storage failure leaves no half-created homework.
+        var storedFiles = new List<(string Kind, string Reference, string FileName, string ContentType, long Size)>();
+        if (promptUploads.Count + answerUploads.Count > 0)
+        {
+            if (storage is null)
+                return ApiResponse<List<int>>.Fail("Kho tài liệu chưa sẵn sàng.", HttpStatusCode.ServiceUnavailable);
+            try
+            {
+                foreach (var (kind, list) in new[]
+                         {
+                             (HomeworkAssignmentAttachment.PromptKind, promptUploads),
+                             (HomeworkAssignmentAttachment.AnswerKeyKind, answerUploads),
+                         })
+                {
+                    foreach (var (file, contentType) in list)
+                    {
+                        await using var stream = file.OpenReadStream();
+                        var stored = await storage.UploadPrivateVerificationAsync(stream, contentType, user.Id, ct);
+                        storedFiles.Add((kind, stored.Url, SafeFileName(file.FileName, contentType), contentType, file.Length));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or ArgumentException
+                                           or IOException or OperationCanceledException)
+            {
+                // Files uploaded before the failing one are not referenced anywhere: remove them (no orphan objects).
+                await DiscardUnsavedUploadsAsync(storedFiles.Select(f => f.Reference));
+                if (ex is OperationCanceledException) throw;
+                return ApiResponse<List<int>>.Fail("Chưa lưu được tài liệu đính kèm. Hãy thử lại.", HttpStatusCode.BadGateway);
+            }
+        }
+        var fileKeys = storedFiles.Select(_ => Guid.NewGuid()).ToList();
+
         var created = new List<HomeworkAssignment>();
+        var notifications = new List<Notification>();
+        var cleanTitle = request.Title.Trim();
         foreach (var (learnerId, courseId) in recipients)
         {
             var assignment = BuildAssignment(user.Id, learnerId, null, cohortId, courseId, groupKey, scope, request, validated.DueAt, validated.LessonIds, validated.ExerciseIds);
+            assignment.AuthoredDefinitionJson = authoredJson;
+            for (var index = 0; index < storedFiles.Count; index++)
+            {
+                var file = storedFiles[index];
+                assignment.Attachments.Add(new HomeworkAssignmentAttachment
+                {
+                    FileKey = fileKeys[index],
+                    Kind = file.Kind,
+                    StorageReference = file.Reference,
+                    FileName = file.FileName,
+                    ContentType = file.ContentType,
+                    SizeBytes = file.Size,
+                    SortOrder = index + 1,
+                });
+            }
             await unit.HomeworkAssignments.AddAsync(assignment, ct);
             created.Add(assignment);
+            // The group key identifies this recipient's assignment before database-generated IDs exist.
+            // Keep the notification in the same SaveChanges as the assignments and attachments.
+            var dueText = validated.DueAt is { } due
+                ? $" · Hạn nộp: {new DateTimeOffset(due).ToOffset(TimeSpan.FromHours(7)):HH:mm dd/MM/yyyy}"
+                : string.Empty;
+            notifications.Add(await NotifyAsync(learnerId, "Bạn được giao bài tập mới", $"{cleanTitle}{dueText}", cohortId, ct,
+                assignmentGroupKey: groupKey));
         }
-        await unit.SaveChangesAsync(ct);
+        try
+        {
+            // Assignments, attachments and notifications are committed together in one SaveChanges.
+            await unit.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            // Nothing was persisted, so the uploaded objects are unreferenced; remove them, then surface the error.
+            await DiscardUnsavedUploadsAsync(storedFiles.Select(f => f.Reference));
+            throw;
+        }
+        if (notificationService is not null)
+        {
+            foreach (var notification in notifications)
+                await notificationService.BroadcastPersistedNotificationAsync(notification, ct);
+        }
         if (sidebarNotifier is not null && created.Count > 0)
             await sidebarNotifier.NotifyUsersAsync(recipients.Select(r => r.LearnerId), "homework_assigned", ct);
         return ApiResponse<List<int>>.Created(created.Select(a => a.Id).ToList());
     }
 
     private async Task<(ApiResponse<int>? Error, DateTime? DueAt, List<int> LessonIds, int[] ExerciseIds)> ValidateAssignmentContentAsync(
-        CreateHomeworkRequest request, DateTime? fallbackDueAtUtc, CancellationToken ct)
+        CreateHomeworkRequest request, DateTime? fallbackDueAtUtc, CancellationToken ct, bool hasAuthoredQuestions = false)
     {
         if (string.IsNullOrWhiteSpace(request.Title))
             return (ApiResponse<int>.Fail("Hãy nhập tiêu đề bài tập."), null, [], []);
@@ -206,8 +305,8 @@ public sealed partial class HomeworkService(
         lessonIds = lessonIds.Union(selectedExercises.Where(exercise => exercise.LessonId.HasValue).Select(exercise => exercise.LessonId!.Value)).ToList();
         if (await VisibleLessons().CountAsync(lesson => lessonIds.Contains(lesson.Id), ct) != lessonIds.Count)
             return (ApiResponse<int>.Fail("Có bài học không còn khả dụng."), null, [], []);
-        if (lessonIds.Count == 0 && string.IsNullOrWhiteSpace(request.Instructions))
-            return (ApiResponse<int>.Fail("Hãy nhập yêu cầu làm bài hoặc đính kèm bài học."), null, [], []);
+        if (lessonIds.Count == 0 && string.IsNullOrWhiteSpace(request.Instructions) && !hasAuthoredQuestions)
+            return (ApiResponse<int>.Fail("Hãy nhập nội dung đề bài hoặc đính kèm ít nhất một tài liệu."), null, [], []);
 
         return (null, dueAt, lessonIds, exerciseIds);
     }
@@ -251,7 +350,10 @@ public sealed partial class HomeworkService(
             .Include(item => item.HomeworkAssignmentLessons).ThenInclude(link => link.Lesson).ThenInclude(lesson => lesson.CertificateLevel)
             .Include(item => item.HomeworkAssignmentLessons).ThenInclude(link => link.Lesson).ThenInclude(lesson => lesson.LanguageSkill)
             .Include(item => item.Exercises).ThenInclude(link => link.PracticeExercise)
-            .Include(item => item.Submission).ThenInclude(submission => submission!.GradingResult).AsSplitQuery().ToListAsync(ct);
+            .Include(item => item.Submission).ThenInclude(submission => submission!.GradingResult)
+            .Include(item => item.Submission).ThenInclude(submission => submission!.Files)
+            .Include(item => item.Attachments)
+            .AsSplitQuery().ToListAsync(ct);
         var ids = rows.Select(item => item.Id).ToArray();
         var scores = await unit.PracticeExerciseAttempts.Query()
             .Where(attempt => attempt.HomeworkAssignmentId.HasValue && ids.Contains(attempt.HomeworkAssignmentId.Value) &&
@@ -295,7 +397,9 @@ public sealed partial class HomeworkService(
                 : null,
             item.MentorBookingId,
             StudyCourseId: item.StudyCourseId,
-            CohortName: item.Cohort?.Name), item, user.Role)).ToList();
+            CohortName: item.Cohort?.Name,
+            Attachments: VisibleAttachments(item, user.Role),
+            LearnerAvatarUrl: item.Learner?.AvatarUrl), item, user.Role)).ToList();
     }
 
     public async Task<ApiResponse<LessonDetailResponse>> GetAssignedLessonAsync(int assignmentId, int lessonId, CancellationToken ct)
@@ -319,7 +423,8 @@ public sealed partial class HomeworkService(
             : SubmitScanAsync(assignmentId, scan, ct, textContent);
 
     private async Task<ApiResponse<HomeworkSubmissionDetail>> SubmitInternalAsync(int assignmentId, SubmitHomeworkRequest request,
-        IFormFile? scan, CancellationToken ct, (IFormFile File, string ContentType)? audio = null)
+        IFormFile? scan, CancellationToken ct, (IFormFile File, string ContentType)? audio = null,
+        (List<(IFormFile File, string ContentType)> Added, HashSet<Guid> Keep)? fileSet = null)
     {
         var userId = claims.GetUserClaim().Id;
         var response = ApiResponse<HomeworkSubmissionDetail>.NotFound("Không tìm thấy bài tập được giao.");
@@ -339,6 +444,7 @@ public sealed partial class HomeworkService(
             var assignment = await unit.HomeworkAssignments.Query().AsTracking()
                 .Include(item => item.Cohort)
                 .Include(item => item.Submission).ThenInclude(submission => submission!.GradingResult)
+                .Include(item => item.Submission).ThenInclude(submission => submission!.Files)
                 .Include(item => item.Exercises).Include(item => item.HomeworkAssignmentLessons)
                 .SingleOrDefaultAsync(item => item.Id == assignmentId && item.LearnerId == userId && !item.IsDeleted, token);
             if (assignment is null) return;
@@ -356,8 +462,29 @@ public sealed partial class HomeworkService(
                 response = ApiResponse<HomeworkSubmissionDetail>.Fail("Bài tập đã đóng.", HttpStatusCode.Conflict, "HOMEWORK_CLOSED");
                 return;
             }
+            // No late submission: once the due time passes, both first submissions and edits are rejected.
+            // An on-time submission stays as submitted and can still be graded by the Mentor after the deadline.
+            if (assignment.DueAt is { } dueAt && BusinessDateHelper.EnsureUtc(dueAt) <= DateTime.UtcNow)
+            {
+                response = ApiResponse<HomeworkSubmissionDetail>.Fail(
+                    "Đã hết hạn nộp bài; không thể nộp hoặc chỉnh sửa bài làm.",
+                    HttpStatusCode.Conflict,
+                    "HOMEWORK_DEADLINE_PASSED");
+                return;
+            }
             var definition = ReadAuthoredDefinition(assignment.AuthoredDefinitionJson);
-            if (ValidateAuthoredSubmission(definition, request, scan is not null, audio is not null) is { } submissionError)
+            var currentSubmission = assignment.Submission is { IsDeleted: false } live ? live : null;
+            // Multi-file mode: files kept from the previous version + newly uploaded ones.
+            var keptFiles = fileSet is { } set && currentSubmission is not null
+                ? currentSubmission.Files.Where(f => !f.IsDeleted && set.Keep.Contains(f.FileKey)).ToList()
+                : new List<HomeworkSubmissionFile>();
+            var fileCount = fileSet is { } chosen ? keptFiles.Count + chosen.Added.Count : 0;
+            if (fileCount > MaxHomeworkSubmissionFiles)
+            {
+                response = ApiResponse<HomeworkSubmissionDetail>.Fail($"Mỗi bài nộp tối đa {MaxHomeworkSubmissionFiles} tệp.");
+                return;
+            }
+            if (ValidateAuthoredSubmission(definition, request, scan is not null || fileCount > 0, audio is not null) is { } submissionError)
             {
                 response = ApiResponse<HomeworkSubmissionDetail>.Fail(submissionError);
                 return;
@@ -375,18 +502,53 @@ public sealed partial class HomeworkService(
             }
             var existing = assignment.Submission is { IsDeleted: false } current ? current : null;
             var hasStoredScan = existing is not null && ScanReference(existing) is not null;
-            if (completed == 0 && string.IsNullOrEmpty(text) && string.IsNullOrEmpty(link) && scan is null && !hasStoredScan)
+            // Online answers (trắc nghiệm) and audio recordings are valid payloads on their own.
+            if (completed == 0 && string.IsNullOrEmpty(text) && string.IsNullOrEmpty(link) && scan is null && !hasStoredScan
+                && request.SelectedOptions is not { Length: > 0 } && audio is null && fileCount == 0)
             {
                 response = ApiResponse<HomeworkSubmissionDetail>.Fail("Hãy nhập nội dung, đường dẫn hoặc đính kèm ảnh/PDF bài làm.");
                 return;
             }
 
+            // Objects uploaded in this attempt; removed again if the save below fails (no orphan files).
+            var uploadedReferences = new List<string>();
             string? privateScanReference = null;
             if (scan is not null)
             {
                 await using var image = scan.OpenReadStream();
                 var stored = await storage!.UploadPrivateVerificationAsync(image, scan.ContentType, userId, token);
                 privateScanReference = stored.Url;
+                uploadedReferences.Add(stored.Url);
+            }
+            // Speaking homework: the recording was validated (signature) by SubmitAudioAsync but was never persisted,
+            // so mentors could not listen to it and AI transcription had no source. Store it in the same private bucket.
+            string? privateAudioReference = null;
+            if (audio is { } recording)
+            {
+                await using var audioStream = recording.File.OpenReadStream();
+                var stored = await storage!.UploadPrivateVerificationAsync(audioStream, recording.ContentType, userId, token);
+                privateAudioReference = stored.Url;
+                uploadedReferences.Add(stored.Url);
+            }
+            var addedFiles = new List<HomeworkSubmissionFile>();
+            if (fileSet is { } upload)
+            {
+                var order = keptFiles.Select(f => f.SortOrder).DefaultIfEmpty(0).Max();
+                foreach (var (file, contentType) in upload.Added)
+                {
+                    await using var fileStream = file.OpenReadStream();
+                    var stored = await storage!.UploadPrivateVerificationAsync(fileStream, contentType, userId, token);
+                    uploadedReferences.Add(stored.Url);
+                    addedFiles.Add(new HomeworkSubmissionFile
+                    {
+                        FileKey = Guid.NewGuid(),
+                        StorageReference = stored.Url,
+                        FileName = SafeFileName(file.FileName, contentType),
+                        ContentType = contentType,
+                        SizeBytes = file.Length,
+                        SortOrder = ++order,
+                    });
+                }
             }
 
             var nowUtc = DateTime.UtcNow;
@@ -398,6 +560,17 @@ public sealed partial class HomeworkService(
                     ? null
                     : JsonSerializer.Serialize(request.SelectedOptions);
                 if (privateScanReference is not null) existing.PrivateScanReference = privateScanReference;
+                if (privateAudioReference is not null) existing.PrivateAudioReference = privateAudioReference;
+                if (fileSet is not null)
+                {
+                    // Files the learner removed before the deadline are soft-deleted (metadata kept for audit).
+                    foreach (var removed in existing.Files.Where(f => !f.IsDeleted && !keptFiles.Contains(f)))
+                    {
+                        removed.IsDeleted = true;
+                        removed.ModifiedDate = nowUtc;
+                    }
+                    existing.Files.AddRange(addedFiles);
+                }
                 if (existing.SubmittedAt == default) existing.SubmittedAt = nowUtc;
                 existing.LastRevisedAtUtc = nowUtc;
                 existing.RevisionCount++;
@@ -407,7 +580,7 @@ public sealed partial class HomeworkService(
                 assignment.AiDraftGeneratedAtUtc = null;
                 assignment.AiDraftUnavailableReason = null;
                 assignment.Status = "Submitted";
-                await unit.SaveChangesAsync(token);
+                await SaveOrDiscardUploadsAsync(uploadedReferences, token);
                 notifyMentorId = assignment.MentorId > 0 ? assignment.MentorId : assignment.Cohort?.MentorId;
                 response = ApiResponse<HomeworkSubmissionDetail>.Success(ToSubmission(existing), HttpStatusCode.OK, "Cập nhật bài nộp thành công.");
                 return;
@@ -424,12 +597,14 @@ public sealed partial class HomeworkService(
                     ? null
                     : JsonSerializer.Serialize(request.SelectedOptions),
                 PrivateScanReference = privateScanReference,
+                PrivateAudioReference = privateAudioReference,
                 SubmittedAt = nowUtc,
-                RevisionCount = 1
+                RevisionCount = 1,
+                Files = addedFiles
             };
             await unit.HomeworkSubmissions.AddAsync(submission, token);
             assignment.Status = "Submitted";
-            await unit.SaveChangesAsync(token);
+            await SaveOrDiscardUploadsAsync(uploadedReferences, token);
             notifyMentorId = assignment.MentorId > 0 ? assignment.MentorId : assignment.Cohort?.MentorId;
             response = ApiResponse<HomeworkSubmissionDetail>.Created(ToSubmission(submission));
         }, ct);
@@ -473,7 +648,7 @@ public sealed partial class HomeworkService(
         if (score is null)
             return ApiResponse<HomeworkPublishedGradeView>.Fail("Nhập điểm từ 0 đến 100 trước khi công bố.");
         var published = await PublishGradeCoreAsync(assignmentId,
-            new PublishHomeworkGradeRequest(submissionId, (decimal)score.Value, feedback), request.Passed, ct);
+            new PublishHomeworkGradeRequest(submissionId, (decimal)score.Value, feedback), request.Passed, ct, request.ExpectedRevision);
         return published.IsSuccess
             ? ApiResponse<HomeworkPublishedGradeView>.Success(new HomeworkPublishedGradeView(request.Passed, published.Result!.Score,
                 published.Result.Feedback, published.Result.PublishedAt, actor.Id))
@@ -527,15 +702,17 @@ public sealed partial class HomeworkService(
             tracked, attended, Percent(attended, tracked), meetings.Count - tracked));
     }
 
-    // PR #70: Admin xem mọi bài (teammate). Mentor: bài mình giao, hoặc (Task 02/05) bài Cohort của học viên đang học
-    // trong lớp mà mentor hiện là cố vấn chính (sau khi Admin thay cố vấn). Mentor khác lớp không truy cập được.
+// Admin: read every homework. Mentor: class homework only while they are the class's current Mentor (a replaced
+    // Mentor loses grading/edit rights; the original assigner stays recorded in MentorId and the grader in
+    // PublishedByMentorId). Grading stays possible after the class is completed. Legacy 1-1 homework: its assigner.
+    // Learner: only rows assigned to them.
     private IQueryable<HomeworkAssignment> AssignmentsFor(ClaimDTO user, int? learnerId) =>
         unit.HomeworkAssignments.Query().Where(item => !item.IsDeleted && (user.Role == Role.Admin
             ? (!learnerId.HasValue || item.LearnerId == learnerId)
             : user.Role == Role.Mentor
-            ? (item.MentorId == user.Id
-                || (item.CohortId != null && item.StudyCourseId != null && unit.StudyCourses.Query().Any(c => c.Id == item.StudyCourseId
-                    && c.CohortId == item.CohortId && c.Status == "Active" && c.Cohort != null && c.Cohort.MentorId == user.Id)))
+            ? (item.CohortId != null
+                    ? item.Cohort != null && item.Cohort.MentorId == user.Id
+                    : item.MentorId == user.Id)
               && (!learnerId.HasValue || item.LearnerId == learnerId)
             : item.LearnerId == user.Id));
 
@@ -558,7 +735,8 @@ public sealed partial class HomeworkService(
     private static HomeworkSubmissionDetail ToSubmission(HomeworkSubmission submission) =>
         new(submission.Id, submission.TextContent, submission.FileUrl, submission.SubmittedAt, submission.RevisionCount,
             submission.LastRevisedAtUtc, ScanReference(submission) is not null, PublishedGrade(submission.GradingResult),
-            submission.PrivateAudioReference is not null, ReadSelectedOptions(submission.SelectedOptionsJson));
+            submission.PrivateAudioReference is not null, ReadSelectedOptions(submission.SelectedOptionsJson),
+            submission.Files.Where(f => !f.IsDeleted).OrderBy(f => f.SortOrder).ThenBy(f => f.Id).Select(ToFileView).ToList());
 
     private static string FullName(UserAccount user) => $"{user.FirstName} {user.LastName}".Trim();
     private static double? Percent(int count, int total) => total == 0 ? null : Math.Round(count * 100d / total, 2);

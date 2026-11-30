@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.Common;
 using RikiPath.Application.Helpers;
 
 namespace RikiPath.Application.Hubs;
@@ -45,7 +46,7 @@ public class NotificationHub(IUnitOfWork? unitOfWork = null) : Hub
         var unreadCount = await unitOfWork.Notifications.CountUnreadAsync(userId);
         await Clients.Caller.SendAsync("UnreadCountChanged", unreadCount);
 
-        var candidates = await unitOfWork.Notifications.Query()
+        var candidates = await NotificationVisibilityPolicy.Visible(unitOfWork.Notifications.Query())
             .AsNoTracking()
             .Where(n => n.UserId == userId
                 && (NotificationSemanticResolver.ActionableCandidateTypes.Contains(n.Type)
