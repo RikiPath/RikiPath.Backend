@@ -333,7 +333,7 @@ public sealed partial class UnifiedImportService(
             SourceRowNumber = 1, SourceFileName = request.SourceFileName,
             Status = ContentApprovalStatus.Draft, SubmittedByUserId = actorUserId,
             SubmittedAt = DateTime.UtcNow, SourceType = NormalizeSourceType(request.SourceFormat),
-            SourceReference = blueprint.SourceReference, RightsStatus = blueprint.RightsStatus,
+            SourceReference = blueprint.SourceReference,
             CertificateLevelId = level.Id,
             IdempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim()
         };
@@ -745,7 +745,6 @@ public sealed partial class UnifiedImportService(
             TimeLimitMinutes = ParseIntOrDefault(GetCell(metaRow, "TotalTimeLimitMinutes", "TimeLimitMinutes"), 30),
             Description = EmptyToNull(GetCell(metaRow, "Description")),
             SourceReference = EmptyToNull(GetCell(metaRow, "Source")),
-            RightsStatus = EmptyToNull(GetCell(metaRow, "RightsStatus")),
             IncludedSkills = GetCell(metaRow, "IncludedSkills")
                 .Split([',', ';', '|'], StringSplitOptions.RemoveEmptyEntries)
                 .Select(s => s.Trim())

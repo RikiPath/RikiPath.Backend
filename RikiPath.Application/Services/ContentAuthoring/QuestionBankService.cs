@@ -422,13 +422,6 @@ public sealed class QuestionBankService(IUnitOfWork unitOfWork) : IQuestionBankS
         e.ContentFingerprint = fingerprint;
     }
 
-    internal static void AppendHistory(
-        QuestionBankItem item, string action, string? fromStatus, string toStatus,
-        int actorId, string actorName, string? note, bool rightsConfirmed)
-    {
-        // Review history is written to ContentApprovalRequest by the moderation service.
-    }
-
     private static T? DeserializeOrDefault<T>(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return default;

@@ -1,9 +1,7 @@
-using System.Net;
-
 namespace RikiPath.Application.Services.ContentAuthoring;
 
 /// <summary>
-/// Chính sách cấu trúc đề thi JLPT chính thức (phiên bản JLPT-2026-V1) và cổng kiểm tra bản quyền tập trung.
+/// Chính sách cấu trúc đề thi JLPT chính thức (phiên bản JLPT-2026-V1).
 /// Nguồn tham chiếu: https://www.jlpt.jp/e/guideline/testsections.html
 /// </summary>
 public static class JlptBlueprintPolicy
@@ -11,41 +9,6 @@ public static class JlptBlueprintPolicy
     public const string BlueprintVersion = "JLPT-2026-V1";
     public const string EffectiveDate = "2026-01-01";
     public const string OfficialGuidelineUrl = "https://www.jlpt.jp/e/guideline/testsections.html";
-
-    public const string RightsVerifiedAuthorized = "VERIFIED_AUTHORIZED";
-    public const string RightsReviewPending = "REVIEW_PENDING";
-    public const string RightsRestricted = "RESTRICTED";
-    public const string RightsUnknown = "UNKNOWN";
-
-    private static readonly HashSet<string> AuthorizedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        RightsVerifiedAuthorized,
-        "Owned",
-        "Licensed",
-        "PublicDomain",
-        "Public_Domain",
-        "Original",
-        "Verified",
-        "OriginalAuthor",
-        "Original_Author",
-        "RikiPathOriginal",
-        "RikiPath_Original",
-    };
-
-    private static readonly HashSet<string> BlockedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        RightsReviewPending,
-        RightsRestricted,
-        RightsUnknown,
-        "Pending",
-        "PendingReview",
-        "Pending_Review",
-        "Unverified",
-        "Blocked",
-        "CopyrightUnknown",
-        "Copyright_Unknown",
-        "Quarantined",
-    };
 
     public sealed record SectionBlueprintSpec(
         int Order,
@@ -109,60 +72,4 @@ public static class JlptBlueprintPolicy
     public static LevelBlueprintSpec? TryGetBlueprint(string? levelCode) =>
         string.IsNullOrWhiteSpace(levelCode) ? null : Levels.GetValueOrDefault(levelCode.Trim());
 
-    public static string NormalizeRightsStatus(string? rightsStatus)
-    {
-        if (string.IsNullOrWhiteSpace(rightsStatus))
-            return RightsUnknown;
-
-        var trimmed = rightsStatus.Trim();
-        if (AuthorizedValues.Contains(trimmed))
-            return trimmed.Equals(RightsVerifiedAuthorized, StringComparison.OrdinalIgnoreCase)
-                ? RightsVerifiedAuthorized
-                : trimmed;
-
-        if (BlockedValues.Contains(trimmed))
-        {
-            if (trimmed.Contains("RESTRICTED", StringComparison.OrdinalIgnoreCase)) return RightsRestricted;
-            if (trimmed.Contains("PENDING", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Contains("REVIEW", StringComparison.OrdinalIgnoreCase)) return RightsReviewPending;
-            return RightsUnknown;
-        }
-
-        return trimmed;
-    }
-
-    public static bool IsRightsAuthorized(string? rightsStatus) =>
-        !string.IsNullOrWhiteSpace(rightsStatus) && AuthorizedValues.Contains(rightsStatus.Trim());
-
-    public static bool IsRightsBlocked(string? rightsStatus)
-    {
-        if (string.IsNullOrWhiteSpace(rightsStatus))
-            return true;
-
-        var trimmed = rightsStatus.Trim();
-        return BlockedValues.Contains(trimmed) || !AuthorizedValues.Contains(trimmed);
-    }
-
-    public static bool IsRightsBlockedForLegacyOrManaged(bool isManagedWorkflow)
-    {
-        return true;
-    }
-
-    public static (bool Blocked, HttpStatusCode StatusCode, string? Message) CheckPublishRights(params string?[] statuses)
-    {
-        foreach (var status in statuses)
-        {
-            if (IsRightsBlocked(status))
-            {
-                var normalized = NormalizeRightsStatus(status);
-                return (
-                    true,
-                    HttpStatusCode.BadRequest,
-                    $"Không thể xuất bản: nguồn nội dung có trạng thái bản quyền '{normalized}' chưa được xác minh quyền phát hành (PUBLISH_BLOCKED_RIGHTS)."
-                );
-            }
-        }
-
-        return (false, HttpStatusCode.OK, null);
-    }
 }

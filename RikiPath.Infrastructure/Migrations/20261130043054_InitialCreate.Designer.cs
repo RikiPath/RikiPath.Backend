@@ -12,8 +12,8 @@ using RikiPath.Infrastructure;
 namespace RikiPath.Infrastructure.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261123055914_AddAdaptiveRoadmapV2Metadata")]
-    partial class AddAdaptiveRoadmapV2Metadata
+    [Migration("20261130043054_InitialCreate")]
+    partial class InitialCreate
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -229,6 +229,36 @@ namespace RikiPath.Infrastructure.Migrations
                         {
                             FeaturesId = 8,
                             SubscriptionPlansId = 7
+                        },
+                        new
+                        {
+                            FeaturesId = 13,
+                            SubscriptionPlansId = 8101
+                        },
+                        new
+                        {
+                            FeaturesId = 14,
+                            SubscriptionPlansId = 8102
+                        },
+                        new
+                        {
+                            FeaturesId = 6,
+                            SubscriptionPlansId = 8103
+                        },
+                        new
+                        {
+                            FeaturesId = 12,
+                            SubscriptionPlansId = 8104
+                        },
+                        new
+                        {
+                            FeaturesId = 7,
+                            SubscriptionPlansId = 8105
+                        },
+                        new
+                        {
+                            FeaturesId = 8,
+                            SubscriptionPlansId = 8105
                         });
                 });
 
@@ -517,20 +547,20 @@ namespace RikiPath.Infrastructure.Migrations
                             MaxScore = 0,
                             Name = "Kiến thức ngôn ngữ (Từ vựng)",
                             PassingScore = 0,
-                            SortOrder = 0
+                            SortOrder = 1
                         },
                         new
                         {
                             Id = 2,
                             CertificateLevelId = 1,
-                            Code = "N5_GRAMMAR_READING",
+                            Code = "N5_GRAMMAR",
                             CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5292),
-                            Description = "Phần thi kiểm tra cấu trúc ngữ pháp và đọc hiểu đoạn văn ngắn cấp độ N5",
+                            Description = "Phần thi kiểm tra cấu trúc ngữ pháp và sắp xếp câu cấp độ N5",
                             IsDeleted = false,
                             MaxScore = 0,
-                            Name = "Kiến thức ngôn ngữ (Ngữ pháp) & Đọc hiểu",
+                            Name = "Kiến thức ngôn ngữ (Ngữ pháp)",
                             PassingScore = 0,
-                            SortOrder = 0
+                            SortOrder = 2
                         },
                         new
                         {
@@ -543,7 +573,20 @@ namespace RikiPath.Infrastructure.Migrations
                             MaxScore = 0,
                             Name = "Nghe hiểu",
                             PassingScore = 0,
-                            SortOrder = 0
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 16,
+                            CertificateLevelId = 1,
+                            Code = "N5_READING",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5308),
+                            Description = "Phần thi đọc hiểu văn bản, thông báo và đoạn hội thoại ngắn cấp độ N5",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Đọc hiểu",
+                            PassingScore = 0,
+                            SortOrder = 3
                         },
                         new
                         {
@@ -591,6 +634,110 @@ namespace RikiPath.Infrastructure.Migrations
                             Code = "N4_LISTENING",
                             CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5298),
                             Description = "Phần thi nghe hiểu hội thoại và tình huống thực tế cấp độ N4",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Nghe hiểu",
+                            PassingScore = 0,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 8,
+                            CertificateLevelId = 3,
+                            Code = "N3_VOCAB",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5300),
+                            Description = "Phần thi kiểm tra chữ Hán, cách đọc và từ vựng cấp độ N3",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Kiến thức ngôn ngữ (Từ vựng)",
+                            PassingScore = 0,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 9,
+                            CertificateLevelId = 3,
+                            Code = "N3_GRAMMAR",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5301),
+                            Description = "Phần thi kiểm tra cấu trúc ngữ pháp và sắp xếp câu cấp độ N3",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Kiến thức ngôn ngữ (Ngữ pháp)",
+                            PassingScore = 0,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 10,
+                            CertificateLevelId = 3,
+                            Code = "N3_READING",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5302),
+                            Description = "Phần thi đọc hiểu văn bản, thông báo và biểu mẫu cấp độ N3",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Đọc hiểu",
+                            PassingScore = 0,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 11,
+                            CertificateLevelId = 3,
+                            Code = "N3_LISTENING",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5303),
+                            Description = "Phần thi nghe hiểu hội thoại và tình huống thực tế cấp độ N3",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Nghe hiểu",
+                            PassingScore = 0,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 12,
+                            CertificateLevelId = 4,
+                            Code = "N2_VOCAB",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5304),
+                            Description = "Phần thi kiểm tra chữ Hán, cách đọc và từ vựng cấp độ N2",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Kiến thức ngôn ngữ (Từ vựng)",
+                            PassingScore = 0,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 13,
+                            CertificateLevelId = 4,
+                            Code = "N2_GRAMMAR",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5305),
+                            Description = "Phần thi kiểm tra cấu trúc ngữ pháp và sắp xếp câu cấp độ N2",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Kiến thức ngôn ngữ (Ngữ pháp)",
+                            PassingScore = 0,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 14,
+                            CertificateLevelId = 4,
+                            Code = "N2_READING",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5306),
+                            Description = "Phần thi đọc hiểu văn bản, thông báo và biểu mẫu cấp độ N2",
+                            IsDeleted = false,
+                            MaxScore = 0,
+                            Name = "Đọc hiểu",
+                            PassingScore = 0,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 15,
+                            CertificateLevelId = 4,
+                            Code = "N2_LISTENING",
+                            CreatedDate = new DateTime(2026, 10, 31, 11, 13, 24, 991, DateTimeKind.Utc).AddTicks(5307),
+                            Description = "Phần thi nghe hiểu hội thoại và tình huống thực tế cấp độ N2",
                             IsDeleted = false,
                             MaxScore = 0,
                             Name = "Nghe hiểu",
@@ -1505,6 +1652,64 @@ namespace RikiPath.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.ContentBankItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("EntityType")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("LatestBatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ModifiedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("NaturalKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("OwnerUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TargetEntityId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EntityType", "TargetEntityId");
+
+                    b.HasIndex("OwnerUserId", "EntityType", "NaturalKey")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.ToTable("ContentBankItems");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.ContentLevelMapping", b =>
                 {
                     b.Property<int>("Id")
@@ -1660,20 +1865,11 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AiProvenanceJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int?>("AudioDurationSeconds")
-                        .HasColumnType("integer");
-
                     b.Property<string>("AudioTranscript")
                         .HasColumnType("text");
 
                     b.Property<string>("AudioUrl")
                         .HasColumnType("text");
-
-                    b.Property<int?>("AuthorUserId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("CertificateLevelId")
-                        .HasColumnType("integer");
 
                     b.Property<string>("ContentFingerprint")
                         .IsRequired()
@@ -1699,12 +1895,12 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("LanguageSkillId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("ListeningSection")
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
+
+                    b.Property<int?>("MockTestSectionId")
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("ModifiedBy")
                         .HasColumnType("uuid");
@@ -1729,50 +1925,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("PlaybackPolicyJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int>("PublishStatus")
+                    b.Property<int>("SortOrder")
                         .HasColumnType("integer");
-
-                    b.Property<DateTime?>("PublishedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("ReviewHistoryJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("ReviewNote")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ReviewedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("ReviewedByName")
-                        .HasColumnType("text");
-
-                    b.Property<string>("RightsStatus")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
 
                     b.Property<string>("SourceReference")
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
-                    b.Property<string>("SourceType")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)")
-                        .HasDefaultValue("Manual");
-
-                    b.Property<DateTime?>("SubmittedAt")
-                        .HasColumnType("timestamp without time zone");
-
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
-
-                    b.Property<string>("Topic")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
 
                     b.Property<int>("Version")
                         .HasColumnType("integer");
@@ -1781,11 +1944,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("ContentFingerprint");
 
-                    b.HasIndex("LanguageSkillId");
+                    b.HasIndex("MockTestSectionId");
 
                     b.HasIndex("PassageIdentity");
-
-                    b.HasIndex("CertificateLevelId", "LanguageSkillId", "PublishStatus");
 
                     b.ToTable("ContentPassages");
                 });
@@ -5216,7 +5377,7 @@ namespace RikiPath.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("CK_MentorAvailability_BookedCount", "\"BookedCount\" >= 0 AND \"BookedCount\" <= \"MaxLearners\"");
 
-                            t.HasCheckConstraint("CK_MentorAvailability_GeneratedSlot", "(\"GenerationKey\" IS NULL AND \"PolicyVersion\" IS NULL AND \"MentorScheduleRuleId\" IS NULL AND \"LocalBusinessDate\" IS NULL AND \"GroupPolicyId\" IS NULL AND \"SessionMinutesSnapshot\" IS NULL AND \"RestMinutesSnapshot\" IS NULL) OR (\"GenerationKey\" IS NOT NULL AND \"PolicyVersion\" IS NOT NULL AND \"PolicyVersion\" > 0 AND (\"MentorScheduleRuleId\" IS NOT NULL OR \"TeachingProposalId\" IS NOT NULL) AND \"LocalBusinessDate\" IS NOT NULL AND ((\"GroupPolicyId\" IS NULL AND \"SessionMinutesSnapshot\" IS NULL AND \"RestMinutesSnapshot\" IS NULL AND \"MaxLearners\" = 1 AND \"EndTime\" = \"StartTime\" + INTERVAL '90 minutes') OR (\"GroupPolicyId\" IS NOT NULL AND \"SessionMinutesSnapshot\" > 0 AND \"RestMinutesSnapshot\" >= 0 AND \"MaxLearners\" BETWEEN 1 AND 4 AND \"EndTime\" = \"StartTime\" + \"SessionMinutesSnapshot\" * INTERVAL '1 minute')))");
+                            t.HasCheckConstraint("CK_MentorAvailability_GeneratedSlot", "(\"GenerationKey\" IS NULL AND \"PolicyVersion\" IS NULL AND \"MentorScheduleRuleId\" IS NULL AND \"LocalBusinessDate\" IS NULL AND \"GroupPolicyId\" IS NULL AND \"SessionMinutesSnapshot\" IS NULL AND \"RestMinutesSnapshot\" IS NULL) OR (\"GenerationKey\" IS NOT NULL AND \"PolicyVersion\" IS NOT NULL AND \"PolicyVersion\" > 0 AND (\"MentorScheduleRuleId\" IS NOT NULL OR \"TeachingProposalId\" IS NOT NULL) AND \"LocalBusinessDate\" IS NOT NULL AND ((\"GroupPolicyId\" IS NULL AND \"SessionMinutesSnapshot\" IS NULL AND \"RestMinutesSnapshot\" IS NULL AND \"MaxLearners\" = 1 AND \"EndTime\" = \"StartTime\" + INTERVAL '90 minutes') OR (\"GroupPolicyId\" IS NOT NULL AND \"SessionMinutesSnapshot\" > 0 AND \"RestMinutesSnapshot\" >= 0 AND \"MaxLearners\" BETWEEN 1 AND 50 AND \"EndTime\" = \"StartTime\" + \"SessionMinutesSnapshot\" * INTERVAL '1 minute')))");
                         });
 
                     b.HasData(
@@ -6160,18 +6321,10 @@ namespace RikiPath.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
-                    b.Property<string>("AllowedSessionsPerWeekCsv")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)");
-
                     b.Property<int>("CancellationLeadHours")
                         .HasColumnType("integer");
 
                     b.Property<int>("CheckoutHoldMinutes")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("CourseDurationWeeks")
                         .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAtUtc")
@@ -6180,22 +6333,34 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int?>("CreatedByAdminId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("DailySessionCap")
-                        .HasColumnType("integer");
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
-                    b.Property<int>("DefaultSessionsPerWeek")
+                    b.Property<int?>("DeletedByAdminId")
                         .HasColumnType("integer");
 
                     b.Property<DateTime>("EffectiveFromUtc")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<int>("EnrollmentCutoffMinutesBeforeFirstSession")
-                        .HasColumnType("integer");
-
                     b.Property<int>("HomeworkDeadlineDays")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsArchivedRevision")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("KpiReportingPeriodDays")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("LastAppliedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("LastAppliedByAdminId")
                         .HasColumnType("integer");
 
                     b.Property<bool>("LearnerTransferEnabled")
@@ -6210,18 +6375,14 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("MentorReplacementLeadHours")
                         .HasColumnType("integer");
 
-                    b.Property<int>("MinLearnersToStart")
+                    b.Property<int>("MinimumPreparationDays")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MinimumPublishedEnrollmentDays")
                         .HasColumnType("integer");
 
                     b.Property<int>("PlacementAttemptLimit")
                         .HasColumnType("integer");
-
-                    b.Property<int>("PublicationHorizonDays")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("RecurringWeekdayPatternsJson")
-                        .IsRequired()
-                        .HasColumnType("jsonb");
 
                     b.Property<decimal>("RemediationCompletionThresholdPercent")
                         .HasPrecision(5, 2)
@@ -6244,90 +6405,123 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("RestMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
                     b.Property<int>("SessionMinutes")
                         .HasColumnType("integer");
 
                     b.Property<bool>("TransferAllowedAfterSourceStart")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("Version")
+                    b.Property<decimal>("TuitionPerSessionN2")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)");
+
+                    b.Property<decimal>("TuitionPerSessionN3")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)");
+
+                    b.Property<decimal>("TuitionPerSessionN4")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)");
+
+                    b.Property<decimal>("TuitionPerSessionN5")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("UpdatedByAdminId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("WeeklySessionCap")
+                    b.Property<int>("Version")
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
 
                     b.HasIndex("CreatedByAdminId");
 
-                    b.HasIndex("EffectiveFromUtc")
-                        .IsUnique();
+                    b.HasIndex("DeletedByAdminId");
+
+                    b.HasIndex("EffectiveFromUtc");
+
+                    b.HasIndex("IsActive")
+                        .IsUnique()
+                        .HasDatabaseName("IX_MentorGroupPolicies_SingleActive")
+                        .HasFilter("\"IsActive\" = TRUE");
+
+                    b.HasIndex("LastAppliedByAdminId");
+
+                    b.HasIndex("UpdatedByAdminId");
 
                     b.HasIndex("Version")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_MentorGroupPolicies_LiveVersion")
+                        .HasFilter("\"IsArchivedRevision\" = FALSE");
 
                     b.ToTable("MentorGroupPolicies", null, t =>
                         {
-                            t.HasCheckConstraint("CK_MentorGroupPolicy_AllowedSessionsPerWeek", "\"AllowedSessionsPerWeekCsv\" ~ '^[1-7](,[1-7]){0,6}$'");
-
-                            t.HasCheckConstraint("CK_MentorGroupPolicy_Capacity", "\"MaxLearners\" BETWEEN 1 AND 4");
+                            t.HasCheckConstraint("CK_MentorGroupPolicy_Capacity", "\"MaxLearners\" BETWEEN 1 AND 50");
 
                             t.HasCheckConstraint("CK_MentorGroupPolicy_CheckoutHold", "\"CheckoutHoldMinutes\" BETWEEN 1 AND 60");
 
                             t.HasCheckConstraint("CK_MentorGroupPolicy_Comparison", "\"RemediationThresholdComparison\" IN ('>', '>=')");
 
-                            t.HasCheckConstraint("CK_MentorGroupPolicy_CourseDurationWeeks", "\"CourseDurationWeeks\" BETWEEN 1 AND 52");
-
-                            t.HasCheckConstraint("CK_MentorGroupPolicy_DefaultSessionsPerWeek", "\"DefaultSessionsPerWeek\" BETWEEN 1 AND 7");
+                            t.HasCheckConstraint("CK_MentorGroupPolicy_EnrollmentDays", "\"MinimumPublishedEnrollmentDays\" BETWEEN 1 AND 180");
 
                             t.HasCheckConstraint("CK_MentorGroupPolicy_Evidence", "\"RequireOfficialExamEvidence\" AND \"RequireAdminRemediationReview\"");
 
-                            t.HasCheckConstraint("CK_MentorGroupPolicy_MinLearners", "\"MinLearnersToStart\" BETWEEN 1 AND \"MaxLearners\"");
-
-                            t.HasCheckConstraint("CK_MentorGroupPolicy_Positive", "\"Version\" > 0 AND \"SessionMinutes\" > 0 AND \"RestMinutes\" >= 0 AND \"DailySessionCap\" > 0 AND \"PublicationHorizonDays\" > 0 AND \"EnrollmentCutoffMinutesBeforeFirstSession\" >= 0 AND \"CancellationLeadHours\" >= 0 AND \"ReschedulingLeadHours\" >= 0 AND \"HomeworkDeadlineDays\" > 0 AND \"PlacementAttemptLimit\" > 0 AND \"KpiReportingPeriodDays\" > 0");
+                            t.HasCheckConstraint("CK_MentorGroupPolicy_Positive", "\"Version\" > 0 AND \"SessionMinutes\" > 0 AND \"RestMinutes\" >= 0 AND \"MinimumPreparationDays\" >= 1 AND \"CancellationLeadHours\" >= 0 AND \"ReschedulingLeadHours\" >= 0 AND \"HomeworkDeadlineDays\" > 0 AND \"PlacementAttemptLimit\" > 0 AND \"KpiReportingPeriodDays\" > 0");
 
                             t.HasCheckConstraint("CK_MentorGroupPolicy_Remediation", "\"RemediationCompletionThresholdPercent\" > 0 AND \"RemediationCompletionThresholdPercent\" <= 100");
 
                             t.HasCheckConstraint("CK_MentorGroupPolicy_ReplacementLead", "\"MentorReplacementLeadHours\" BETWEEN 0 AND 720");
 
+                            t.HasCheckConstraint("CK_MentorGroupPolicy_State", "\"Revision\" > 0 AND NOT (\"IsActive\" AND (\"IsArchivedRevision\" OR \"IsDeleted\"))");
+
                             t.HasCheckConstraint("CK_MentorGroupPolicy_TransferAfterStart", "\"LearnerTransferEnabled\" OR NOT \"TransferAllowedAfterSourceStart\"");
 
-                            t.HasCheckConstraint("CK_MentorGroupPolicy_WeeklySessionCap", "\"WeeklySessionCap\" BETWEEN 0 AND 84");
+                            t.HasCheckConstraint("CK_MentorGroupPolicy_Tuition", "\"TuitionPerSessionN5\" >= 0 AND \"TuitionPerSessionN4\" >= 0 AND \"TuitionPerSessionN3\" >= 0 AND \"TuitionPerSessionN2\" >= 0");
                         });
 
                     b.HasData(
                         new
                         {
                             Id = 1,
-                            AllowedSessionsPerWeekCsv = "2,3,4",
                             CancellationLeadHours = 24,
                             CheckoutHoldMinutes = 10,
-                            CourseDurationWeeks = 10,
                             CreatedAtUtc = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            DailySessionCap = 4,
-                            DefaultSessionsPerWeek = 3,
                             EffectiveFromUtc = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            EnrollmentCutoffMinutesBeforeFirstSession = 0,
                             HomeworkDeadlineDays = 7,
+                            IsActive = true,
+                            IsArchivedRevision = false,
+                            IsDeleted = false,
                             KpiReportingPeriodDays = 30,
+                            LastAppliedAtUtc = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             LearnerTransferEnabled = true,
                             MaxLearners = 4,
                             MentorReplacementEnabled = true,
                             MentorReplacementLeadHours = 24,
-                            MinLearnersToStart = 1,
+                            MinimumPreparationDays = 1,
+                            MinimumPublishedEnrollmentDays = 7,
                             PlacementAttemptLimit = 2,
-                            PublicationHorizonDays = 30,
-                            RecurringWeekdayPatternsJson = "[[1,3,5],[2,4,6]]",
                             RemediationCompletionThresholdPercent = 90m,
                             RemediationThresholdComparison = ">",
                             RequireAdminRemediationReview = true,
                             RequireOfficialExamEvidence = true,
                             ReschedulingLeadHours = 24,
                             RestMinutes = 15,
+                            Revision = 1,
                             SessionMinutes = 90,
                             TransferAllowedAfterSourceStart = false,
-                            Version = 1,
-                            WeeklySessionCap = 0
+                            TuitionPerSessionN2 = 110000m,
+                            TuitionPerSessionN3 = 90000m,
+                            TuitionPerSessionN4 = 75000m,
+                            TuitionPerSessionN5 = 60000m,
+                            Version = 1
                         });
                 });
 
@@ -7124,11 +7318,26 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int?>("GroupPolicyId")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("HiddenFromMentorAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsHiddenFromMentorHistory")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<DateTime>("LastSavedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("MentorId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("OpenEnrollmentIdempotencyKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime?>("OpenedClassAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("OptionalAttachmentsJson")
                         .IsRequired()
@@ -7192,6 +7401,11 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("ReviewedByAdminId");
 
+                    b.HasIndex("MentorId", "OpenEnrollmentIdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("IX_MentorTeachingProposals_MentorId_OpenEnrollmentIdempotencyKey")
+                        .HasFilter("\"OpenEnrollmentIdempotencyKey\" IS NOT NULL");
+
                     b.HasIndex("MentorId", "SubmissionIdempotencyKey")
                         .IsUnique()
                         .HasDatabaseName("IX_MentorTeachingProposals_MentorId_SubmissionIdempotencyKey")
@@ -7203,13 +7417,13 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.ToTable("MentorTeachingProposals", null, t =>
                         {
-                            t.HasCheckConstraint("CK_MentorTeachingProposal_Duration", "\"CourseDurationWeeks\" BETWEEN 1 AND 52 AND \"SessionDurationMinutes\" BETWEEN 30 AND 240");
+                            t.HasCheckConstraint("CK_MentorTeachingProposal_Duration", "\"CourseDurationWeeks\" BETWEEN 1 AND 104 AND \"SessionDurationMinutes\" BETWEEN 30 AND 240");
 
                             t.HasCheckConstraint("CK_MentorTeachingProposal_ProgramType", "\"ProgramType\" IN ('StandardJlpt', 'IntensiveJlpt', 'ExamPrepJlpt', 'CustomJlpt')");
 
                             t.HasCheckConstraint("CK_MentorTeachingProposal_Revision", "\"Revision\" > 0");
 
-                            t.HasCheckConstraint("CK_MentorTeachingProposal_Status", "\"Status\" IN ('Draft', 'PendingReview', 'ChangesRequested', 'Approved', 'Rejected', 'Withdrawn')");
+                            t.HasCheckConstraint("CK_MentorTeachingProposal_Status", "\"Status\" IN ('Draft', 'PendingReview', 'ChangesRequested', 'Approved', 'OpenedClass', 'Rejected', 'Withdrawn')");
                         });
                 });
 
@@ -7370,6 +7584,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AiProvenanceJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("AnswerKeyJson")
                         .HasColumnType("jsonb");
 
@@ -7379,14 +7596,26 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AudioUrl")
                         .HasColumnType("text");
 
+                    b.Property<string>("ContentFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
                     b.Property<DateTime?>("CreatedDate")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("Difficulty")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<string>("Explanation")
                         .HasColumnType("text");
+
+                    b.Property<int>("GroupSortOrder")
+                        .HasColumnType("integer");
 
                     b.Property<string>("ImageUrl")
                         .HasColumnType("text");
@@ -7394,10 +7623,13 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("InteractionDataJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<bool>("IsArchivedVersion")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("MockTestSectionId")
+                    b.Property<int?>("MockTestSectionId")
                         .HasColumnType("integer")
                         .HasColumnName("PracticeTestSectionId");
 
@@ -7407,18 +7639,24 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<DateTime?>("ModifiedDate")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("OptionsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<int?>("ParentQuestionId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("PassageId")
                         .HasColumnType("integer");
 
                     b.Property<string>("PlaybackPolicyJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int?>("QuestionBankItemId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("QuestionGroupTitle")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("QuestionIdentity")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("QuestionText")
                         .IsRequired()
@@ -7440,17 +7678,37 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
+                    b.Property<string>("SourceReference")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("Manual");
+
+                    b.Property<string>("TagsJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("TemplateKind")
                         .HasMaxLength(60)
                         .HasColumnType("character varying(60)");
 
+                    b.Property<string>("Topic")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("MockTestSectionId");
+                    b.HasIndex("ContentFingerprint");
 
                     b.HasIndex("PassageId");
 
-                    b.HasIndex("QuestionBankItemId");
+                    b.HasIndex("QuestionIdentity");
+
+                    b.HasIndex("MockTestSectionId", "IsArchivedVersion");
 
                     b.ToTable("MockQuestions");
                 });
@@ -7468,6 +7726,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Property<DateTime?>("CreatedDate")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Explanation")
+                        .HasColumnType("text");
 
                     b.Property<string>("ImageUrl")
                         .HasColumnType("text");
@@ -7514,9 +7775,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AiProvenanceJson")
                         .HasColumnType("jsonb");
 
-                    b.Property<int?>("AuthorUserId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("BlueprintPolicyJson")
                         .HasColumnType("jsonb");
 
@@ -7560,28 +7818,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int?>("ParentExamId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("PublishStatus")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("PublishedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("ReviewHistoryJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("ReviewNote")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ReviewedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("ReviewedByName")
-                        .HasColumnType("text");
-
-                    b.Property<string>("RightsStatus")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
                     b.Property<string>("SourceReference")
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
@@ -7589,9 +7825,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("SourceType")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
-
-                    b.Property<DateTime?>("SubmittedAt")
-                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("TagsJson")
                         .HasColumnType("jsonb");
@@ -7626,6 +7859,18 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("AiExplanationGeneratedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AiExplanationInputJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("AiExplanationJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("AiExplanationVersion")
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
@@ -8505,180 +8750,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.ToTable("PracticeSubmissions");
                 });
 
-            modelBuilder.Entity("RikiPath.Domain.Entities.QuestionBankItem", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<string>("AiProvenanceJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("AnswerKeyJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<int?>("AudioDurationSeconds")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("AudioTranscript")
-                        .HasColumnType("text");
-
-                    b.Property<string>("AudioUrl")
-                        .HasColumnType("text");
-
-                    b.Property<int?>("AuthorUserId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("CertificateLevelId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("ContentFingerprint")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
-                    b.Property<Guid?>("CreatedBy")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime?>("CreatedDate")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("Difficulty")
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)");
-
-                    b.Property<string>("Explanation")
-                        .HasColumnType("text");
-
-                    b.Property<int>("GroupSortOrder")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("ImageUrl")
-                        .HasColumnType("text");
-
-                    b.Property<string>("InteractionDataJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<bool>("IsArchivedVersion")
-                        .HasColumnType("boolean");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean");
-
-                    b.Property<int>("LanguageSkillId")
-                        .HasColumnType("integer");
-
-                    b.Property<Guid?>("ModifiedBy")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime?>("ModifiedDate")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("OptionsJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<int?>("ParentQuestionId")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("PassageId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("PlaybackPolicyJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<int>("PublishStatus")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("PublishedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("QuestionGroupTitle")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<Guid>("QuestionIdentity")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("QuestionText")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("QuestionType")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)")
-                        .HasDefaultValue("SingleChoice");
-
-                    b.Property<string>("ReviewHistoryJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("ReviewNote")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ReviewedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("ReviewedByName")
-                        .HasColumnType("text");
-
-                    b.Property<string>("RightsStatus")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
-                    b.Property<string>("SkillMetadataJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("SourceReference")
-                        .HasMaxLength(300)
-                        .HasColumnType("character varying(300)");
-
-                    b.Property<string>("SourceType")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)")
-                        .HasDefaultValue("Manual");
-
-                    b.Property<DateTime?>("SubmittedAt")
-                        .HasColumnType("timestamp without time zone");
-
-                    b.Property<string>("TagsJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<string>("TemplateKind")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(60)
-                        .HasColumnType("character varying(60)")
-                        .HasDefaultValue("VocabMeaning");
-
-                    b.Property<string>("Topic")
-                        .HasMaxLength(150)
-                        .HasColumnType("character varying(150)");
-
-                    b.Property<int>("Version")
-                        .HasColumnType("integer");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AuthorUserId");
-
-                    b.HasIndex("ContentFingerprint");
-
-                    b.HasIndex("LanguageSkillId");
-
-                    b.HasIndex("PassageId");
-
-                    b.HasIndex("QuestionIdentity");
-
-                    b.HasIndex("CertificateLevelId", "LanguageSkillId", "PublishStatus", "IsArchivedVersion");
-
-                    b.ToTable("QuestionBankItems");
-                });
-
             modelBuilder.Entity("RikiPath.Domain.Entities.RecommendedLearningPath", b =>
                 {
                     b.Property<int>("Id")
@@ -9398,17 +9469,38 @@ namespace RikiPath.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("CancellationReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime?>("CancelledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("Capacity")
                         .HasColumnType("integer");
 
                     b.Property<int?>("CapacitySnapshot")
                         .HasColumnType("integer");
 
+                    b.Property<int>("CourseDurationWeeks")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp without time zone");
 
                     b.Property<DateTime>("EndsAt")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("EnrollmentClosedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EnrollmentClosesAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EnrollmentOpensAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int?>("GroupPolicyId")
                         .HasColumnType("integer");
@@ -9441,6 +9533,20 @@ namespace RikiPath.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<decimal?>("TotalTuitionSnapshot")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)");
+
+                    b.Property<decimal?>("TuitionPerSessionSnapshot")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)");
+
+                    b.Property<int?>("TuitionPolicyVersionSnapshot")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("TuitionSnapshotAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("GroupPolicyId");
@@ -9450,11 +9556,14 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("PlanId");
 
                     b.HasIndex("SourceProposalId")
+                        .IsUnique()
                         .HasFilter("\"SourceProposalId\" IS NOT NULL");
 
                     b.ToTable("StudyCohorts", null, t =>
                         {
                             t.HasCheckConstraint("CK_StudyCohort_Capacity", "\"Capacity\" > 0");
+
+                            t.HasCheckConstraint("CK_StudyCohort_DurationWeeks", "\"CourseDurationWeeks\" >= 1");
                         });
                 });
 
@@ -9665,6 +9774,13 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<Guid>("PurchaseKey")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("RefundedAmount")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)");
+
+                    b.Property<DateTime?>("RefundedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
                     b.Property<int?>("RetakeClaimDays")
                         .HasColumnType("integer");
 
@@ -9734,7 +9850,10 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("LearnerId", "PurchaseKey")
                         .IsUnique();
 
-                    b.ToTable("StudyCourses", (string)null);
+                    b.ToTable("StudyCourses", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_StudyCourses_RefundedAmount", "\"RefundedAmount\" >= 0 AND \"RefundedAmount\" <= \"Amount\"");
+                        });
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.StudyCourseHomework", b =>
@@ -10114,6 +10233,96 @@ namespace RikiPath.Infrastructure.Migrations
                             Price = 1000m,
                             Revision = 1,
                             SortOrder = 7
+                        },
+                        new
+                        {
+                            Id = 8101,
+                            AiGradingQuota = 1,
+                            CreatedDate = new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Một lượt luyện nói và chấm phát âm tiếng Nhật bằng AI.",
+                            DurationDays = 0,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Luyện nói AI - 1 lượt",
+                            PlanCategory = "speaking",
+                            Price = 1000m,
+                            Revision = 1,
+                            SortOrder = 10
+                        },
+                        new
+                        {
+                            Id = 8102,
+                            AiGradingQuota = 1,
+                            CreatedDate = new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Một lượt chấm bài viết tiếng Nhật bằng AI.",
+                            DurationDays = 0,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Luyện viết AI - 1 lượt",
+                            PlanCategory = "writing",
+                            Price = 1000m,
+                            Revision = 1,
+                            SortOrder = 11
+                        },
+                        new
+                        {
+                            Id = 8103,
+                            AiGradingQuota = 1,
+                            CreatedDate = new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Một lượt giải thích chi tiết đáp án đề thi thử bằng AI.",
+                            DurationDays = 0,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Giải thích đáp án AI - 1 lượt",
+                            PlanCategory = "ai_grading",
+                            Price = 1000m,
+                            Revision = 1,
+                            SortOrder = 12
+                        },
+                        new
+                        {
+                            Id = 8104,
+                            AiGradingQuota = 1,
+                            CreatedDate = new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Một lượt tạo lộ trình học cá nhân hóa bằng AI.",
+                            DurationDays = 0,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 0,
+                            Name = "Lộ trình học AI - 1 lượt",
+                            PlanCategory = "learning_path",
+                            Price = 1000m,
+                            Revision = 1,
+                            SortOrder = 13
+                        },
+                        new
+                        {
+                            Id = 8105,
+                            AiGradingQuota = 0,
+                            CreatedDate = new DateTime(2026, 11, 23, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Một buổi ôn luyện với mentor.",
+                            DurationDays = 30,
+                            IsActive = true,
+                            IsDeleted = false,
+                            IsPopular = false,
+                            IsTrial = false,
+                            MeetingSessionCount = 1,
+                            Name = "Mentor - 1 buổi",
+                            PlanCategory = "mentor_legacy",
+                            Price = 1000m,
+                            Revision = 1,
+                            SortOrder = 14
                         });
                 });
 
@@ -11328,6 +11537,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("CreatedByUser");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.ContentBankItem", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Owner");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.ContentLevelMapping", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
@@ -11362,21 +11582,12 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.ContentPassage", b =>
                 {
-                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
-                        .WithMany()
-                        .HasForeignKey("CertificateLevelId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                    b.HasOne("RikiPath.Domain.Entities.MockTestSection", "MockTestSection")
+                        .WithMany("Passages")
+                        .HasForeignKey("MockTestSectionId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
-                        .WithMany()
-                        .HasForeignKey("LanguageSkillId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("CertificateLevel");
-
-                    b.Navigation("LanguageSkill");
+                    b.Navigation("MockTestSection");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.CourseAuditEntry", b =>
@@ -12263,10 +12474,33 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MentorGroupPolicy", b =>
                 {
-                    b.HasOne("RikiPath.Domain.Entities.UserAccount", null)
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "CreatedByAdmin")
                         .WithMany()
                         .HasForeignKey("CreatedByAdminId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "DeletedByAdmin")
+                        .WithMany()
+                        .HasForeignKey("DeletedByAdminId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "LastAppliedByAdmin")
+                        .WithMany()
+                        .HasForeignKey("LastAppliedByAdminId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "UpdatedByAdmin")
+                        .WithMany()
+                        .HasForeignKey("UpdatedByAdminId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CreatedByAdmin");
+
+                    b.Navigation("DeletedByAdmin");
+
+                    b.Navigation("LastAppliedByAdmin");
+
+                    b.Navigation("UpdatedByAdmin");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MentorHourlyRate", b =>
@@ -12587,24 +12821,16 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasOne("RikiPath.Domain.Entities.MockTestSection", "MockTestSection")
                         .WithMany("Questions")
                         .HasForeignKey("MockTestSectionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.HasOne("RikiPath.Domain.Entities.ContentPassage", "Passage")
-                        .WithMany()
+                        .WithMany("Questions")
                         .HasForeignKey("PassageId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.HasOne("RikiPath.Domain.Entities.QuestionBankItem", "QuestionBankItem")
-                        .WithMany()
-                        .HasForeignKey("QuestionBankItemId")
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("MockTestSection");
 
                     b.Navigation("Passage");
-
-                    b.Navigation("QuestionBankItem");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MockQuestionOption", b =>
@@ -12888,32 +13114,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("CertificateLevel");
 
                     b.Navigation("UserAccount");
-                });
-
-            modelBuilder.Entity("RikiPath.Domain.Entities.QuestionBankItem", b =>
-                {
-                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
-                        .WithMany()
-                        .HasForeignKey("CertificateLevelId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
-                        .WithMany()
-                        .HasForeignKey("LanguageSkillId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("RikiPath.Domain.Entities.ContentPassage", "Passage")
-                        .WithMany("Questions")
-                        .HasForeignKey("PassageId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.Navigation("CertificateLevel");
-
-                    b.Navigation("LanguageSkill");
-
-                    b.Navigation("Passage");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.RecommendedLearningPath", b =>
@@ -13549,6 +13749,8 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MockTestSection", b =>
                 {
+                    b.Navigation("Passages");
+
                     b.Navigation("Questions");
 
                     b.Navigation("SectionResults");

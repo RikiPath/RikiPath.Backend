@@ -64,7 +64,8 @@ namespace RikiPath.Application.Services
     public class PracticeTestService(
         IUnitOfWork unitOfWork,
         IClaimService claimService,
-        IMentorGroupPolicyService? groupPolicies = null) : IPracticeTestService
+        IMentorGroupPolicyService? groupPolicies = null,
+        IMockTestService? legacyMockTestService = null) : IPracticeTestService
     {
         public const string AttemptTypePlacement = "placement";
         // Published option IDs are positive. This choice is only emitted for Placement.
@@ -1070,6 +1071,13 @@ namespace RikiPath.Application.Services
                                 transactionCancellationToken);
                             if (canonicalCompleted is null)
                             {
+                                var legacyResult = await TryGetLegacyPlacementResultAsync(attempt, transactionCancellationToken);
+                                if (legacyResult is not null)
+                                {
+                                    response = legacyResult;
+                                    return;
+                                }
+
                                 response = ApiResponse<PlacementTestResultResponse>.Fail(
                                     "Lượt làm bài này chưa có đủ dữ liệu chi tiết theo từng kỹ năng.",
                                     HttpStatusCode.Conflict,
@@ -1305,6 +1313,10 @@ namespace RikiPath.Application.Services
                                 HttpStatusCode.OK);
                         }
 
+                        var legacyResult = await TryGetLegacyPlacementResultAsync(latestAttempt, cancellationToken);
+                        if (legacyResult is not null)
+                            return legacyResult;
+
                         return ApiResponse<PlacementTestResultResponse>.Fail(
                             "Lượt làm bài này chưa có đủ dữ liệu chi tiết theo từng kỹ năng.",
                             HttpStatusCode.Conflict,
@@ -1369,6 +1381,10 @@ namespace RikiPath.Application.Services
                 var canonicalResult = await ResolveCompletedPlacementResultAsync(attempt, cancellationToken);
                 if (canonicalResult is null)
                 {
+                    var legacyResult = await TryGetLegacyPlacementResultAsync(attempt, cancellationToken);
+                    if (legacyResult is not null)
+                        return legacyResult;
+
                     return ApiResponse<PlacementTestResultResponse>.Fail(
                         "Lượt làm bài này chưa có đủ dữ liệu chi tiết theo từng kỹ năng.",
                         HttpStatusCode.Conflict,
@@ -1385,6 +1401,22 @@ namespace RikiPath.Application.Services
                     "Không thể tải kết quả bài kiểm tra đánh giá năng lực.",
                     HttpStatusCode.InternalServerError);
             }
+        }
+
+        private async Task<ApiResponse<PlacementTestResultResponse>?> TryGetLegacyPlacementResultAsync(
+            MockTestAttempt attempt,
+            CancellationToken cancellationToken)
+        {
+            // Legacy placement attempts stored scored answer rows instead of a JSON result snapshot.
+            // Never use live question data to replace a malformed canonical snapshot.
+            if (!attempt.IsCompleted || !attempt.IsPlacementAssessment ||
+                !string.IsNullOrWhiteSpace(attempt.QuestionSnapshotJson) ||
+                legacyMockTestService is null)
+                return null;
+
+            var legacyResult = await legacyMockTestService.GetPlacementTestResultAsync(
+                attempt.Id, cancellationToken);
+            return legacyResult.IsSuccess ? legacyResult : null;
         }
 
         internal static IReadOnlyDictionary<string, double>? TryExtractSkillBreakdownFromSnapshot(string? snapshotJson)
