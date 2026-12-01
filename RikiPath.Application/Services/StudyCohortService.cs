@@ -411,7 +411,9 @@ public sealed partial class StudyCourseService
                             CanEnd = isSlotMentor && isWorkspaceOpen && s.Status == "InProgress",
                             CanMarkAttendance = isSlotMentor && isWorkspaceOpen
                                 && s.Status == "InProgress",
+                            // A completed class locks its learning records: no supplementary attendance afterwards.
                             CanSupplementAttendance = isSlotMentor && isWorkspaceOpen
+                                && !string.Equals(statusNormalized, "Completed", StringComparison.OrdinalIgnoreCase)
                                 && s.Status == "Completed" && pendingAttendanceCount > 0,
                             PendingAttendanceCount = pendingAttendanceCount,
                             s.Number,
@@ -527,7 +529,7 @@ public sealed partial class StudyCourseService
         else
         {
             Rule(false, "COHORT_SCHEDULE_LOCKED_BY_PROPOSAL",
-                "Không thể chỉnh sửa trực tiếp gói học, giáo viên, sĩ số, lịch đã duyệt hoặc trạng thái mở lớp. Vui lòng sử dụng quy trình dời lịch, đổi giáo viên hoặc hủy lớp chuyên biệt.",
+                "Không thể chỉnh sửa trực tiếp gói học, giáo viên, sĩ số, lịch đã duyệt hoặc trạng thái mở lớp. Vui lòng gửi yêu cầu hỗ trợ nếu cần điều chỉnh lớp.",
                 HttpStatusCode.Conflict);
         }
 

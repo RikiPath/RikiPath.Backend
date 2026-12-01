@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using RikiPath.Domain.Entities;
+using RikiPath.Domain.Enums;
 using RikiPath.Infrastructure.Configuration;
 
 namespace RikiPath.Infrastructure
@@ -10,6 +11,8 @@ namespace RikiPath.Infrastructure
         public DbSet<StudyCourse> StudyCourses { get; set; }
         public DbSet<StudyCoursePlan> StudyCoursePlans { get; set; }
         public DbSet<StudyCohort> StudyCohorts { get; set; }
+        public DbSet<ClassQuiz> ClassQuizzes { get; set; }
+        public DbSet<ClassQuizAssignment> ClassQuizAssignments { get; set; }
         public DbSet<CohortEnrollmentEntitlement> CohortEnrollmentEntitlements { get; set; }
         public DbSet<CourseScheduleRequest> CourseScheduleRequests { get; set; }
         public DbSet<CohortTransferRequest> CohortTransferRequests { get; set; }
@@ -86,6 +89,8 @@ namespace RikiPath.Infrastructure
         public DbSet<MentorSchedule> MentorSchedules { get; set; }
         public DbSet<MentorScheduleRule> MentorScheduleRules { get; set; }
         public DbSet<MentorGroupPolicy> MentorGroupPolicies { get; set; }
+        public DbSet<MentorKpiPolicy> MentorKpiPolicies { get; set; }
+        public DbSet<MentorTimesheetAdjustment> MentorTimesheetAdjustments { get; set; }
         public DbSet<MentorBookingIntent> MentorBookingIntents { get; set; }
         public DbSet<MentorBookingTerms> MentorBookingTerms { get; set; }
         public DbSet<MentorBookingReservation> MentorBookingReservations { get; set; }
@@ -146,6 +151,10 @@ namespace RikiPath.Infrastructure
         {
             modelBuilder.ApplyConfiguration(new MentorWeeklyAvailabilityConfig());
             modelBuilder.ApplyConfiguration(new UserConfig());
+            modelBuilder.ApplyConfiguration(new ClassQuizConfig());
+            modelBuilder.ApplyConfiguration(new MentorKpiPolicyConfig());
+            modelBuilder.ApplyConfiguration(new MentorTimesheetAdjustmentConfig());
+            modelBuilder.ApplyConfiguration(new ClassQuizAssignmentConfig());
             modelBuilder.ApplyConfiguration(new CertificateTypeConfig());
             modelBuilder.ApplyConfiguration(new CertificateLevelConfig());
             modelBuilder.ApplyConfiguration(new LanguageSkillConfig());
@@ -278,6 +287,103 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new ContentPassageConfig());
             modelBuilder.ApplyConfiguration(new AdminAuditLogConfig());
             modelBuilder.ApplyConfiguration(new LearnerFeedbackConfig());
+        }
+
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            SyncLegacyMockShadowProperties();
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+
+        public override Task<int> SaveChangesAsync(
+            bool acceptAllChangesOnSuccess,
+            CancellationToken cancellationToken = default)
+        {
+            SyncLegacyMockShadowProperties();
+            return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+
+        private void SyncLegacyMockShadowProperties()
+        {
+            ChangeTracker.DetectChanges();
+
+            var nowUnspecified = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
+
+            var trackedTests = ChangeTracker.Entries<MockTest>()
+                .Select(e => e.Entity)
+                .ToList();
+            var testsById = trackedTests
+                .Where(t => t.Id > 0)
+                .ToDictionary(t => t.Id);
+
+            var trackedSections = ChangeTracker.Entries<MockTestSection>()
+                .Select(e => e.Entity)
+                .ToList();
+            var sectionsById = trackedSections
+                .Where(s => s.Id > 0)
+                .ToDictionary(s => s.Id);
+
+            foreach (var entry in ChangeTracker.Entries<MockTest>())
+            {
+                if (entry.State is not (EntityState.Added or EntityState.Modified))
+                    continue;
+
+                var publishStatusProp = entry.Property<int>("PublishStatus");
+                if (publishStatusProp.CurrentValue == 0)
+                    publishStatusProp.CurrentValue = (int)ContentStatus.Published;
+
+                var publishedAtProp = entry.Property<DateTime?>("PublishedAt");
+                publishedAtProp.CurrentValue ??= nowUnspecified;
+            }
+
+            foreach (var entry in ChangeTracker.Entries<ContentPassage>())
+            {
+                if (entry.State is not (EntityState.Added or EntityState.Modified))
+                    continue;
+
+                var publishStatusProp = entry.Property<int>("PublishStatus");
+                if (publishStatusProp.CurrentValue == 0)
+                    publishStatusProp.CurrentValue = (int)ContentStatus.Published;
+
+                var publishedAtProp = entry.Property<DateTime?>("PublishedAt");
+                publishedAtProp.CurrentValue ??= nowUnspecified;
+            }
+
+            foreach (var entry in ChangeTracker.Entries<MockQuestion>())
+            {
+                if (entry.State is not (EntityState.Added or EntityState.Modified))
+                    continue;
+
+                var question = entry.Entity;
+                var section = question.MockTestSection
+                    ?? (question.MockTestSectionId is int secId && sectionsById.TryGetValue(secId, out var secById)
+                        ? secById
+                        : null)
+                    ?? trackedSections.FirstOrDefault(s => s.Questions?.Contains(question) == true);
+
+                var mockTest = section?.MockTest
+                    ?? (section is not null && section.MockTestId > 0 && testsById.TryGetValue(section.MockTestId, out var testById)
+                        ? testById
+                        : null)
+                    ?? (section is not null
+                        ? trackedTests.FirstOrDefault(t => t.Sections?.Contains(section) == true)
+                        : null);
+
+                var skillProp = entry.Property<int>("LanguageSkillId");
+                if (skillProp.CurrentValue <= 0 && section is not null && section.LanguageSkillId > 0)
+                    skillProp.CurrentValue = section.LanguageSkillId;
+
+                var levelProp = entry.Property<int>("CertificateLevelId");
+                if (levelProp.CurrentValue <= 0 && mockTest is not null && mockTest.CertificateLevelId > 0)
+                    levelProp.CurrentValue = mockTest.CertificateLevelId;
+
+                var publishStatusProp = entry.Property<int>("PublishStatus");
+                if (publishStatusProp.CurrentValue == 0)
+                    publishStatusProp.CurrentValue = (int)ContentStatus.Published;
+
+                var publishedAtProp = entry.Property<DateTime?>("PublishedAt");
+                publishedAtProp.CurrentValue ??= nowUnspecified;
+            }
         }
     }
 }

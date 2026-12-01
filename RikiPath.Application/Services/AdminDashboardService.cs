@@ -35,8 +35,6 @@ public sealed class AdminDashboardService(IUnitOfWork unitOfWork, IClaimService 
             .CountAsync(x => !x.IsDeleted && x.ChangeRequestedAt != null && x.ChangeResolution == null && x.StartTime > now, cancellationToken);
         var openComplaints = await unitOfWork.CohortComplaints.Query()
             .CountAsync(x => x.Status == CohortComplaint.Open || x.Status == CohortComplaint.UnderReview, cancellationToken);
-        var pendingTransferRequests = await unitOfWork.CohortTransferRequests.Query()
-            .CountAsync(x => x.Status == CohortTransferRequest.Pending, cancellationToken);
         var pendingCohortScheduleRequests = await unitOfWork.CohortScheduleRequests.Query()
             .CountAsync(x => x.Status == CohortScheduleRequest.Pending, cancellationToken);
         var publishedCohorts = await unitOfWork.StudyCohorts.Query()
@@ -173,7 +171,6 @@ public sealed class AdminDashboardService(IUnitOfWork unitOfWork, IClaimService 
             PendingSlotCancelRequests = pendingSlotCancelRequests,
             PendingSlotChangeRequests = pendingSlotChangeRequests,
             OpenComplaints = openComplaints,
-            PendingTransferRequests = pendingTransferRequests,
             PendingCohortScheduleRequests = pendingCohortScheduleRequests,
             PublishedCohorts = publishedCohorts,
             DraftCohorts = draftCohorts,

@@ -37,11 +37,20 @@ public sealed class MentorGroupPolicy
     // Nhóm E — Đào tạo & đánh giá
     public int HomeworkDeadlineDays { get; set; } = 7;
     public int PlacementAttemptLimit { get; set; } = 2;
-    public decimal RemediationCompletionThresholdPercent { get; set; } = 90m;
-    public string RemediationThresholdComparison { get; set; } = ">";
+    public decimal RemediationCompletionThresholdPercent { get; set; } = DefaultRetakeHomeworkThresholdPercent;
+    /// <summary>Historical operator kept for audit only; retake support is always evaluated with ">=" (CourseRetakePolicy).</summary>
+    public string RemediationThresholdComparison { get; set; } = ">=";
     public bool RequireOfficialExamEvidence { get; set; } = true;
     public bool RequireAdminRemediationReview { get; set; } = true;
     public int KpiReportingPeriodDays { get; set; } = 30;
+
+    // Nhóm F — Hỗ trợ ôn lại JLPT
+    public bool RetakeSupportEnabled { get; set; } = true;
+    public decimal RemediationAttendanceThresholdPercent { get; set; } = DefaultRetakeAttendanceThresholdPercent;
+
+    /// <summary>Central defaults for a new policy version (the only place the 90% default lives).</summary>
+    public const decimal DefaultRetakeHomeworkThresholdPercent = 90m;
+    public const decimal DefaultRetakeAttendanceThresholdPercent = 90m;
 
     // Đơn giá học phí trên mỗi học viên cho mỗi buổi học (VND) theo cấp độ JLPT N5–N2.
     public decimal TuitionPerSessionN5 { get; set; } = 60_000m;

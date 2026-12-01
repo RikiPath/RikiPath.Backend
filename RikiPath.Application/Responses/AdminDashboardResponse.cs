@@ -44,7 +44,6 @@ public sealed class AdminDashboardResponse
     public int PendingSlotCancelRequests { get; init; }
     public int PendingSlotChangeRequests { get; init; }
     public int OpenComplaints { get; init; }
-    public int PendingTransferRequests { get; init; }
     public int PendingCohortScheduleRequests { get; init; }
     public int PublishedCohorts { get; init; }
     public int DraftCohorts { get; init; }

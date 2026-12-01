@@ -6,6 +6,9 @@ namespace RikiPath.Application.Responses.PlacementTests
 {
     public sealed record PlacementAttemptAllowance(int Limit, int Started, int Remaining, int? PendingSubmissionAttemptId);
 
+    /// <summary>A completed attempt of the current quota scope; AttemptNumber is its stable start order in that scope (1, 2…).</summary>
+    public sealed record PlacementScopeAttemptResponse(int AttemptId, int AttemptNumber, DateTime? SubmittedAt, double? ScorePercent);
+
     public class PlacementTestStatusResponse
     {
         public string AttemptType { get; set; } = "placement";
@@ -16,6 +19,9 @@ namespace RikiPath.Application.Responses.PlacementTests
         public PlacementAttemptAllowance? AttemptAllowance { get; set; }
 
         public bool QuotaInitialized { get; set; } = true;
+
+        /// <summary>Completed attempts of the same quota scope, oldest first (Lần 1, Lần 2). Never mixes other scopes.</summary>
+        public List<PlacementScopeAttemptResponse> CompletedAttempts { get; set; } = [];
         public bool CanStartNewAttempt { get; set; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
@@ -219,6 +225,14 @@ namespace RikiPath.Application.Responses.PlacementTests
         public int CorrectCount { get; set; }
         public int NotStudiedCount { get; set; }
         public int TotalQuestions { get; set; }
+
+        // Read-only analysis scope (scoring is unchanged): questions that could be graded (e.g. listening sections without
+        // audio are excluded). Null when the attempt has no data to derive them.
+        public int? EvaluatedQuestionCount { get; set; }
+        public int? EvaluatedCorrectCount { get; set; }
+        public int? EvaluatedBlankCount { get; set; }
+        public int? UnevaluatedQuestionCount { get; set; }
+
         public int AssessedJlptLevelId { get; set; }
         public string AssessedJlptLevelName { get; set; } = string.Empty;
         public int RecommendedTargetJlptLevelId { get; set; }

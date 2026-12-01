@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using RikiPath.WebApi.Infrastructure;
 using Microsoft.AspNetCore.SignalR;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
@@ -22,6 +23,7 @@ public sealed class StudyCoursesController(
     public async Task<IActionResult> CloseEnrollment(int cohortId, CancellationToken ct)
         => Result(await classLifecycle.CloseEnrollmentAsync(cohortId, ct));
 
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
     [HttpPost("cohorts/{cohortId:int}/sessions/{sessionId:int}/end"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> EndSession(int cohortId, int sessionId, CancellationToken ct)
     {
@@ -50,6 +52,7 @@ public sealed class StudyCoursesController(
 
     /// <summary>Lưu điểm danh (một phần hoặc toàn bộ) cho buổi học của lớp. Buổi đang diễn ra: lưu/cập nhật nhiều lần;
     /// buổi đã hoàn thành: chỉ bổ sung học viên chưa có kết quả và khóa ngay.</summary>
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
     [HttpPost("cohorts/{cohortId:int}/sessions/{sessionId:int}/attendance"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> SaveSessionAttendance(int cohortId, int sessionId, SaveClassAttendance r, CancellationToken ct)
         => Result(await classLifecycle.SaveAttendanceAsync(cohortId, sessionId, r, ct));
@@ -106,6 +109,7 @@ public sealed class StudyCoursesController(
     [HttpPost("cohorts/schedule-preview"), Authorize(Roles = "Admin")]
     public async Task<IActionResult> CohortSchedulePreview(CohortSchedulePreviewRequest r, CancellationToken ct)
         => Result(await service.CohortSchedulePreviewAsync(r, ct));
+    [ClassRecordWrite(ClassRecordSource.Cohort, "id")]
     [HttpPut("cohorts/{id:int}"), Authorize(Roles = "Admin")]
     public async Task<IActionResult> UpdateCohort(int id, SaveStudyCohort r, CancellationToken ct) => Result(await service.SaveCohortAsync(id, r, ct));
     [HttpGet("catalog")]
@@ -151,6 +155,7 @@ public sealed class StudyCoursesController(
     [HttpPost("{id:int}/cancel-enrollment"), Authorize(Roles = "Learner,Admin")]
     public async Task<IActionResult> CancelCohortEnrollment(int id, CancelCohortEnrollmentRequest? r, CancellationToken ct)
         => Result(await service.CancelCohortEnrollmentAsync(id, r, ct));
+    [ClassRecordWrite(ClassRecordSource.Enrollment, "id")]
     [HttpPost("{id:int}/sessions/{sessionId:int}/attendance"), Authorize(Roles = "Admin,Mentor")]
     public async Task<IActionResult> Attendance(int id, int sessionId, ConfirmCourseAttendance r, CancellationToken ct) => Result(await service.AttendanceAsync(id, sessionId, r, ct));
     [HttpPost("{id:int}/complete"), Authorize(Roles = "Admin")]
@@ -167,31 +172,6 @@ public sealed class StudyCoursesController(
     [HttpPost("{id:int}/retake/{requestId:int}/support-plan"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> SaveRetakeSupportPlan(int id, int requestId, SaveRetakeSupportPlan r, CancellationToken ct)
         => Result(await service.SaveRetakeSupportPlanAsync(id, requestId, r, ct));
-    /// <summary>Học viên gửi yêu cầu chuyển lớp cho ghi danh lớp nhóm của mình (Admin duyệt; không tự đổi lớp).</summary>
-    [HttpPost("{id:int}/transfer-requests"), Authorize(Roles = "Learner"), RequestSizeLimit(11000000)]
-    [Consumes("multipart/form-data")]
-    public async Task<IActionResult> RequestTransfer(int id, [FromForm] Guid idempotencyKey, [FromForm] string? reason,
-        [FromForm] int? targetCohortId, IFormFile? evidence, CancellationToken ct)
-        => Result(await service.RequestTransferAsync(id, targetCohortId, reason, idempotencyKey, evidence, ct));
-    /// <summary>Danh sách yêu cầu chuyển lớp (Admin: toàn bộ; Học viên: của mình).</summary>
-    [HttpGet("transfer-requests"), Authorize(Roles = "Admin,Learner")]
-    public async Task<IActionResult> TransferRequests([FromQuery] string? status, CancellationToken ct) => Result(await service.TransferRequestsAsync(status, ct));
-    /// <summary>Chi tiết yêu cầu chuyển lớp kèm lịch sử, tiến độ học và lớp đích phù hợp (Admin).</summary>
-    [HttpGet("transfer-requests/{requestId:int}"), Authorize(Roles = "Admin,Learner")]
-    public async Task<IActionResult> TransferRequestDetail(int requestId, CancellationToken ct) => Result(await service.TransferRequestDetailAsync(requestId, ct));
-    /// <summary>Xem trước điều kiện chuyển sang một lớp đích (sức chứa, lịch, cấp độ, chính sách).</summary>
-    [HttpGet("transfer-requests/{requestId:int}/eligibility"), Authorize(Roles = "Admin")]
-    public async Task<IActionResult> TransferEligibility(int requestId, [FromQuery] int targetCohortId, CancellationToken ct)
-        => Result(await service.TransferEligibilityAsync(requestId, targetCohortId, ct));
-    /// <summary>Admin duyệt chuyển lớp; kiểm tra lại điều kiện và cập nhật ghi danh trong một giao dịch.</summary>
-    [HttpPost("transfer-requests/{requestId:int}/approve"), Authorize(Roles = "Admin")]
-    public async Task<IActionResult> ApproveTransfer(int requestId, ApproveCohortTransfer r, CancellationToken ct) => Result(await service.ApproveTransferAsync(requestId, r, ct));
-    /// <summary>Admin từ chối yêu cầu chuyển lớp (bắt buộc nhập lý do).</summary>
-    [HttpPost("transfer-requests/{requestId:int}/reject"), Authorize(Roles = "Admin")]
-    public async Task<IActionResult> RejectTransfer(int requestId, RejectCohortTransfer r, CancellationToken ct) => Result(await service.RejectTransferAsync(requestId, r, ct));
-    /// <summary>Học viên rút yêu cầu chuyển lớp đang chờ.</summary>
-    [HttpPost("transfer-requests/{requestId:int}/withdraw"), Authorize(Roles = "Learner")]
-    public async Task<IActionResult> WithdrawTransfer(int requestId, CancellationToken ct) => Result(await service.WithdrawTransferAsync(requestId, ct));
     /// <summary>Tải hoặc xem tài liệu giới thiệu / đề cương gắn với lớp nhóm (đã kiểm tra quyền theo vai trò).</summary>
     [HttpGet("cohorts/{cohortId:int}/attachments/{index:int}"), Authorize(Roles = "Admin,Learner,Mentor")]
     public async Task<IActionResult> CohortAttachment(
@@ -227,22 +207,6 @@ public sealed class StudyCoursesController(
             this, fileStorageService, httpClientFactory, meta.Result, ct);
     }
 
-    /// <summary>Tải minh chứng riêng tư của yêu cầu chuyển lớp.</summary>
-    [HttpGet("transfer-requests/{requestId:int}/evidence"), Authorize(Roles = "Admin,Learner")]
-    public async Task<IActionResult> TransferEvidence(int requestId, [FromQuery] bool download = false, CancellationToken ct = default)
-    {
-        var file = await service.TransferEvidenceAsync(requestId, ct);
-        return ProposalAttachmentStreamHelper.StreamPrivateVerificationResult(
-            this, file, $"minh-chung-chuyen-lop-{requestId}", download);
-    }
-    /// <summary>Xem trước tác động khi thay cố vấn chính cho các buổi còn lại của lớp.</summary>
-    [HttpGet("cohorts/{cohortId:int}/mentor-replacement/preview"), Authorize(Roles = "Admin")]
-    public async Task<IActionResult> PreviewMentorReplacement(int cohortId, [FromQuery] int mentorId, [FromQuery] int? fromSessionNumber, CancellationToken ct)
-        => Result(await service.PreviewMentorReplacementAsync(cohortId, mentorId, fromSessionNumber, ct));
-    /// <summary>Admin xác nhận thay cố vấn chính; buổi đã diễn ra giữ cố vấn thực dạy.</summary>
-    [HttpPost("cohorts/{cohortId:int}/mentor-replacement"), Authorize(Roles = "Admin")]
-    public async Task<IActionResult> ReplaceCohortMentor(int cohortId, ReplaceCohortMentorRequest r, CancellationToken ct)
-        => Result(await service.ReplaceCohortMentorAsync(cohortId, r, ct));
     /// <summary>Lịch sử phân công cố vấn chính của lớp.</summary>
     [HttpGet("cohorts/{cohortId:int}/mentor-assignments"), Authorize(Roles = "Admin,Mentor")]
     public async Task<IActionResult> MentorAssignments(int cohortId, CancellationToken ct) => Result(await service.MentorAssignmentsAsync(cohortId, ct));
@@ -250,6 +214,7 @@ public sealed class StudyCoursesController(
     /// Mentor chính của lớp (hoặc Admin) gửi yêu cầu dời toàn bộ lịch lớp chưa có học viên thêm N tuần (giữ nguyên thứ/giờ và số buổi)
     /// hoặc hủy lớp trống. Gửi lại cùng mã chống trùng trả về đúng yêu cầu cũ; mỗi lớp chỉ có một yêu cầu đang chờ.
     /// </summary>
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
     [HttpPost("cohorts/{cohortId:int}/schedule-requests"), Authorize(Roles = "Admin,Mentor")]
     public async Task<IActionResult> CreateCohortScheduleRequest(int cohortId, CreateCohortScheduleRequest r, CancellationToken ct)
         => Result(await service.CreateCohortScheduleRequestAsync(cohortId, r, ct));
@@ -300,6 +265,10 @@ public sealed class StudyCoursesController(
     public async Task<IActionResult> UpdateCohortMentorReview(int courseId, int reviewId, UpdateCohortMentorReviewRequest r, CancellationToken ct)
         => Result(await service.UpdateCohortMentorReviewAsync(courseId, reviewId, r, ct));
     /// <summary>Danh sách đánh giá cố vấn của một khóa học (Học viên sở hữu, Admin hoặc Cố vấn tham gia giảng dạy).</summary>
+    /// <summary>Lớp đã hoàn thành mà Học viên còn có thể đánh giá Giáo viên (CTA tùy chọn ở "Lớp của tôi").</summary>
+    [HttpGet("mentor-review-prompts"), Authorize(Roles = "Learner")]
+    public async Task<IActionResult> MentorReviewPrompts(CancellationToken ct)
+        => Result(await service.MentorReviewPromptsAsync(ct));
     [HttpGet("{courseId:int}/mentor-reviews"), Authorize(Roles = "Admin,Learner,Mentor")]
     public async Task<IActionResult> CohortMentorReviews(int courseId, CancellationToken ct)
         => Result(await service.CohortMentorReviewsAsync(courseId, ct));

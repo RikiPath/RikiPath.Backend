@@ -417,7 +417,8 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
     private static bool IsExcelImportDraft(ContentApprovalRequest item) =>
         item.SourceRowNumber > 0 &&
         (item.SourceFileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
-         item.SourceFileName.EndsWith(".xls", StringComparison.OrdinalIgnoreCase));
+         item.SourceFileName.EndsWith(".xls", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(item.SourceType, "CurriculumV2", StringComparison.OrdinalIgnoreCase));
 
     private static void ValidateStoredImportPayload(ContentApprovalRequest item)
     {
@@ -525,6 +526,16 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                     ? exercise.LessonTitle
                     : (!string.IsNullOrEmpty(exercise.TopicTitle) ? exercise.TopicTitle : level.Code);
                 return (exercise, $"{exercise.Title} / {exTarget}");
+            case ImportEntityType.SrsCardTemplate:
+                var srs = Read<SrsCardTemplateImportPayloadResponse>(input);
+                srs.CardType = Required(srs.CardType, "Loại thẻ SRS");
+                srs.FrontText = Required(srs.FrontText, "Mặt trước thẻ SRS");
+                srs.BackText = Required(srs.BackText, "Mặt sau thẻ SRS");
+                srs.AudioUrl = MediaUrl(srs.AudioUrl, "URL âm thanh");
+                srs.CertificateLevelCode = level.Code;
+                if (string.IsNullOrWhiteSpace(srs.NormalizedContentKey))
+                    srs.NormalizedContentKey = $"{level.Code}:{srs.CardType}:{srs.FrontText}";
+                return (srs, srs.NormalizedContentKey);
             default:
                 throw new ArgumentException("Loại nội dung không được hỗ trợ.");
         }
@@ -690,6 +701,8 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                 ImportEntityType.Vocabulary => uow.Vocabularies.Query().Where(x => !x.IsDeleted
                     && x.Word == fields.Word && x.Reading == fields.Reading).Select(x => x.Id),
                 ImportEntityType.Grammar => uow.GrammarPatterns.Query().Where(x => !x.IsDeleted && x.Title == fields.Title).Select(x => x.Id),
+                ImportEntityType.SrsCardTemplate => uow.SrsCardTemplates.Query().Where(x => !x.IsDeleted
+                    && x.NormalizedContentKey == fields.NormalizedContentKey).Select(x => x.Id),
                 _ => throw new ArgumentException("Loại nội dung không được hỗ trợ.")
             };
         }
@@ -728,7 +741,8 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         string.IsNullOrWhiteSpace(value) ? throw new ArgumentException($"{label} không được để trống.") : value.Trim();
 
     private sealed record ManualIdentity(string? Title, string? Character, string? Word, string? Reading,
-        string? LessonTitle, int CertificateLevelId, string? Scope = null, string? TopicTitle = null);
+        string? LessonTitle, int CertificateLevelId, string? Scope = null, string? TopicTitle = null,
+        string? NormalizedContentKey = null);
 
     internal sealed record ManualListInfo(int? CertificateLevelId, string? TopicTitle, string? Title);
 }

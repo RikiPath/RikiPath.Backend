@@ -43,18 +43,6 @@ public interface IStudyCourseService
     Task<ApiResponse<object>> ReviewRetakeAsync(int id, int requestId, ReviewCourseRetake request, CancellationToken ct);
     Task<ApiResponse<object>> SaveRetakeSupportPlanAsync(int id, int requestId, SaveRetakeSupportPlan request, CancellationToken ct);
     Task<PrivateVerificationReadResult?> EvidenceAsync(int id, int requestId, CancellationToken ct);
-    // Chuyển lớp có kiểm soát (Học viên yêu cầu, Admin duyệt).
-    Task<ApiResponse<object>> RequestTransferAsync(int courseId, int? targetCohortId, string? reason, Guid idempotencyKey, IFormFile? evidence, CancellationToken ct);
-    Task<ApiResponse<object>> TransferRequestsAsync(string? status, CancellationToken ct);
-    Task<ApiResponse<object>> TransferRequestDetailAsync(int requestId, CancellationToken ct);
-    Task<ApiResponse<object>> TransferEligibilityAsync(int requestId, int targetCohortId, CancellationToken ct);
-    Task<ApiResponse<object>> ApproveTransferAsync(int requestId, ApproveCohortTransfer request, CancellationToken ct);
-    Task<ApiResponse<object>> RejectTransferAsync(int requestId, RejectCohortTransfer request, CancellationToken ct);
-    Task<ApiResponse<object>> WithdrawTransferAsync(int requestId, CancellationToken ct);
-    Task<PrivateVerificationReadResult?> TransferEvidenceAsync(int requestId, CancellationToken ct);
-    // Admin thay cố vấn chính cho phần còn lại của lớp.
-    Task<ApiResponse<object>> PreviewMentorReplacementAsync(int cohortId, int mentorId, int? fromSessionNumber, CancellationToken ct);
-    Task<ApiResponse<object>> ReplaceCohortMentorAsync(int cohortId, ReplaceCohortMentorRequest request, CancellationToken ct);
     Task<ApiResponse<object>> MentorAssignmentsAsync(int cohortId, CancellationToken ct);
     // Dời toàn bộ lịch / hủy lớp chưa có học viên (Mentor chính hoặc Admin yêu cầu, Admin duyệt từng lần).
     Task<ApiResponse<object>> CreateCohortScheduleRequestAsync(int cohortId, CreateCohortScheduleRequest request, CancellationToken ct);
@@ -69,6 +57,7 @@ public interface IStudyCourseService
     Task<ApiResponse<object>> CreateCohortMentorReviewAsync(int courseId, CreateCohortMentorReviewRequest request, CancellationToken ct);
     Task<ApiResponse<object>> UpdateCohortMentorReviewAsync(int courseId, int reviewId, UpdateCohortMentorReviewRequest request, CancellationToken ct);
     Task<ApiResponse<object>> CohortMentorReviewsAsync(int courseId, CancellationToken ct);
+    Task<ApiResponse<object>> MentorReviewPromptsAsync(CancellationToken ct);
     Task<ApiResponse<object>> CohortClassMentorReviewsAsync(int cohortId, CancellationToken ct);
     Task<ApiResponse<object>> MentorCohortReviewSummaryAsync(int mentorId, CancellationToken ct);
     Task<ApiResponse<object>> CreateCohortComplaintAsync(int courseId, string? category, string? message, int? mentorId, bool refundReviewRequested, Guid idempotencyKey, IFormFile? evidence, string? title, int? courseSessionId, CancellationToken ct);

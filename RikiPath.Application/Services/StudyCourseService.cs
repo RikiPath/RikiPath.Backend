@@ -37,7 +37,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         public HttpStatusCode Status { get; } = status;
         public string? Code { get; } = code;
     }
-    // Quy tắc nghiệp vụ có mã lỗi miền ổn định (dùng cho chuyển lớp/thay Mentor).
+    // Quy tắc nghiệp vụ có mã lỗi miền ổn định.
     private static void Rule(bool condition, string code, string message, HttpStatusCode status = HttpStatusCode.UnprocessableEntity)
     {
         if (!condition) throw new CourseRuleException(message, status, code);
@@ -260,7 +260,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         MinimumPreparationDays = 1, MinimumPublishedEnrollmentDays = 7,
         CancellationLeadHours = 24, ReschedulingLeadHours = 24, MentorReplacementLeadHours = 24,
         CheckoutHoldMinutes = 10, HomeworkDeadlineDays = 7, PlacementAttemptLimit = 2,
-        RemediationCompletionThresholdPercent = 90m, RemediationThresholdComparison = ">", KpiReportingPeriodDays = 30
+        KpiReportingPeriodDays = 30
     };
 
     public Task<ApiResponse<object>> SavePlanAsync(int? id, SaveCoursePlan r, CancellationToken ct) => Run(() =>
@@ -343,9 +343,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         if (c.CohortId.HasValue)
         {
             var nowUtc = DateTime.UtcNow;
-            effectivePolicy ??= groupPolicies is null
-                ? null
-                : await groupPolicies.GetEffectiveAsync(c.StartsAt ?? c.Cohort?.StartsAt ?? nowUtc, ct);
+            effectivePolicy ??= await RetakeEligibilityEvaluator.ResolvePolicyAsync(uow, groupPolicies, c, ct);
             cohortAssignments = await uow.HomeworkAssignments.Query().AsNoTracking()
                 .Include(h => h.Submission)
                 .Where(h => !h.IsDeleted && h.StudyCourseId == c.Id)
@@ -713,12 +711,12 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                     grantDirectEntitlement ? "AdminEntitlement" : "PayOS", grantDirectEntitlement ? null : holdMinutes) };
             if (grantDirectEntitlement && cohort is not null)
                 AddCohortSessions(course, cohort);
-            var retakeThresholdOp = holdPolicy?.RemediationThresholdComparison ?? ">";
-            var retakeThresholdPct = holdPolicy?.RemediationCompletionThresholdPercent ?? 90m;
+            var retakeHomeworkPct = holdPolicy?.RemediationCompletionThresholdPercent ?? MentorGroupPolicy.DefaultRetakeHomeworkThresholdPercent;
+            var retakeAttendancePct = holdPolicy?.RemediationAttendanceThresholdPercent ?? MentorGroupPolicy.DefaultRetakeAttendanceThresholdPercent;
             Audit(course, grantDirectEntitlement ? "CohortEnrolled" : "PurchaseCreated",
                 grantDirectEntitlement
                     ? $"Ghi danh lớp #{cohort!.Id} theo quyền học được duyệt ({entitlementMode.EntitlementReference ?? "entitlement"})."
-                    : $"Đã lưu thông tin gói học. Quyền học lại một lần xét minh chứng nộp bài tập về nhà đúng hạn ({retakeThresholdOp} {retakeThresholdPct:0.##}%); không xét tỷ lệ nghỉ.");
+                    : $"Đã lưu thông tin gói học. Hỗ trợ ôn lại JLPT xét hoàn thành bài tập ≥ {retakeHomeworkPct:0.##}% và chuyên cần ≥ {retakeAttendancePct:0.##}% theo chính sách lớp học.");
             await uow.StudyCourses.AddAsync(course, token); await uow.SaveChangesAsync(token);
             if (grantDirectEntitlement && cohort is not null
                 && !string.IsNullOrWhiteSpace(entitlementMode.EntitlementReference)
@@ -867,10 +865,10 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 return;
             }
 
-            // Học viên không thể tự hủy ghi danh sau khi đã thanh toán và ghi danh có hiệu lực; Admin xử lý chuyển lớp/hoàn tiền/ngoại lệ.
+            // Học viên không thể tự hủy ghi danh sau khi đã thanh toán và ghi danh có hiệu lực; Admin xử lý hoàn tiền hoặc ngoại lệ.
             Rule(Actor.Role == Role.Admin,
                 "LEARNER_SELF_CANCEL_DISABLED",
-                "Học viên không thể tự hủy ghi danh sau khi đã thanh toán. Vui lòng gửi yêu cầu hỗ trợ hoặc chuyển lớp để Quản trị viên xem xét.",
+                "Học viên không thể tự hủy ghi danh sau khi đã thanh toán. Vui lòng gửi yêu cầu qua Khiếu nại & hỗ trợ để Quản trị viên xem xét.",
                 HttpStatusCode.Forbidden);
 
             RequireConflict(course.Status is "Active" or "Ready" && course.PaymentStatus is "Paid" or "PartiallyRefunded",
@@ -1010,7 +1008,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                     c.PaymentReviewReason = reviewReason;
                     enteredPaymentReview = true;
                     Audit(c, "PaidEnrollmentUnresolved",
-                        "Đã nhận thanh toán nhưng suất học không còn hợp lệ; chuyển Quản trị viên xem xét hoàn tiền hoặc chuyển lớp.");
+                        "Đã nhận thanh toán nhưng suất học không còn hợp lệ; chuyển Quản trị viên xem xét hoàn tiền hoặc hỗ trợ học viên.");
                     await QueuePaymentReviewNotificationsAsync(c, token);
                 }
                 else
@@ -1361,65 +1359,37 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     {
         Learner(c);
         var normalizedReason = reason?.Trim() ?? string.Empty;
-        Require(normalizedReason.Length <= 1000, "Lý do yêu cầu ôn lại tối đa 1000 ký tự.");
-        if (c.CohortId.HasValue)
-            Require(!string.IsNullOrWhiteSpace(normalizedReason), "Vui lòng nhập lý do/tường trình kết quả thi JLPT chính thức.");
-        var effectivePolicy = c.GroupPolicy ?? (groupPolicies is null ? null : await groupPolicies.GetEffectiveAsync(c.StartsAt ?? c.Cohort?.StartsAt ?? DateTime.UtcNow, ct));
-        var cohortAssignments = c.CohortId.HasValue
-            ? await uow.HomeworkAssignments.Query().AsNoTracking()
-                .Include(h => h.Submission)
-                .Where(h => !h.IsDeleted && h.StudyCourseId == c.Id)
-                .ToListAsync(ct)
-            : [];
-        var eligibility = CourseRetakePolicy.Evaluate(c, await uow.StudyCourses.Query().AnyAsync(x => x.RetakeOfId == id, ct), effectivePolicy, cohortAssignments);
-        Require(c.Status == "Completed" && c.PaymentStatus is "Paid" or "PartiallyRefunded" && c.RetakeOfId is null
-            && !await uow.StudyCourses.Query().AnyAsync(x => x.RetakeOfId == id, ct), "Khóa chưa hoàn thành hoặc đã dùng quyền học lại.");
-        Require(!c.RetakeRequests.Any(x => x.Status == "Pending"), "Đã có yêu cầu đang chờ duyệt.");
+        Require(normalizedReason.Length <= 1000, "Nội dung yêu cầu tối đa 1000 ký tự.");
+        var eligibility = await RetakeEligibilityEvaluator.EvaluateAsync(uow, groupPolicies, c, ct);
+        Rule(eligibility.Status == RetakeEligibilityStatus.Eligible, "RETAKE_NOT_ELIGIBLE",
+            eligibility.Reasons.FirstOrDefault() ?? "Bạn chưa đủ điều kiện gửi yêu cầu hỗ trợ ôn lại JLPT.", HttpStatusCode.Conflict);
+        Rule(!c.RetakeRequests.Any(x => x.Status is "Pending" or "Approved"), "RETAKE_REQUEST_EXISTS",
+            "Bạn đã có yêu cầu hỗ trợ ôn lại JLPT đang xử lý hoặc đã được phê duyệt.", HttpStatusCode.Conflict);
         var courseStartDate = (c.StartsAt ?? c.Cohort?.StartsAt)?.Date;
-        Require(courseStartDate.HasValue && examDate.Kind == DateTimeKind.Utc && resultPublishedAt.Kind == DateTimeKind.Utc
-            && examDate.Date >= courseStartDate.Value && examDate <= resultPublishedAt && resultPublishedAt <= DateTime.UtcNow, "Kiểm tra ngày thi và ngày công bố kết quả JLPT.");
-        Require(!c.RetakeClaimDays.HasValue || DateTime.UtcNow <= resultPublishedAt.AddDays(c.RetakeClaimDays.Value), "Đã quá hạn gửi yêu cầu theo chính sách khi mua.");
-        var requireOfficialEvidence = effectivePolicy?.RequireOfficialExamEvidence ?? true;
-        string evidenceUrl = string.Empty;
-        if (requireOfficialEvidence || evidence is not null)
-        {
-            Require(evidence is not null && evidence.Length is > 0 and <= 10 * 1024 * 1024
-                && evidence.ContentType is "application/pdf" or "image/png" or "image/jpeg", "Minh chứng phải là PDF/PNG/JPG tối đa 10 MB.");
-            await using var stream = evidence!.OpenReadStream();
-            var file = await storage.UploadPrivateVerificationAsync(stream, evidence.ContentType, Actor.Id, ct);
-            evidenceUrl = file.Url;
-        }
+        Require(courseStartDate.HasValue && examDate.Kind == DateTimeKind.Utc && resultPublishedAt.Kind == DateTimeKind.Utc,
+            "Ngày thi và ngày công bố kết quả không hợp lệ.");
+        Require(examDate.Date >= courseStartDate!.Value, "Ngày thi JLPT phải sau ngày bắt đầu khóa học.");
+        Require(resultPublishedAt.Date >= examDate.Date, "Ngày công bố kết quả không được trước ngày thi.");
+        Require(resultPublishedAt <= DateTime.UtcNow, "Ngày công bố kết quả không được ở tương lai.");
+        Require(!c.RetakeClaimDays.HasValue || DateTime.UtcNow <= resultPublishedAt.AddDays(c.RetakeClaimDays.Value),
+            "Đã quá hạn gửi yêu cầu theo chính sách khi ghi danh.");
+        Rule(!c.RetakeRequests.Any(x => x.ExamDate.Date == examDate.Date && x.Status is "Pending" or "Approved"), "RETAKE_REQUEST_EXISTS",
+            "Kết quả thi này đã có yêu cầu hỗ trợ.", HttpStatusCode.Conflict);
+        // Official JLPT evidence is always required (CK_MentorGroupPolicy_Evidence) and stored privately.
+        Require(evidence is not null && evidence.Length is > 0 and <= 10 * 1024 * 1024
+            && evidence.ContentType is "application/pdf" or "image/png" or "image/jpeg", "Minh chứng phải là PDF/PNG/JPG tối đa 10 MB.");
+        await using var stream = evidence!.OpenReadStream();
+        var file = await storage.UploadPrivateVerificationAsync(stream, evidence.ContentType, Actor.Id, ct);
         var retakeRequest = new CourseRetakeRequest
         {
             ExamDate = examDate,
             ResultPublishedAt = resultPublishedAt,
-            EvidenceUrl = evidenceUrl,
+            EvidenceUrl = file.Url,
             Reason = normalizedReason,
             EligibilitySnapshot = JsonSerializer.Serialize(eligibility)
         };
         c.RetakeRequests.Add(retakeRequest);
-        var requireAdminReview = effectivePolicy?.RequireAdminRemediationReview ?? true;
-        if (!requireAdminReview && eligibility.CanClaim && c.SessionType == "Individual")
-        {
-            retakeRequest.Status = "Approved";
-            retakeRequest.ReviewedAt = DateTime.UtcNow;
-            retakeRequest.Response = "Tự động duyệt theo chính sách học lại.";
-            var retake = new StudyCourse
-            {
-                LearnerId = c.LearnerId, PurchaseKey = Guid.NewGuid(), PlanId = c.PlanId, RetakeOfId = c.Id,
-                SessionType = c.SessionType, Name = c.Name, CertificateLevelId = c.CertificateLevelId, PlanRevision = c.PlanRevision,
-                DurationMonths = c.DurationMonths, SessionsPerWeek = c.SessionsPerWeek, SessionMinutes = c.SessionMinutes,
-                TotalSessions = c.TotalSessions, RetakeClaimDays = c.RetakeClaimDays, MinimumHomeworkPercent = c.MinimumHomeworkPercent,
-                MaximumAbsencePercent = c.MaximumAbsencePercent, GroupPolicyId = effectivePolicy?.Id,
-                PolicyVersionSnapshot = effectivePolicy?.Version, Amount = 0, PaymentStatus = "Paid", Status = "Ready"
-            };
-            Audit(retake, "FreeRetakeAutoApproved", $"Học lại một lần của khóa {c.Id} theo chính sách không cần Quản trị viên phê duyệt.");
-            await uow.StudyCourses.AddAsync(retake, ct);
-            await uow.SaveChangesAsync(ct);
-            Audit(c, "RetakeAutoApproved", "Đủ điều kiện học lại theo chính sách hiện hành.");
-            return new { c.Id, NewCourseId = retake.Id, AutoApproved = true };
-        }
-        Audit(c, "RetakeRequested", "Học viên đã gửi minh chứng kết quả JLPT; đang chờ Quản trị viên xác minh danh tính, cấp độ và kết quả.");
+        Audit(c, "RetakeRequested", $"Học viên gửi yêu cầu hỗ trợ ôn lại JLPT (chính sách v{eligibility.PolicyVersion}; bài tập {eligibility.PassedOnTimeHomework}/{eligibility.RequiredHomework} ≥ {eligibility.HomeworkThresholdPercent:0.##}%; chuyên cần {eligibility.AttendedSessions}/{eligibility.ValidSessions} ≥ {eligibility.AttendanceThresholdPercent:0.##}%).");
         return new { c.Id, AutoApproved = false };
     }, ct, () => NotifyAdminsCounterAsync("retake_request_updated", ct));
 
@@ -1427,67 +1397,50 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     {
         Admin();
         var request = c.RetakeRequests.SingleOrDefault(x => x.Id == requestId);
-        Require(request is { Status: "Pending" }, "Yêu cầu đã xử lý hoặc không tồn tại.");
-        Require(!string.IsNullOrWhiteSpace(r.Response) && r.Response.Length <= 2000, "Cần ghi lý do/quyết định, tối đa 2000 ký tự.");
-        int? newCourseId = null;
+        Rule(request is { Status: "Pending" }, "RETAKE_REQUEST_ALREADY_REVIEWED", "Yêu cầu đã được xử lý hoặc không tồn tại.", HttpStatusCode.Conflict);
+        var response = r.Response?.Trim() ?? string.Empty;
+        Require(!string.IsNullOrWhiteSpace(response) && response.Length <= 2000, "Cần nhập phản hồi hoặc lý do, tối đa 2000 ký tự.");
+        // Re-evaluate against the policy version pinned to this enrollment, never the latest one.
+        var eligibility = await RetakeEligibilityEvaluator.EvaluateAsync(uow, groupPolicies, c, ct);
         if (r.Approve)
         {
-            var effectivePolicy = c.GroupPolicy ?? (c.GroupPolicyId.HasValue && groupPolicies is not null
-                ? await groupPolicies.GetEffectiveAsync(c.StartsAt ?? c.Cohort?.StartsAt ?? DateTime.UtcNow, ct)
-                : null);
-            var cohortAssignments = c.CohortId.HasValue
-                ? await uow.HomeworkAssignments.Query().AsNoTracking()
-                    .Include(h => h.Submission)
-                    .Where(h => !h.IsDeleted && h.StudyCourseId == c.Id)
-                    .ToListAsync(ct)
-                : [];
-            var eligibility = CourseRetakePolicy.Evaluate(c, false, effectivePolicy, cohortAssignments);
-            var requireOfficial = effectivePolicy?.RequireOfficialExamEvidence ?? true;
-            if (requireOfficial)
-                Require(r.OfficialFailureVerified, "Quản trị viên cần xác nhận minh chứng kết quả JLPT khớp với học viên và cấp độ của khóa học.");
-            Require(c.Status == "Completed" && c.PaymentStatus is "Paid" or "PartiallyRefunded" && c.RetakeOfId is null
-                && !await uow.StudyCourses.Query().AnyAsync(x => x.RetakeOfId == id, ct), "Khóa không còn quyền học lại.");
-            if (effectivePolicy is null)
-            {
-                var fallbackPercent = c.MinimumHomeworkPercent > 0m ? c.MinimumHomeworkPercent : 90m;
-                Require(r.OnTimeHomeworkEvidenceVerified,
-                    $"Quản trị viên cần xác nhận minh chứng học viên đã nộp đúng hạn đạt ngưỡng {fallbackPercent:0.##}% bài tập về nhà.");
-            }
-            else
-            {
-                Require(eligibility.HomeworkMet || r.OnTimeHomeworkEvidenceVerified,
-                    $"Học viên chưa đạt điều kiện nộp bài tập về nhà đúng hạn ({effectivePolicy.RemediationThresholdComparison} {effectivePolicy.RemediationCompletionThresholdPercent:0.##}%).");
-            }
-            var retake = new StudyCourse { LearnerId = c.LearnerId, PurchaseKey = Guid.NewGuid(), PlanId = c.PlanId,
-                RetakeOfId = c.Id, SessionType = c.SessionType, Name = c.Name, CertificateLevelId = c.CertificateLevelId, PlanRevision = c.PlanRevision,
-                DurationMonths = c.DurationMonths, SessionsPerWeek = c.SessionsPerWeek, SessionMinutes = c.SessionMinutes,
-                TotalSessions = c.TotalSessions, RetakeClaimDays = c.RetakeClaimDays, MinimumHomeworkPercent = c.MinimumHomeworkPercent,
-                MaximumAbsencePercent = c.MaximumAbsencePercent, GroupPolicyId = effectivePolicy?.Id,
-                PolicyVersionSnapshot = effectivePolicy?.Version, Amount = 0, PaymentStatus = "Paid", Status = "Ready" };
-            if (c.SessionType == "Group")
-            {
-                Require(r.CohortId.HasValue, "Chọn lớp đợt kế tiếp cho gói học lại nhóm.");
-                await uow.StudyCourses.LockCohortAsync(r.CohortId!.Value, ct);
-                var cohort = await uow.StudyCohorts.Query().Include(x => x.Plan).Include(x => x.Enrollments)
-                    .Include(x => x.Sessions).ThenInclude(x => x.Availability).SingleOrDefaultAsync(x => x.Id == r.CohortId.Value, ct);
-                Require(cohort is not null && cohort.Status == "Published" && cohort.StartsAt > DateTime.UtcNow
-                    && cohort.Plan.CertificateLevelId == c.CertificateLevelId && cohort.Plan.TotalSessions >= c.TotalSessions
-                    && cohort.Plan.SessionMinutes >= c.SessionMinutes
-                    && cohort.Enrollments.Count(x => ReservesSeat(x, DateTime.UtcNow)) < (cohort.CapacitySnapshot ?? cohort.Capacity),
-                    "Lớp học lại phải còn chỗ, cùng cấp độ, đủ số buổi/thời lượng tương đương và chưa bắt đầu.");
-                retake.CohortId = cohort!.Id; retake.PlanId = cohort.PlanId; retake.MentorId = cohort.MentorId;
-                retake.StartsAt = cohort.StartsAt; retake.EndsAt = cohort.EndsAt; retake.CapacitySnapshot = cohort.CapacitySnapshot ?? cohort.Capacity;
-                retake.TotalSessions = cohort.Sessions.Count; retake.SessionMinutes = cohort.Plan.SessionMinutes!.Value;
-                AddCohortSessions(retake, cohort);
-            }
-            Audit(retake, "FreeRetakeCreated", $"Học lại một lần của khóa {c.Id}; không phát sinh quyền học lại tiếp.");
-            await uow.StudyCourses.AddAsync(retake, ct); await uow.SaveChangesAsync(ct); newCourseId = retake.Id;
+            Require(r.OfficialFailureVerified, "Cần xác nhận minh chứng kết quả JLPT chính thức khớp với học viên và cấp độ khóa học.");
+            Rule(eligibility.Status == RetakeEligibilityStatus.Eligible, "RETAKE_NOT_ELIGIBLE",
+                eligibility.Reasons.FirstOrDefault() ?? "Học viên chưa đủ điều kiện hỗ trợ ôn lại JLPT.", HttpStatusCode.Conflict);
         }
-        request!.Status = r.Approve ? "Approved" : "Rejected"; request.Response = r.Response.Trim();
-        request.ReviewedById = Actor.Id; request.ReviewedAt = DateTime.UtcNow;
-        var reviewLabel = r.Approve ? "Đã chấp thuận" : "Đã từ chối";
-        Audit(c, "RetakeReviewed", $"Yêu cầu ôn lại: {reviewLabel}. {r.Response.Trim()}");
-        return new { NewCourseId = newCourseId };
+        request!.Status = r.Approve ? "Approved" : "Rejected";
+        request.Response = response;
+        request.ReviewedById = Actor.Id;
+        request.ReviewedAt = DateTime.UtcNow;
+        request.EligibilitySnapshot = JsonSerializer.Serialize(eligibility);
+        var reviewLabel = r.Approve ? "Đã phê duyệt" : "Đã từ chối";
+        Audit(c, "RetakeReviewed", $"Yêu cầu hỗ trợ ôn lại #{request.Id}: {reviewLabel} (chính sách v{eligibility.PolicyVersion}; bài tập {eligibility.PassedOnTimeHomework}/{eligibility.RequiredHomework}; chuyên cần {eligibility.AttendedSessions}/{eligibility.ValidSessions}). {response}");
+        var learnerLink = $"/my-courses/{c.Id}/?section=support&retakeRequestId={request.Id}";
+        var notifications = new List<object>
+        {
+            new
+            {
+                UserId = c.LearnerId,
+                Title = r.Approve ? "Yêu cầu hỗ trợ ôn lại JLPT đã được phê duyệt" : "Yêu cầu hỗ trợ ôn lại JLPT bị từ chối",
+                Message = c.Cohort?.Name ?? c.Name,
+                Type = r.Approve ? "RetakeSupportApproved" : "RetakeSupportRejected",
+                LinkUrl = learnerLink
+            }
+        };
+        var mentorId = c.MentorId ?? c.Cohort?.MentorId;
+        if (r.Approve && mentorId is int mid)
+            notifications.Add(new
+            {
+                UserId = mid,
+                Title = "Cần lập kế hoạch ôn lại JLPT",
+                Message = $"{c.Learner?.FirstName} {c.Learner?.LastName}".Trim() is { Length: > 0 } name ? name : (c.Cohort?.Name ?? c.Name),
+                Type = "RetakeSupportPlanRequired",
+                LinkUrl = c.CohortId.HasValue
+                    ? $"/mentor-study-courses/{c.CohortId}/?section=support&retakeRequestId={request.Id}"
+                    : $"/mentor-study-courses/?retakeRequestId={request.Id}"
+            });
+        EnqueueLearningNotifications($"retake-reviewed:{request.Id}", c.Id, notifications);
+        return new { request.Id, request.Status };
     }, ct, () => NotifyAdminsCounterAsync("retake_request_updated", ct));
 
     public Task<ApiResponse<object>> SaveRetakeSupportPlanAsync(int id, int requestId, SaveRetakeSupportPlan r, CancellationToken ct) => Change(id, c =>
@@ -1495,13 +1448,26 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         Teacher(c);
         var request = c.RetakeRequests.SingleOrDefault(x => x.Id == requestId);
         RequireConflict(request is not null, "Không tìm thấy yêu cầu hỗ trợ ôn lại JLPT.");
-        RequireConflict(request!.Status == "Approved", "Chỉ Giáo viên mới được lập kế hoạch hỗ trợ sau khi Quản trị viên đã phê duyệt yêu cầu.");
-        var plan = r.SupportPlan?.Trim() ?? string.Empty;
-        Require(!string.IsNullOrWhiteSpace(plan) && plan.Length <= 2000, "Cần nhập lộ trình hỗ trợ ôn lại tối đa 2000 ký tự.");
+        RequireConflict(request!.Status == "Approved", "Chỉ lập kế hoạch ôn lại sau khi Quản trị viên đã phê duyệt yêu cầu.");
+        var plan = RetakeSupportPlanFormat.Normalize(r);
+        Require(plan is not null, "Cần nhập mục tiêu củng cố và nội dung ôn tập.");
+        Require(plan!.Length <= 2000, "Kế hoạch ôn lại quá dài, vui lòng rút gọn (tối đa 2000 ký tự).");
+        var firstPublish = string.IsNullOrWhiteSpace(request.MentorSupportPlan);
         request.MentorSupportPlan = plan;
         request.MentorSupportPlanById = Actor.Id;
         request.MentorSupportPlanAtUtc = DateTime.UtcNow;
-        Audit(c, "RetakeSupportPlanSaved", $"Giáo viên đã lập kế hoạch hỗ trợ ôn tập cho yêu cầu #{requestId}.");
+        Audit(c, "RetakeSupportPlanSaved", $"Giáo viên đã {(firstPublish ? "công bố" : "cập nhật")} kế hoạch ôn lại cho yêu cầu #{requestId}.");
+        EnqueueLearningNotifications($"retake-plan:{request.Id}:{request.MentorSupportPlanAtUtc:yyyyMMddHHmmss}", c.Id,
+        [
+            new
+            {
+                UserId = c.LearnerId,
+                Title = firstPublish ? "Giáo viên đã công bố kế hoạch ôn lại JLPT" : "Kế hoạch ôn lại JLPT đã được cập nhật",
+                Message = c.Cohort?.Name ?? c.Name,
+                Type = "RetakeSupportPlanPublished",
+                LinkUrl = $"/my-courses/{c.Id}/?section=support&retakeRequestId={request.Id}"
+            }
+        ]);
         return Task.FromResult<object>(new
         {
             request.Id,
@@ -1510,6 +1476,23 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             request.MentorSupportPlanAtUtc
         });
     }, ct);
+
+    /// <summary>Learning notifications through the existing transactional outbox (same channel as class completion).</summary>
+    private void EnqueueLearningNotifications(string eventKey, int courseId, IReadOnlyCollection<object> notifications)
+    {
+        if (notifications.Count == 0) return;
+        uow.AddMentorOutboxEvent(new MentorOutboxEvent
+        {
+            EventKey = eventKey,
+            AggregateType = "StudyCourse",
+            AggregateId = courseId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            EventType = "CohortLearningNotification",
+            EventVersion = 1,
+            PayloadJson = JsonSerializer.Serialize(new { Notifications = notifications }),
+            CreatedAtUtc = DateTime.UtcNow,
+            AvailableAtUtc = DateTime.UtcNow
+        });
+    }
 
     public async Task<PrivateVerificationReadResult?> EvidenceAsync(int id, int requestId, CancellationToken ct)
     {

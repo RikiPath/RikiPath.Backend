@@ -242,7 +242,7 @@ public sealed partial class StudyCourseService
                 CreatedAtUtc = now,
                 UpdatedAtUtc = now
             };
-            // Đánh giá không bao giờ tự tạo yêu cầu chuyển lớp, đặt lịch 1-1 hay giao dịch thanh toán/hoàn tiền.
+            // Đánh giá không tự điều chỉnh ghi danh, đặt lịch 1-1 hay tạo giao dịch thanh toán/hoàn tiền.
             await uow.CohortMentorReviews.AddAsync(review, token);
             await uow.SaveChangesAsync(token);
 
@@ -255,6 +255,43 @@ public sealed partial class StudyCourseService
             result = ReviewView(saved);
         }, ct);
         return result;
+    });
+
+    /// <summary>
+    /// Completed classes where the signed-in Learner may still rate their Mentor (same rule as
+    /// <see cref="CreateCohortMentorReviewAsync"/>: completed + paid, at least one Present session, not yet reviewed).
+    /// Drives the optional "Đánh giá Giáo viên" CTA on "Lớp của tôi"; it never blocks other features.
+    /// </summary>
+    public Task<ApiResponse<object>> MentorReviewPromptsAsync(CancellationToken ct) => Run(async () =>
+    {
+        if (Actor.Role != Role.Learner) throw new UnauthorizedAccessException();
+        var reviews = uow.CohortMentorReviews.Query();
+        var rows = await uow.StudyCourses.Query().AsNoTracking()
+            .Where(c => c.LearnerId == Actor.Id && c.CohortId != null && c.Status == "Completed"
+                && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
+                && c.Cohort!.Status == "Completed"
+                && c.Sessions.Any(s => s.Status == "Present")
+                && !reviews.Any(r => r.CourseId == c.Id))
+            .Select(c => new
+            {
+                CourseId = c.Id,
+                c.CohortId,
+                CohortName = c.Cohort!.Name,
+                MentorId = c.Cohort.MentorId,
+                MentorFirstName = c.Cohort.Mentor.FirstName,
+                MentorLastName = c.Cohort.Mentor.LastName,
+                MentorAvatarUrl = c.Cohort.Mentor.AvatarUrl,
+            })
+            .ToListAsync(ct);
+        return rows.Select(r => new
+        {
+            r.CourseId,
+            r.CohortId,
+            r.CohortName,
+            r.MentorId,
+            MentorName = $"{r.MentorFirstName} {r.MentorLastName}".Trim(),
+            r.MentorAvatarUrl,
+        }).ToList();
     });
 
     public Task<ApiResponse<object>> UpdateCohortMentorReviewAsync(
@@ -853,11 +890,7 @@ public sealed partial class StudyCourseService
             .OrderByDescending(f => f.PublishedAtUtc)
             .ToList();
 
-        var retaken = await uow.StudyCourses.Query().AsNoTracking().AnyAsync(x => x.RetakeOfId == courseId, ct);
-        var effectivePolicy = course.GroupPolicy ?? (groupPolicies is null
-            ? null
-            : await groupPolicies.GetEffectiveAsync(course.StartsAt ?? course.Cohort?.StartsAt ?? now, ct));
-        var eligibility = CourseRetakePolicy.Evaluate(course, retaken, effectivePolicy, assignments);
+        var eligibility = await RetakeEligibilityEvaluator.EvaluateAsync(uow, groupPolicies, course, ct, assignments);
 
         MentorLearnerSkillProfileResponse? skillProgress = null;
         var skillProgressAvailable = false;
@@ -929,8 +962,11 @@ public sealed partial class StudyCourseService
             Eligibility = eligibility,
             CompletionPolicy = new
             {
-                HomeworkThresholdPercent = effectivePolicy?.RemediationCompletionThresholdPercent ?? course.MinimumHomeworkPercent,
-                HomeworkThresholdComparison = effectivePolicy?.RemediationThresholdComparison ?? ">="
+                HomeworkThresholdPercent = eligibility.HomeworkThresholdPercent,
+                AttendanceThresholdPercent = eligibility.AttendanceThresholdPercent,
+                HomeworkThresholdComparison = eligibility.ThresholdComparison,
+                RetakeSupportEnabled = eligibility.SupportEnabled,
+                PolicyVersion = eligibility.PolicyVersion
             },
             SkillProgressAvailable = skillProgressAvailable,
             SkillProgress = skillProgress,

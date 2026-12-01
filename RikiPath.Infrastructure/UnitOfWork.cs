@@ -13,6 +13,8 @@ namespace RikiPath.Infrastructure
         public IStudyCourseRepository StudyCourses { get; }
         public IGenericRepository<StudyCoursePlan> StudyCoursePlans { get; }
         public IGenericRepository<StudyCohort> StudyCohorts { get; }
+        public IGenericRepository<ClassQuiz> ClassQuizzes { get; }
+        public IGenericRepository<ClassQuizAssignment> ClassQuizAssignments { get; }
         public IGenericRepository<CohortEnrollmentEntitlement> CohortEnrollmentEntitlements { get; }
         public IGenericRepository<CourseScheduleRequest> CourseScheduleRequests { get; }
         public IGenericRepository<CohortTransferRequest> CohortTransferRequests { get; }
@@ -121,6 +123,8 @@ namespace RikiPath.Infrastructure
             StudyCourses = new StudyCourseRepository(_context);
             StudyCoursePlans = new GenericRepository<StudyCoursePlan>(_context);
             StudyCohorts = new GenericRepository<StudyCohort>(_context);
+            ClassQuizzes = new GenericRepository<ClassQuiz>(_context);
+            ClassQuizAssignments = new GenericRepository<ClassQuizAssignment>(_context);
             CohortEnrollmentEntitlements = new GenericRepository<CohortEnrollmentEntitlement>(_context);
             CourseScheduleRequests = new GenericRepository<CourseScheduleRequest>(_context);
             CohortTransferRequests = new GenericRepository<CohortTransferRequest>(_context);
