@@ -28,10 +28,43 @@ namespace RikiPath.Application.Services
         private async Task<string> RequirePrivateVerificationBucketAsync(CancellationToken cancellationToken)
         {
             var bucket = VerificationBucket;
-            using var response = await httpClient.GetAsync(
-                $"/storage/v1/bucket/{Uri.EscapeDataString(bucket)}", cancellationToken);
+            var bucketPath = $"/storage/v1/bucket/{Uri.EscapeDataString(bucket)}";
+            using var response = await httpClient.GetAsync(bucketPath, cancellationToken);
+            if (await IsMissingBucketAsync(response, cancellationToken))
+            {
+                // Bootstrap a configured bucket in a new project. Existing public buckets stay untouched.
+                using var body = new StringContent(JsonSerializer.Serialize(new { id = bucket, name = bucket, @public = false }),
+                    Encoding.UTF8, "application/json");
+                using var create = await httpClient.PostAsync("/storage/v1/bucket", body, cancellationToken);
+                using var created = await httpClient.GetAsync(bucketPath, cancellationToken);
+                // A concurrent request may have created the same bucket after our initial GET.
+                if (!create.IsSuccessStatusCode && !created.IsSuccessStatusCode)
+                    throw new InvalidOperationException($"Không thể tạo bucket tài liệu riêng tư (HTTP {(int)create.StatusCode}).");
+                return await ValidatePrivateBucketAsync(created, bucket, cancellationToken);
+            }
+            return await ValidatePrivateBucketAsync(response, bucket, cancellationToken);
+        }
+
+        private static async Task<bool> IsMissingBucketAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+        {
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return true;
+            if (response.StatusCode != System.Net.HttpStatusCode.BadRequest) return false;
+            try
+            {
+                using var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                return error.RootElement.TryGetProperty("code", out var code) && code.GetString() == "NoSuchBucket";
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        private static async Task<string> ValidatePrivateBucketAsync(HttpResponseMessage response, string bucket,
+            CancellationToken cancellationToken)
+        {
             if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException("Không thể xác minh bucket tài liệu riêng tư.");
+                throw new InvalidOperationException($"Không thể xác minh bucket tài liệu riêng tư (HTTP {(int)response.StatusCode}).");
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
             if (!document.RootElement.TryGetProperty("id", out var id) || id.GetString() != bucket ||
                 !document.RootElement.TryGetProperty("public", out var isPublic) ||
@@ -61,7 +94,7 @@ namespace RikiPath.Application.Services
             using var response = await httpClient.PostAsync(
                 $"/storage/v1/object/{Uri.EscapeDataString(bucket)}/{objectPath}", content, cancellationToken);
             if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException("Không thể tải tài liệu xác minh lên kho riêng tư.");
+                throw new InvalidOperationException($"Không thể tải tài liệu xác minh lên kho riêng tư (HTTP {(int)response.StatusCode}).");
             var reference = $"{_supabaseUrl}/storage/v1/object/authenticated/{Uri.EscapeDataString(bucket)}/{objectPath}";
             return new UploadedFileResult(reference, objectPath, fileStream.CanSeek ? fileStream.Length : 0);
         }

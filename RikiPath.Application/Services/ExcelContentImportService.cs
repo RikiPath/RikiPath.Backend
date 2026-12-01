@@ -181,21 +181,13 @@ namespace RikiPath.Application.Services
 
             var existingBatch = await unitOfWork.ContentApprovalRequests.Query()
                 .Where(item => !item.IsDeleted && item.BatchId == batchId)
-                .GroupBy(item => item.SubmittedByUserId)
-                .Select(group => new { AuthorId = group.Key, Count = group.Count() })
+                .GroupBy(item => new { item.SubmittedByUserId, item.SourceFileName })
+                .Select(group => new { AuthorId = group.Key.SubmittedByUserId, FileName = group.Key.SourceFileName,
+                    Count = group.Count() })
                 .ToListAsync(cancellationToken);
-            if (existingBatch.Count != 0)
-            {
-                var existing = existingBatch.SingleOrDefault(item => item.AuthorId == actorUserId);
-                if (existing is null)
-                    return ApiResponse<ImportConfirmResponse>.Fail("Mã lô import đã được sử dụng.");
-                return ApiResponse<ImportConfirmResponse>.Success(new ImportConfirmResponse
-                {
-                    BatchId = batchId,
-                    DraftsCreatedCount = existing.Count,
-                    SkippedCount = Math.Max(0, request.Rows.Count - existing.Count),
-                });
-            }
+            if (existingBatch.Any(item => item.AuthorId != actorUserId || item.FileName != sourceFileName))
+                return ApiResponse<ImportConfirmResponse>.Fail("Mã lô import đã được sử dụng cho file khác.");
+            var existingCount = existingBatch.Sum(item => item.Count);
             var now = DateTime.UtcNow;
             var drafts = new List<ContentApprovalRequest>();
 
@@ -203,19 +195,34 @@ namespace RikiPath.Application.Services
             var openRows = await unitOfWork.ContentApprovalRequests.Query()
                 .Where(item => !item.IsDeleted && item.SubmittedByUserId == actorUserId && types.Contains(item.EntityType) &&
                     (item.Status == ContentApprovalStatus.Draft || item.Status == ContentApprovalStatus.PendingReview))
-                .Select(item => new { item.EntityType, item.RowKey, item.PayloadJson, item.TargetEntityId }).ToListAsync(cancellationToken);
+                .Select(item => new { item.EntityType, item.RowKey,
+                    PayloadJson = item.EntityType == ImportEntityType.PracticeExercise ? item.PayloadJson : null,
+                    item.TargetEntityId }).ToListAsync(cancellationToken);
             var seen = openRows.Select(item => (item.EntityType, item.RowKey,
                 item.EntityType == ImportEntityType.PracticeExercise ? ManualContentService.ReadListInfo(item.PayloadJson)?.CertificateLevelId : null))
                 .ToHashSet();
+            var savedBatchRows = existingCount == 0
+                ? []
+                : await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+                    .Where(item => !item.IsDeleted && item.BatchId == batchId)
+                    .Select(item => new { item.EntityType, item.RowKey,
+                        PayloadJson = item.EntityType == ImportEntityType.PracticeExercise ? item.PayloadJson : null,
+                        item.TargetEntityId })
+                    .ToListAsync(cancellationToken);
+            seen.UnionWith(savedBatchRows.Select(item => (item.EntityType, item.RowKey,
+                item.EntityType == ImportEntityType.PracticeExercise ? ManualContentService.ReadListInfo(item.PayloadJson)?.CertificateLevelId : null)));
             var skillNames = types.Contains(ImportEntityType.MockTest)
                 ? (await unitOfWork.LanguageSkills.GetAllAsync(cancellationToken)).ToDictionary(skill => skill.Id, skill => skill.Name)
                 : new Dictionary<int, string>();
-            var levelCodes = await unitOfWork.CertificateLevels.Query()
+            var importLevels = await unitOfWork.CertificateLevels.Query().AsNoTracking()
                 .Where(level => !level.IsDeleted && !level.CertificateType.IsDeleted &&
                     level.CertificateType.IsActive && level.CertificateType.Name == "JLPT")
-                .ToDictionaryAsync(level => level.Id, level => level.Code, cancellationToken);
+                .ToDictionaryAsync(level => level.Id, cancellationToken);
+            var levelCodes = importLevels.ToDictionary(pair => pair.Key, pair => pair.Value.Code);
             var seenTargets = openRows.Where(item => item.TargetEntityId.HasValue)
                 .Select(item => (item.EntityType, item.TargetEntityId!.Value)).ToHashSet();
+            seenTargets.UnionWith(savedBatchRows.Where(item => item.TargetEntityId.HasValue)
+                .Select(item => (item.EntityType, item.TargetEntityId!.Value)));
 
             foreach (var row in request.Rows)
             {
@@ -224,6 +231,10 @@ namespace RikiPath.Application.Services
                 if (string.IsNullOrWhiteSpace(row.PayloadJson) || string.IsNullOrWhiteSpace(row.RowKey)) continue;
                 if (row.RowKey.Length > 500 || !Enum.IsDefined(row.EntityType))
                     return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: thông tin học liệu không hợp lệ.");
+                var info = ManualContentService.ReadListInfo(row.PayloadJson);
+                if (info?.CertificateLevelId is not int levelId || !levelCodes.TryGetValue(levelId, out _))
+                    return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: hãy chọn cấp độ hợp lệ.");
+                if (!seen.Add((row.EntityType, row.RowKey, row.EntityType == ImportEntityType.PracticeExercise ? levelId : null))) continue;
                 if (row.EntityType == ImportEntityType.MockTest)
                 {
                     var validationError = ValidateMockTestPayload(row.PayloadJson, skillNames, levelCodes);
@@ -231,13 +242,10 @@ namespace RikiPath.Application.Services
                         return ApiResponse<ImportConfirmResponse>.Fail(
                             $"Dòng {row.SourceRowNumber}: {validationError}");
                 }
-                var info = ManualContentService.ReadListInfo(row.PayloadJson);
-                if (info?.CertificateLevelId is not int levelId || !levelCodes.TryGetValue(levelId, out _))
-                    return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: hãy chọn cấp độ hợp lệ.");
-                var payloadError = await manualContent.ValidateImportPayloadAsync(row.EntityType, row.PayloadJson, cancellationToken);
+                var payloadError = await manualContent.ValidateImportPayloadAsync(row.EntityType, row.PayloadJson,
+                    cancellationToken, importLevels);
                 if (payloadError is not null)
                     return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: {payloadError}");
-                if (!seen.Add((row.EntityType, row.RowKey, row.EntityType == ImportEntityType.PracticeExercise ? levelId : null))) continue;
                 if (row.Action == ImportRowAction.Modified)
                 {
                     if (row.TargetEntityId is not > 0)
@@ -263,6 +271,13 @@ namespace RikiPath.Application.Services
                 });
             }
 
+            if (drafts.Count == 0 && existingCount > 0)
+                return ApiResponse<ImportConfirmResponse>.Success(new ImportConfirmResponse
+                {
+                    BatchId = batchId,
+                    DraftsCreatedCount = existingCount,
+                    SkippedCount = request.Rows.Count,
+                });
             if (drafts.Count == 0)
                 return ApiResponse<ImportConfirmResponse>.Fail(
                     "Không có nội dung mới để lưu. Hãy kiểm tra các bản nháp hoặc nội dung đang chờ duyệt của bạn.");
@@ -273,31 +288,32 @@ namespace RikiPath.Application.Services
             var bankItems = await unitOfWork.ContentBankItems.Query()
                 .Where(item => !item.IsDeleted && item.OwnerUserId == actorUserId && bankKeys.Contains(item.NaturalKey))
                 .ToListAsync(cancellationToken);
+            var bankByKey = bankItems.ToDictionary(item => (item.EntityType, item.NaturalKey));
+            var newBankItems = new List<ContentBankItem>();
             foreach (var draft in drafts)
             {
                 var naturalKey = ContentBankKey.From(draft.EntityType, draft.RowKey, draft.PayloadJson);
-                var bankItem = bankItems.SingleOrDefault(item => item.EntityType == draft.EntityType && item.NaturalKey == naturalKey);
-                if (bankItem is null)
+                if (!bankByKey.TryGetValue((draft.EntityType, naturalKey), out var bankItem))
                 {
                     bankItem = new ContentBankItem { OwnerUserId = actorUserId, EntityType = draft.EntityType, NaturalKey = naturalKey };
-                    await unitOfWork.ContentBankItems.AddAsync(bankItem, cancellationToken);
-                    bankItems.Add(bankItem);
+                    newBankItems.Add(bankItem);
+                    bankByKey.Add((draft.EntityType, naturalKey), bankItem);
                 }
                 bankItem.PayloadJson = draft.PayloadJson;
                 bankItem.TargetEntityId = draft.TargetEntityId;
                 bankItem.Status = ContentApprovalStatus.Draft;
                 bankItem.LatestBatchId = batchId;
             }
+            await unitOfWork.ContentBankItems.AddRangeAsync(newBankItems, cancellationToken);
             if (audioTranscriptions is not null)
-                foreach (var draft in drafts)
-                    await audioTranscriptions.QueuePayloadAsync(
-                        JsonSerializer.Deserialize<JsonElement>(draft.PayloadJson), actorUserId, cancellationToken);
+                await audioTranscriptions.QueuePayloadsAsync(
+                    drafts.Select(draft => draft.PayloadJson).ToArray(), actorUserId, cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
             return ApiResponse<ImportConfirmResponse>.Success(new ImportConfirmResponse
             {
                 BatchId = batchId,
-                DraftsCreatedCount = drafts.Count,
+                DraftsCreatedCount = existingCount + drafts.Count,
                 SkippedCount = request.Rows.Count - drafts.Count,
             });
         }

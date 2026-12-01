@@ -466,12 +466,15 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             .SingleOrDefaultAsync(x => x.Id == id && !x.IsDeleted && x.SubmittedByUserId == userId, ct);
     }
 
-    private async Task<(object Payload, string RowKey)> ValidateAsync(ImportEntityType type, JsonElement input, CancellationToken ct)
+    private async Task<(object Payload, string RowKey)> ValidateAsync(ImportEntityType type, JsonElement input, CancellationToken ct,
+        IReadOnlyDictionary<int, CertificateLevel>? importLevels = null)
     {
         var levelId = Read<LessonImportPayloadResponse>(input).CertificateLevelId;
-        var level = await uow.CertificateLevels.Query().SingleOrDefaultAsync(x => x.Id == levelId && !x.IsDeleted
-            && x.CertificateType.IsActive && !x.CertificateType.IsDeleted, ct)
-            ?? throw new ArgumentException("Hãy chọn cấp độ hợp lệ.");
+        var level = importLevels is null
+            ? await uow.CertificateLevels.Query().SingleOrDefaultAsync(x => x.Id == levelId && !x.IsDeleted
+                && x.CertificateType.IsActive && !x.CertificateType.IsDeleted, ct)
+            : importLevels.GetValueOrDefault(levelId);
+        if (level is null) throw new ArgumentException("Hãy chọn cấp độ hợp lệ.");
 
         switch (type)
         {
@@ -541,12 +544,16 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         }
     }
 
-    public async Task<string?> ValidateImportPayloadAsync(ImportEntityType type, string payloadJson, CancellationToken ct)
+    public Task<string?> ValidateImportPayloadAsync(ImportEntityType type, string payloadJson, CancellationToken ct)
+        => ValidateImportPayloadAsync(type, payloadJson, ct, null);
+
+    public async Task<string?> ValidateImportPayloadAsync(ImportEntityType type, string payloadJson, CancellationToken ct,
+        IReadOnlyDictionary<int, CertificateLevel>? importLevels)
     {
         try
         {
             using var document = JsonDocument.Parse(payloadJson);
-            await ValidateAsync(type, document.RootElement, ct);
+            await ValidateAsync(type, document.RootElement, ct, importLevels);
             return null;
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)

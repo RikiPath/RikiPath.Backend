@@ -83,6 +83,35 @@ public sealed class ContentAudioTranscriptionService(
             await QueueAsync(url, authorId, ct);
     }
 
+    public async Task QueuePayloadsAsync(IReadOnlyList<string> payloadJsons, int authorId, CancellationToken ct)
+    {
+        var urls = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var payloadJson in payloadJsons)
+        {
+            using var document = JsonDocument.Parse(payloadJson);
+            foreach (var reference in AudioReferences(document.RootElement))
+                if (NormalizeUrl(reference) is { } normalized) urls.Add(normalized);
+        }
+
+        if (urls.Count == 0) return;
+        var now = DateTime.UtcNow;
+        foreach (var chunk in urls.Chunk(500))
+        {
+            var ids = chunk.Select(_ => Guid.NewGuid()).ToArray();
+            var hashes = chunk.Select(Hash).ToArray();
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "ContentAudioTranscriptions"
+                    ("Id", "AudioUrl", "AudioUrlHash", "CreatedByUserId", "Status", "LanguageCode",
+                     "AttemptCount", "NextAttemptAtUtc", "CreatedAtUtc", "UpdatedAtUtc")
+                SELECT audio."Id", audio."AudioUrl", audio."AudioUrlHash", {authorId}, 'Pending', 'ja-JP',
+                    0, {now}, {now}, {now}
+                FROM unnest({ids}, {chunk}, {hashes}) AS audio("Id", "AudioUrl", "AudioUrlHash")
+                ON CONFLICT ("AudioUrlHash") DO NOTHING;
+                """, ct);
+        }
+        wakeup.Signal();
+    }
+
     private static IEnumerable<string> AudioReferences(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.Array)

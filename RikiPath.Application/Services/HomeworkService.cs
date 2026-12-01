@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using RikiPath.Application.EmailTemplates;
 using RikiPath.Application.Helpers;
 using RikiPath.Application.IClients;
@@ -32,7 +33,9 @@ public sealed partial class HomeworkService(
     AppSettings? appSettings = null,
     ISidebarCounterNotifier? sidebarNotifier = null,
     INotificationService? notificationService = null,
-    Microsoft.Extensions.Caching.Memory.IMemoryCache? memoryCache = null)
+    Microsoft.Extensions.Caching.Memory.IMemoryCache? memoryCache = null,
+    Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? dataProtection = null,
+    Microsoft.Extensions.Logging.ILogger<HomeworkService>? logger = null)
 {
     private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     private static readonly string[] SupportedLevels = ["N5", "N4", "N3", "N2", "N1"];
@@ -193,17 +196,20 @@ public sealed partial class HomeworkService(
         var authoredJson = authoredDefinition is null ? null : JsonSerializer.Serialize(authoredDefinition, HomeworkJson);
         var promptUploads = extras?.PromptFiles ?? [];
         var answerUploads = extras?.AnswerFiles ?? [];
+        var draftFiles = extras?.DraftFiles ?? [];
 
         var defaultDeadlineDays = groupPolicies is null
             ? 7
             : (await groupPolicies.GetEffectiveAsync(DateTime.UtcNow, ct))?.HomeworkDeadlineDays ?? 7;
         var validated = await ValidateAssignmentContentAsync(request, DateTime.UtcNow.AddDays(defaultDeadlineDays), ct,
-            hasAuthoredQuestions: authoredDefinition is { Questions.Length: > 0 } || promptUploads.Count > 0);
+            hasAuthoredQuestions: authoredDefinition is { Questions.Length: > 0 } || promptUploads.Count > 0
+                || draftFiles.Any(f => f.Kind == HomeworkAssignmentAttachment.PromptKind));
         if (validated.Error is not null)
             return ApiResponse<List<int>>.Fail(validated.Error.ErrorMessage ?? "Yêu cầu giao bài không hợp lệ.", (HttpStatusCode)validated.Error.StatusCode);
 
         // Upload each file once before anything is saved: a storage failure leaves no half-created homework.
-        var storedFiles = new List<(string Kind, string Reference, string FileName, string ContentType, long Size)>();
+        var storedFiles = new List<(string Kind, string Reference, string FileName, string ContentType, long Size)>(draftFiles);
+        var uploadedInRequest = new List<string>();
         if (promptUploads.Count + answerUploads.Count > 0)
         {
             if (storage is null)
@@ -221,6 +227,7 @@ public sealed partial class HomeworkService(
                         await using var stream = file.OpenReadStream();
                         var stored = await storage.UploadPrivateVerificationAsync(stream, contentType, user.Id, ct);
                         storedFiles.Add((kind, stored.Url, SafeFileName(file.FileName, contentType), contentType, file.Length));
+                        uploadedInRequest.Add(stored.Url);
                     }
                 }
             }
@@ -228,8 +235,13 @@ public sealed partial class HomeworkService(
                                            or IOException or OperationCanceledException)
             {
                 // Files uploaded before the failing one are not referenced anywhere: remove them (no orphan objects).
-                await DiscardUnsavedUploadsAsync(storedFiles.Select(f => f.Reference));
+                await DiscardUnsavedUploadsAsync(uploadedInRequest);
                 if (ex is OperationCanceledException) throw;
+                logger?.LogError(ex, "Homework attachment upload failed for cohort {CohortId}.", cohortId);
+                if (ex is InvalidOperationException &&
+                    (ex.Message.Contains("chưa được cấu hình", StringComparison.OrdinalIgnoreCase) ||
+                     ex.Message.Contains("bucket tài liệu riêng tư", StringComparison.OrdinalIgnoreCase)))
+                    return ApiResponse<List<int>>.Fail("Kho tài liệu riêng tư chưa được cấu hình. Cần kiểm tra Supabase:VerificationBucket và quyền truy cập.", HttpStatusCode.ServiceUnavailable);
                 return ApiResponse<List<int>>.Fail("Chưa lưu được tài liệu đính kèm. Hãy thử lại.", HttpStatusCode.BadGateway);
             }
         }
@@ -274,7 +286,7 @@ public sealed partial class HomeworkService(
         catch
         {
             // Nothing was persisted, so the uploaded objects are unreferenced; remove them, then surface the error.
-            await DiscardUnsavedUploadsAsync(storedFiles.Select(f => f.Reference));
+            await DiscardUnsavedUploadsAsync(uploadedInRequest);
             throw;
         }
         if (notificationService is not null)
