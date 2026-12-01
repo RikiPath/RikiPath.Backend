@@ -74,6 +74,14 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
             this, file?.Content, Path.GetFileNameWithoutExtension(file?.FileName ?? $"de-bai-{assignmentId}"), download);
     }
 
+    [HttpGet("{assignmentId:int}/attachments/{fileKey:guid}/preview")]
+    public async Task<IActionResult> AttachmentPreview(int assignmentId, Guid fileKey, CancellationToken ct)
+    {
+        var file = await homework.ReadAttachmentAsync(assignmentId, fileKey, ct);
+        return ProposalAttachmentStreamHelper.PreviewPrivateVerificationResult(
+            this, file?.Content, file?.FileName ?? $"de-bai-{assignmentId}");
+    }
+
     [HttpGet("{assignmentId:int}/scan")]
     [HttpGet("{assignmentId:int}/submission-scan")]
     public async Task<IActionResult> Scan(int assignmentId, [FromQuery] bool download = false, CancellationToken ct = default)
@@ -142,14 +150,46 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
     public async Task<IActionResult> CreateForCohortWithFiles(int cohortId,
         [FromForm] string? title, [FromForm] string? instructions, [FromForm] DateTimeOffset? dueAt,
         [FromForm] List<int>? targetLearnerIds, [FromForm] string? answerGuide,
-        [FromForm] List<IFormFile>? promptFiles, [FromForm] List<IFormFile>? answerFiles, CancellationToken ct)
+        [FromForm] List<IFormFile>? promptFiles, [FromForm] List<IFormFile>? answerFiles,
+        [FromForm] List<string>? promptDraftTokens, [FromForm] List<string>? answerDraftTokens, CancellationToken ct)
     {
         if (title?.Length > 300 || instructions?.Length > 10000)
             return BadRequest(ApiResponse<object>.Fail("Tiêu đề tối đa 300 ký tự, nội dung tối đa 10.000 ký tự."));
         var request = new CreateHomeworkRequest(null, title ?? string.Empty, instructions, dueAt, null, null, cohortId,
             targetLearnerIds is { Count: > 0 } ? targetLearnerIds : null);
-        return Send(await homework.CreateCohortAssignmentsWithFilesAsync(cohortId, request, answerGuide, promptFiles, answerFiles, ct));
+        return Send(await homework.CreateCohortAssignmentsWithFilesAsync(cohortId, request, answerGuide, promptFiles, answerFiles, ct,
+            promptDraftTokens, answerDraftTokens));
     }
+
+    // Upload to the private Supabase bucket before assigning; a signed URL lets the Mentor review the document.
+    [HttpPost("draft-files"), Authorize(Roles = "Mentor"), RequestSizeLimit(11_000_000)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> UploadDraftFile(IFormFile? file, [FromForm] string? kind, CancellationToken ct)
+        => Send(await homework.UploadDraftFileAsync(file, kind, ct));
+
+    [HttpGet("draft-files/preview-url"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> RefreshDraftPreview([FromQuery] string token, [FromQuery] string? kind, CancellationToken ct)
+        => Send(await homework.RefreshDraftPreviewAsync(token, kind, ct));
+
+    [HttpGet("draft-files/preview"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> PreviewDraftFile([FromQuery] string token, [FromQuery] string? kind, CancellationToken ct)
+    {
+        var file = await homework.ReadDraftFileAsync(token, kind, ct);
+        return ProposalAttachmentStreamHelper.StreamPrivateVerificationResult(
+            this, file?.Content, Path.GetFileNameWithoutExtension(file?.FileName ?? "tai-lieu-bai-tap"), false);
+    }
+
+    [HttpGet("draft-files/preview-content"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> PreviewDraftContent([FromQuery] string token, [FromQuery] string? kind, CancellationToken ct)
+    {
+        var file = await homework.ReadDraftFileAsync(token, kind, ct);
+        return ProposalAttachmentStreamHelper.PreviewPrivateVerificationResult(
+            this, file?.Content, file?.FileName ?? "tai-lieu-bai-tap");
+    }
+
+    [HttpDelete("draft-files"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> DiscardDraftFile([FromQuery] string token, [FromQuery] string? kind, CancellationToken ct)
+        => Send(await homework.DiscardDraftFileAsync(token, kind, ct));
 
     [HttpGet("{assignmentId:int}/lessons/{lessonId:int}")]
     [Authorize(Roles = "Learner")]
