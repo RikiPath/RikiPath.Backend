@@ -1,5 +1,11 @@
 # RikiPath.Backend — EF Core Migration & Database Safety Standards
 
+## Mentor homework attachments
+
+Configure `Supabase:Url`, `Supabase:Bucket`, `Supabase:ServiceRoleKey` and `Supabase:VerificationBucket` on the backend. The private bucket can be named `rikipath-private-documents`; set `Supabase__VerificationBucket=rikipath-private-documents` in environments without local appsettings. A server-side service/secret key is required. When this configured bucket is missing, the storage service creates it as **private** on first use and verifies that it remains private. It will reject an existing public bucket. Do not put the secret key in frontend configuration.
+
+Mentors upload JPG, PNG, PDF or DOCX (10 MB per file) with `POST /api/homework/draft-files`. The response contains a short-lived signed `previewUrl` and an owner-bound draft token. `GET /api/homework/draft-files/preview-content` returns a read-only Word preview; `GET /api/homework/draft-files/preview` streams the original for images and PDFs. Pass `promptDraftTokens` and `answerDraftTokens` to `POST /api/homework/cohorts/{cohortId}/with-files` when assigning. The existing multipart file fields still work for older clients. The assignment, attachments and learner notifications are saved together; answer keys are visible only to the Mentor/Admin.
+
 ## Class lifecycle with direct transitions
 
 Scheduled dates remain planning and conflict-check inputs. Authorized Mentors can close enrollment after at least one confirmed enrollment, start the next valid session, mark attendance, and end it without waiting for scheduled time. No mode flag, environment switch or special time control is used. PayOS verification and financial expiry remain unchanged. Existing automatic enrollment-deadline processing remains active.

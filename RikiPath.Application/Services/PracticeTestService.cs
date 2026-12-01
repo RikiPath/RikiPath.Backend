@@ -546,8 +546,11 @@ namespace RikiPath.Application.Services
                 }
                 else if (request?.MockTestId is > 0)
                 {
-                    var selectedTest = await unitOfWork.MockTests.GetWithSectionsAndQuestionsAsync(request.MockTestId, cancellationToken);
-                    if (selectedTest is null || selectedTest.IsDeleted)
+                    var selectedTest = await unitOfWork.MockTests.Query().AsNoTracking()
+                        .Where(test => test.Id == request.MockTestId && !test.IsDeleted)
+                        .Select(test => new { test.CertificateLevelId })
+                        .FirstOrDefaultAsync(cancellationToken);
+                    if (selectedTest is null)
                         return ApiResponse<PlacementAttemptSnapshotResponse>.NotFound("Không tìm thấy bài đánh giá đã chọn.");
                     explicitLevel = allLevelsRaw.FirstOrDefault(l =>
                         l.Id == selectedTest.CertificateLevelId && JlptCurriculum.IsSupportedStudyLevel(NormalizeLevelCode(l.Code)));
@@ -750,7 +753,7 @@ namespace RikiPath.Application.Services
                 HashSet<int> previousQuestionIds,
                 CancellationToken cancellationToken)
         {
-            var tests = await unitOfWork.MockTests.GetAllWithSectionsAndQuestionsAsync(cancellationToken);
+            var tests = await LoadPlacementTestBankAsync(cancellationToken);
             var approvedTestIds = (await ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork)
                 .ToListAsync(cancellationToken)).ToHashSet();
             var allLevels = allLevelsRaw
@@ -2531,38 +2534,167 @@ namespace RikiPath.Application.Services
             result.CanRetake = allowance.Remaining > 0 && !allowance.PendingSubmissionAttemptId.HasValue;
         }
 
+        // Placement needs a small, detached read model. Selecting scalar columns avoids materializing
+        // legacy EF shadow metadata (PublishStatus/PublishedAt/RightsStatus) absent from this schema.
+        private async Task<List<MockTest>> LoadPlacementTestBankAsync(CancellationToken cancellationToken)
+        {
+            var testRows = await unitOfWork.MockTests.Query().AsNoTracking()
+                .Where(test => !test.IsDeleted && test.ExamKind == ExamKind.Placement && !test.IsArchivedVersion)
+                .OrderBy(test => test.Id)
+                .Select(test => new
+                {
+                    test.Id, test.CertificateLevelId, test.ExamKind, test.IsManagedWorkflow,
+                    LevelId = test.CertificateLevel.Id,
+                    LevelCode = test.CertificateLevel.Code,
+                    LevelIsDeleted = test.CertificateLevel.IsDeleted,
+                }).ToListAsync(cancellationToken);
+            var tests = testRows.Select(row => new MockTest
+            {
+                Id = row.Id,
+                CertificateLevelId = row.CertificateLevelId,
+                ExamKind = row.ExamKind,
+                IsManagedWorkflow = row.IsManagedWorkflow,
+                CertificateLevel = new CertificateLevel
+                {
+                    Id = row.LevelId, Code = row.LevelCode, IsDeleted = row.LevelIsDeleted,
+                },
+                Sections = [],
+            }).ToList();
+            if (tests.Count == 0) return tests;
+
+            var testById = tests.ToDictionary(test => test.Id);
+            var testIds = testById.Keys.ToArray();
+            var sectionRows = await unitOfWork.MockTestSections.Query().AsNoTracking()
+                .Where(section => testIds.Contains(section.MockTestId) && !section.IsDeleted)
+                .Select(section => new
+                {
+                    section.Id, section.MockTestId, section.Title, section.SortOrder,
+                    SkillName = section.LanguageSkill.Name,
+                }).ToListAsync(cancellationToken);
+            var sectionById = new Dictionary<int, MockTestSection>();
+            foreach (var row in sectionRows)
+            {
+                var section = new MockTestSection
+                {
+                    Id = row.Id, MockTestId = row.MockTestId, Title = row.Title,
+                    SortOrder = row.SortOrder, LanguageSkill = new LanguageSkill { Name = row.SkillName },
+                    Questions = [],
+                };
+                testById[row.MockTestId].Sections!.Add(section);
+                sectionById.Add(row.Id, section);
+            }
+            if (sectionById.Count == 0) return tests;
+
+            var sectionIds = sectionById.Keys.ToArray();
+            var questionRows = await unitOfWork.MockQuestions.Query().AsNoTracking()
+                .Where(question => question.MockTestSectionId.HasValue &&
+                    sectionIds.Contains(question.MockTestSectionId.Value) && !question.IsDeleted)
+                .Select(question => new
+                {
+                    question.Id, SectionId = question.MockTestSectionId!.Value,
+                    question.QuestionText, question.QuestionType, question.InteractionDataJson,
+                    question.AnswerKeyJson, question.AudioUrl, question.ImageUrl,
+                    question.SortOrder, question.PassageId,
+                    PassageTitle = question.Passage == null ? null : question.Passage.Title,
+                    PassageText = question.Passage == null ? null : question.Passage.PassageText,
+                    PassageInstructions = question.Passage == null ? null : question.Passage.Instructions,
+                    PassageAudioUrl = question.Passage == null ? null : question.Passage.AudioUrl,
+                    PassageImageUrl = question.Passage == null ? null : question.Passage.ImageUrl,
+                    PassageIsDeleted = question.Passage != null && question.Passage.IsDeleted,
+                }).ToListAsync(cancellationToken);
+            var questionById = new Dictionary<int, MockQuestion>();
+            foreach (var row in questionRows)
+            {
+                var question = new MockQuestion
+                {
+                    Id = row.Id, MockTestSectionId = row.SectionId,
+                    QuestionText = row.QuestionText, QuestionType = row.QuestionType,
+                    InteractionDataJson = row.InteractionDataJson, AnswerKeyJson = row.AnswerKeyJson,
+                    AudioUrl = row.AudioUrl, ImageUrl = row.ImageUrl, SortOrder = row.SortOrder,
+                    PassageId = row.PassageId,
+                    Passage = row.PassageId.HasValue ? new ContentPassage
+                    {
+                        Id = row.PassageId.Value, Title = row.PassageTitle ?? string.Empty,
+                        PassageText = row.PassageText, Instructions = row.PassageInstructions,
+                        AudioUrl = row.PassageAudioUrl, ImageUrl = row.PassageImageUrl,
+                        IsDeleted = row.PassageIsDeleted,
+                    } : null,
+                    Options = [],
+                };
+                sectionById[row.SectionId].Questions!.Add(question);
+                questionById.Add(row.Id, question);
+            }
+            if (questionById.Count == 0) return tests;
+
+            var questionIds = questionById.Keys.ToArray();
+            var optionRows = await unitOfWork.MockQuestionOptions.Query().AsNoTracking()
+                .Where(option => questionIds.Contains(option.MockQuestionId) && !option.IsDeleted)
+                .Select(option => new
+                {
+                    option.Id, option.MockQuestionId, option.OptionText,
+                    option.ImageUrl, option.IsCorrect, option.SortOrder,
+                }).ToListAsync(cancellationToken);
+            foreach (var row in optionRows)
+                questionById[row.MockQuestionId].Options!.Add(new MockQuestionOption
+                {
+                    Id = row.Id, MockQuestionId = row.MockQuestionId,
+                    OptionText = row.OptionText, ImageUrl = row.ImageUrl,
+                    IsCorrect = row.IsCorrect, SortOrder = row.SortOrder,
+                });
+            return tests;
+        }
+
         private async Task<List<int>> GetAvailableAssessmentLevelIdsAsync(CancellationToken cancellationToken)
         {
-            var tests = await unitOfWork.MockTests.GetAllWithSectionsAndQuestionsAsync(cancellationToken);
-            var approvedTestIds = (await ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork)
-                .ToListAsync(cancellationToken)).ToHashSet();
             var levels = (await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken))
                 .Where(l => !l.IsDeleted && JlptCurriculum.IsSupportedStudyLevel(NormalizeLevelCode(l.Code)))
                 .ToList();
 
-            var skillCountByLevel = new Dictionary<string, HashSet<JlptStudySkill>>();
-            foreach (var test in (tests ?? []).Where(t => t is not null && !t.IsDeleted && t.Id > 0 && t.CertificateLevelId > 0
-                && t.ExamKind == ExamKind.Placement
-                && !t.IsArchivedVersion
-                && (!t.IsManagedWorkflow || approvedTestIds.Contains(t.Id))))
-            {
-                var code = NormalizeLevelCode(test.CertificateLevel?.Code ?? levels.FirstOrDefault(l => l.Id == test.CertificateLevelId)?.Code);
-                if (JlptCurriculum.Rank(code) == 0) continue;
-
-                foreach (var sec in (test.Sections ?? []).Where(s => s is not null && !s.IsDeleted))
+            // Status only needs question counts per section. Project scalar fields so EF does not
+            // materialize the whole MockTest (and query unrelated columns such as PublishStatus).
+            var approvedTestIds = ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork);
+            var questions = await unitOfWork.MockQuestions.Query().AsNoTracking()
+                .Where(q => !q.IsDeleted && q.MockTestSection != null && !q.MockTestSection.IsDeleted
+                    && !q.MockTestSection.MockTest.IsDeleted
+                    && q.MockTestSection.MockTest.ExamKind == ExamKind.Placement
+                    && !q.MockTestSection.MockTest.IsArchivedVersion
+                    && (!q.MockTestSection.MockTest.IsManagedWorkflow ||
+                        approvedTestIds.Contains(q.MockTestSection.MockTestId)))
+                .Select(q => new
                 {
-                    if (JlptSkillAssessmentPolicy.Classify(sec.LanguageSkill?.Name) is not { } skill) continue;
-                    var validCount = (sec.Questions ?? []).Count(q => q is not null && !q.IsDeleted && HasUsablePrompt(q) &&
-                        (SentenceOrdering.IsType(q.QuestionType) || (q.Options ?? []).Count(o => !o.IsDeleted) >= 2));
-                    if (validCount >= PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel)
+                    SectionId = q.MockTestSection!.Id,
+                    LevelId = q.MockTestSection.MockTest.CertificateLevelId,
+                    SkillName = q.MockTestSection.LanguageSkill.Name,
+                    q.QuestionType,
+                    q.QuestionText,
+                    q.ImageUrl,
+                    q.AudioUrl,
+                    PassageAudioUrl = q.Passage == null ? null : q.Passage.AudioUrl,
+                    OptionCount = q.Options!.Count(o => !o.IsDeleted),
+                })
+                .ToListAsync(cancellationToken);
+
+            var skillCountByLevel = new Dictionary<string, HashSet<JlptStudySkill>>();
+            foreach (var section in questions.GroupBy(q => q.SectionId))
+            {
+                var first = section.First();
+                var code = NormalizeLevelCode(levels.FirstOrDefault(l => l.Id == first.LevelId)?.Code);
+                if (JlptCurriculum.Rank(code) == 0) continue;
+                if (JlptSkillAssessmentPolicy.Classify(first.SkillName) is not { } skill) continue;
+                var validCount = section.Count(q =>
+                    (!string.IsNullOrWhiteSpace(q.QuestionText) ||
+                     !string.IsNullOrWhiteSpace(q.ImageUrl) ||
+                     !string.IsNullOrWhiteSpace(q.AudioUrl) ||
+                     !string.IsNullOrWhiteSpace(q.PassageAudioUrl)) &&
+                    (SentenceOrdering.IsType(q.QuestionType) || q.OptionCount >= 2));
+                if (validCount >= PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel)
+                {
+                    if (!skillCountByLevel.TryGetValue(code, out var set))
                     {
-                        if (!skillCountByLevel.TryGetValue(code, out var set))
-                        {
-                            set = [];
-                            skillCountByLevel[code] = set;
-                        }
-                        set.Add(skill);
+                        set = [];
+                        skillCountByLevel[code] = set;
                     }
+                    set.Add(skill);
                 }
             }
 
