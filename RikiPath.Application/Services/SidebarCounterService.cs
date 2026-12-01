@@ -391,17 +391,6 @@ public sealed class SidebarCounterService(
             },
         });
 
-        var pendingTransfers = await unitOfWork.CohortTransferRequests.Query()
-            .AsNoTracking()
-            .CountAsync(x => x.Status == CohortTransferRequest.Pending, ct);
-
-        response.Counters.Add(new SidebarCounterItemDto
-        {
-            Key = "admin.cohort_transfers",
-            Count = Math.Max(0, pendingTransfers),
-            Kind = SidebarCounterKind.ActionRequired,
-        });
-
         var decidableComplaints = await unitOfWork.CohortComplaints.Query()
             .AsNoTracking()
             .CountAsync(x => x.Status == CohortComplaint.Open || x.Status == CohortComplaint.UnderReview, ct);

@@ -102,7 +102,7 @@ public sealed class StudyCohortLifecycleWorker(
                     {
                         CourseId = course.Id,
                         Action = "PaidEnrollmentUnresolved",
-                        Detail = "Phát hiện thanh toán từ PayOS sau khi giữ chỗ hết hạn; chuyển Quản trị viên xem xét hoàn tiền hoặc chuyển lớp.",
+                        Detail = "Phát hiện thanh toán từ PayOS sau khi giữ chỗ hết hạn; chuyển Quản trị viên xem xét hoàn tiền hoặc hỗ trợ học viên.",
                         At = nowUtc,
                     });
 

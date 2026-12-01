@@ -17,7 +17,15 @@ public sealed record SubmitCourseHomework(string Content);
 public sealed record GradeCourseHomework(bool Passed, string Feedback);
 public sealed record ReviewCourseRetake(bool Approve, bool OfficialFailureVerified, string Response,
     bool OnTimeHomeworkEvidenceVerified = false, int? CohortId = null);
-public sealed record SaveRetakeSupportPlan(string SupportPlan);
+/// <summary>Mentor retake plan: structured fields (preferred) or the legacy free-text <see cref="SupportPlan"/>.</summary>
+public sealed record SaveRetakeSupportPlan(
+    string? SupportPlan = null,
+    string? Goal = null,
+    IReadOnlyList<string>? FocusSkills = null,
+    string? Content = null,
+    string? Materials = null,
+    string? Timeline = null,
+    string? Guidance = null);
 public sealed record GrantCohortEntitlementRequest(int LearnerId, string SourceType = "AdminManualGrant",
     string? EntitlementReference = null, string? Note = null, DateTime? ExpiresAtUtc = null);
 public sealed record RevokeCohortEntitlementRequest(string Reason);
@@ -57,13 +65,10 @@ public sealed record ReorderCourseCatalogRequest(
 public sealed record ReviewJlptExam(DateOnly ExamDate, string Location, bool Approve, string Note);
 
 public sealed record RequestCourseChange(int SessionId, string Kind, string Reason);
-public sealed record ApproveCohortTransfer(int? TargetCohortId = null, string? Note = null, int? ExpectedRevision = null);
-public sealed record RejectCohortTransfer(string Reason, int? ExpectedRevision = null);
 /// <summary>Mentor chính/Admin yêu cầu dời toàn bộ lớp trống (Kind = "ShiftWeeks", ShiftWeeks 1..8) hoặc hủy lớp trống (Kind = "CancelEmptyCohort").</summary>
 public sealed record CreateCohortScheduleRequest(string Kind, int? ShiftWeeks, string Reason, Guid IdempotencyKey);
 public sealed record ApproveCohortScheduleRequest(string? Note = null, int? ExpectedRevision = null);
 public sealed record RejectCohortScheduleRequest(string Reason, int? ExpectedRevision = null);
-public sealed record ReplaceCohortMentorRequest(int MentorId, string Reason, Guid IdempotencyKey, int ExpectedCohortRevision, int? FromSessionNumber = null);
 public sealed record CreateCohortMentorReviewRequest(int MentorId, int Rating, string? Comment = null);
 public sealed record UpdateCohortMentorReviewRequest(int Rating, string? Comment = null);
 public sealed record RespondCohortComplaintRequest(string Response, int? ExpectedRevision = null);

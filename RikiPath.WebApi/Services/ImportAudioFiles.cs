@@ -16,11 +16,11 @@ public sealed class ImportAudioFiles
         IContentAudioTranscriptionService? transcripts, int authorId,
         Func<string, CancellationToken, Task<string>> readServerFile)
     {
-        selected = (files ?? []).Where(file => file.FileName.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)).ToList();
+        selected = (files ?? []).Where(file => ListeningAudioFilePolicy.IsSupportedExtension(Path.GetExtension(file.FileName))).ToList();
         if (selected.Count > 1)
-            throw new InvalidDataException("Mỗi lần chỉ được tải lên một file MP3.");
-        if (selected.Any(file => file.Length < 4 || file.Length > ListeningAudioFilePolicy.MaxBytes))
-            throw new InvalidDataException("File MP3 phải có dữ liệu và không vượt quá 500 MB.");
+            throw new InvalidDataException("Mỗi lần chỉ được tải lên một file âm thanh (MP3/WAV).");
+        if (selected.Any(file => file.Length < 12 || file.Length > ListeningAudioFilePolicy.MaxBytes))
+            throw new InvalidDataException("File âm thanh phải có dữ liệu và không vượt quá 500 MB.");
         this.aws = aws;
         this.transcripts = transcripts;
         this.authorId = authorId;
@@ -39,7 +39,7 @@ public sealed class ImportAudioFiles
             }
             var previous = transcripts is null ? null : await transcripts.QueueAsync(source, authorId, ct);
             if (previous is not null) return previous.AudioUrl;
-            throw new InvalidDataException("AudioUrl phải là MP3 trong bucket S3 đã cấu hình hoặc audio đã lưu trên hệ thống.");
+            throw new InvalidDataException("AudioUrl phải là file MP3/WAV trong bucket S3 đã cấu hình hoặc audio đã lưu trên hệ thống.");
         }
         var path = Normalize(source);
         var matches = selected.Where(file => path.Equals(Normalize(file.FileName), StringComparison.OrdinalIgnoreCase) ||
@@ -52,7 +52,7 @@ public sealed class ImportAudioFiles
                 .Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
         }
         if (matches.Count > 1)
-            throw new InvalidDataException("Có nhiều MP3 trùng tên. Điền đường dẫn thư mục tương đối đầy đủ trong Excel.");
+            throw new InvalidDataException("Có nhiều file âm thanh trùng tên. Điền đường dẫn thư mục tương đối đầy đủ trong Excel.");
         if (matches.Count == 1)
         {
             if (uploaded.TryGetValue(matches[0], out var existing)) return existing;

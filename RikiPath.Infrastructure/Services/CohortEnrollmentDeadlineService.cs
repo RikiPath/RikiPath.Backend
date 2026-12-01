@@ -515,7 +515,7 @@ public sealed class CohortEnrollmentDeadlineService(
         {
             CourseId = course.Id,
             Action = "PaidEnrollmentUnresolved",
-            Detail = "Thanh toán được ghi nhận sau khi đóng tuyển sinh; chuyển Quản trị viên xem xét hoàn tiền hoặc chuyển lớp.",
+            Detail = "Thanh toán được ghi nhận sau khi đóng tuyển sinh; chuyển Quản trị viên xem xét hoàn tiền hoặc hỗ trợ học viên.",
             At = nowUtc,
         });
 
@@ -536,7 +536,7 @@ public sealed class CohortEnrollmentDeadlineService(
             {
                 UserId = adminId,
                 Title = "Giao dịch ghi danh cần xem xét",
-                Message = $"Có giao dịch thanh toán muộn khi đóng tuyển sinh lớp học. Vui lòng xem xét hoàn tiền hoặc chuyển lớp.",
+                Message = $"Có giao dịch thanh toán muộn khi đóng tuyển sinh lớp học. Vui lòng xem xét hoàn tiền hoặc liên hệ hỗ trợ học viên.",
                 Type = "PaymentReview",
                 LinkUrl = $"/admin/payments?stream=study_course&id={course.Id}",
             });

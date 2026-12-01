@@ -26,11 +26,11 @@ public sealed partial class StudyCourseService
     private sealed record ShiftedCohortSession(StudyCohortSession Session, DateTime ProposedStart, DateTime ProposedEnd);
     private sealed record CohortPaymentBlocker(int CourseId, string Kind, string PaymentStatus, string Status, DateTime? PaymentExpiresAt);
 
-    private sealed record CohortScheduleEvaluation(StudyCohort? Cohort, string Kind, int? Weeks, List<TransferCheck> Checks,
+    private sealed record CohortScheduleEvaluation(StudyCohort? Cohort, string Kind, int? Weeks, List<CohortOperationCheck> Checks,
         List<CohortPaymentBlocker> Blockers, List<ShiftedCohortSession> Shifted, TeachingConflictReport? Report, DateTime? NewCutoffUtc)
     {
         public bool Eligible => Checks.All(c => c.Passed);
-        public TransferCheck? FirstFailure => Checks.FirstOrDefault(c => !c.Passed);
+        public CohortOperationCheck? FirstFailure => Checks.FirstOrDefault(c => !c.Passed);
     }
 
     private IQueryable<CohortScheduleRequest> ScheduleRequestDetails => uow.CohortScheduleRequests.Query()
@@ -57,19 +57,22 @@ public sealed partial class StudyCourseService
         return null;
     }
 
+    private static DateTime? FirstSessionStartUtc(StudyCohort cohort)
+        => cohort.Sessions.Count == 0 ? null : cohort.Sessions.Min(s => s.Availability.StartTime);
+
     // Toàn bộ điều kiện dời/hủy lớp; gọi khi xem trước, khi tạo yêu cầu và gọi lại trong giao dịch khi duyệt.
     private async Task<CohortScheduleEvaluation> EvaluateCohortScheduleAsync(int cohortId, string kind, int? weeks, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var checks = new List<TransferCheck>();
+        var checks = new List<CohortOperationCheck>();
         void Check(string code, bool passed, string message, HttpStatusCode status = HttpStatusCode.Conflict)
-            => checks.Add(new TransferCheck(code, passed, message, (int)status));
+            => checks.Add(new CohortOperationCheck(code, passed, message, (int)status));
         var isShift = kind == CohortScheduleRequest.KindShiftWeeks;
         if (isShift)
             Check("COHORT_SHIFT_WEEKS_INVALID", weeks is >= 1 and <= MaxCohortShiftWeeks,
                 $"Số tuần dời phải từ 1 đến {MaxCohortShiftWeeks}.", HttpStatusCode.UnprocessableEntity);
 
-        var cohort = await CohortForTransfer.SingleOrDefaultAsync(x => x.Id == cohortId, ct);
+        var cohort = await CohortWithSchedulingDetails.SingleOrDefaultAsync(x => x.Id == cohortId, ct);
         Check("COHORT_NOT_FOUND", cohort is not null, "Không tìm thấy lớp.", HttpStatusCode.NotFound);
         if (cohort is null) return new(null, kind, weeks, checks, [], [], null, null);
 
@@ -117,7 +120,7 @@ public sealed partial class StudyCourseService
                     IncludeOwnIntervals = false
                 }, ct);
             var first = report.First;
-            checks.Add(new TransferCheck(first?.Code ?? MentorTeachingConflictService.ScheduleConflict, report.IsValid,
+            checks.Add(new CohortOperationCheck(first?.Code ?? MentorTeachingConflictService.ScheduleConflict, report.IsValid,
                 report.IsValid ? "Giáo viên không bị trùng lịch dạy trong các tuần mới."
                     : $"Buổi {first!.SessionNumber} sau khi dời bị trùng lịch: {first.Message}", (int)HttpStatusCode.Conflict));
             var firstShift = shifted.MinBy(x => x.ProposedStart)!;
@@ -528,7 +531,7 @@ public sealed partial class StudyCourseService
         await uow.ExecuteInTransactionAsync(async token =>
         {
             await uow.StudyCourses.LockCohortAsync(cohortId, token);
-            var cohort = await CohortForTransfer.SingleOrDefaultAsync(x => x.Id == cohortId, token);
+            var cohort = await CohortWithSchedulingDetails.SingleOrDefaultAsync(x => x.Id == cohortId, token);
             Rule(cohort is not null, "COHORT_NOT_FOUND", "Không tìm thấy lớp.", HttpStatusCode.NotFound);
             if (cohort!.MentorId != Actor.Id)
                 throw new UnauthorizedAccessException();

@@ -917,6 +917,9 @@ namespace RikiPath.Application.Services
                 case ImportEntityType.PracticeSet:
                     await ApplyMockTestApprovalAsync(req, cancellationToken);
                     break;
+                case ImportEntityType.SrsCardTemplate:
+                    await ApplySrsCardTemplateApprovalAsync(req, cancellationToken);
+                    break;
                 default:
                     throw new NotSupportedException($"Chưa hỗ trợ phê duyệt tự động cho loại {req.EntityType}.");
             }
@@ -1259,7 +1262,9 @@ namespace RikiPath.Application.Services
                         .Where(t => !t.IsDeleted && (t.CertificateLevelId == resolvedLevelId || resolvedLevelId == 0 || t.CertificateLevelId == null))
                         .OrderByDescending(t => t.CertificateLevelId == resolvedLevelId)
                         .ToListAsync(cancellationToken);
-                    var matchedTopic = topicRow.FirstOrDefault(t => string.Equals(t.Title.Trim().Normalize(), normalizedTopic, StringComparison.OrdinalIgnoreCase));
+                    var matchedTopic = topicRow.FirstOrDefault(t =>
+                        string.Equals(t.Title.Trim().Normalize(), normalizedTopic, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrWhiteSpace(t.StageCode) && string.Equals(t.StageCode.Trim(), p.TopicTitle.Trim(), StringComparison.OrdinalIgnoreCase)));
                     if (matchedTopic is null)
                         throw new InvalidOperationException($"Không tìm thấy Topic/Chặng '{p.TopicTitle}' để lưu GroupQuiz.");
                     resolvedTopicId = matchedTopic.Id;
@@ -1291,7 +1296,7 @@ namespace RikiPath.Application.Services
 
             if (req.Action == ImportRowAction.New)
             {
-                await unitOfWork.PracticeExercises.AddAsync(new PracticeExercise
+                var createdExercise = new PracticeExercise
                 {
                     Title = p.Title,
                     Description = p.Description,
@@ -1304,7 +1309,10 @@ namespace RikiPath.Application.Services
                     CertificateLevelId = resolvedLevelId > 0 ? resolvedLevelId : null,
                     LanguageSkillId = p.LanguageSkillId,
                     Questions = MapQuestions(p.Questions)
-                }, cancellationToken);
+                };
+                await unitOfWork.PracticeExercises.AddAsync(createdExercise, cancellationToken);
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                req.TargetEntityId = createdExercise.Id;
                 return;
             }
 
@@ -1605,6 +1613,8 @@ namespace RikiPath.Application.Services
                     CertificateLevelId = p.CertificateLevelId,
                     ExamKind = resolvedKind,
                     IsManagedWorkflow = true,
+                    SourceType = string.IsNullOrWhiteSpace(req.SourceType) ? "ImportExcel" : req.SourceType,
+                    SourceReference = string.IsNullOrWhiteSpace(req.SourceReference) ? req.RowKey : req.SourceReference,
                     Sections = p.Sections!.Select(s => CreateImportedSection(s, sectionIdByCode)).ToList()
                 };
 
@@ -1716,6 +1726,63 @@ namespace RikiPath.Application.Services
             };
         }
         #endregion
+
+        private async Task ApplySrsCardTemplateApprovalAsync(ContentApprovalRequest req, CancellationToken cancellationToken)
+        {
+            var p = JsonSerializer.Deserialize<SrsCardTemplateImportPayloadResponse>(req.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("Payload thẻ mẫu SRS rỗng.");
+            if (string.IsNullOrWhiteSpace(p.FrontText) || string.IsNullOrWhiteSpace(p.BackText))
+                throw new InvalidOperationException("Thẻ mẫu SRS thiếu mặt trước hoặc mặt sau.");
+
+            var normalizedKey = string.IsNullOrWhiteSpace(p.NormalizedContentKey)
+                ? $"{p.CertificateLevelCode}:{p.CardType}:{p.FrontText.Trim()}"
+                : p.NormalizedContentKey.Trim();
+            if (normalizedKey.Length > 300) normalizedKey = normalizedKey[..300];
+
+            var entity = req.TargetEntityId.HasValue
+                ? await unitOfWork.SrsCardTemplates.GetByIdAsync(req.TargetEntityId.Value, cancellationToken)
+                : null;
+            entity ??= await unitOfWork.SrsCardTemplates.FirstOrDefaultAsync(
+                x => !x.IsDeleted && x.NormalizedContentKey == normalizedKey, cancellationToken);
+
+            var reviewer = claimService.GetUserClaim();
+            var now = DateTime.UtcNow;
+
+            if (entity is null)
+            {
+                entity = new SrsCardTemplate
+                {
+                    NormalizedContentKey = normalizedKey,
+                    SubmittedByUserId = req.SubmittedByUserId,
+                    SubmittedAtUtc = req.SubmittedAt,
+                    Version = 1,
+                };
+                await unitOfWork.SrsCardTemplates.AddAsync(entity, cancellationToken);
+            }
+            else
+            {
+                entity.Version++;
+                unitOfWork.SrsCardTemplates.Update(entity);
+            }
+
+            entity.CardType = p.CardType.Length > 30 ? p.CardType[..30] : p.CardType;
+            entity.FrontText = p.FrontText.Length > 500 ? p.FrontText[..500] : p.FrontText;
+            entity.BackText = p.BackText.Length > 1000 ? p.BackText[..1000] : p.BackText;
+            entity.Reading = p.Reading is { Length: > 300 } ? p.Reading[..300] : p.Reading;
+            entity.Meaning = p.Meaning is { Length: > 500 } ? p.Meaning[..500] : p.Meaning;
+            entity.ExampleSentence = p.ExampleSentence is { Length: > 1000 } ? p.ExampleSentence[..1000] : p.ExampleSentence;
+            entity.ExampleMeaning = p.ExampleMeaning is { Length: > 1000 } ? p.ExampleMeaning[..1000] : p.ExampleMeaning;
+            entity.UsageNotes = p.UsageNotes is { Length: > 2000 } ? p.UsageNotes[..2000] : p.UsageNotes;
+            entity.AudioUrl = p.AudioUrl is { Length: > 1000 } ? p.AudioUrl[..1000] : p.AudioUrl;
+            entity.CertificateLevelId = p.CertificateLevelId > 0 ? p.CertificateLevelId : null;
+            entity.JlptLevel = p.CertificateLevelCode.Length > 10 ? p.CertificateLevelCode[..10] : p.CertificateLevelCode;
+            entity.Status = ContentStatus.Published;
+            entity.ReviewedByAdminId = reviewer.Id > 0 ? reviewer.Id : null;
+            entity.ReviewedAtUtc = now;
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            req.TargetEntityId = entity.Id;
+        }
 
         private static string NormalizeMockQuestionType(string? questionType) =>
             JlptMockQuestionFormats.NormalizeQuestionType(questionType)
