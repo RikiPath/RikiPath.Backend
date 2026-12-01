@@ -114,6 +114,21 @@ public static class ProposalAttachmentStreamHelper
         return controller.File(result.Content, mime);
     }
 
+    public static IActionResult PreviewPrivateVerificationResult(
+        ControllerBase controller, PrivateVerificationReadResult? result, string fileName)
+    {
+        if (result is null)
+            return controller.NotFound(ApiResponse<object>.Fail("Không tìm thấy tài liệu đính kèm.", HttpStatusCode.NotFound));
+
+        using var content = result.Content;
+        var actualExt = AttachmentContentInspector.DetectActualExtension(content, Path.GetExtension(fileName));
+        var mime = AttachmentContentInspector.ResolveCanonicalContentType(actualExt);
+        var payload = AttachmentContentInspector.BuildPreviewPayload(content, fileName, actualExt, mime, content.Length);
+        controller.Response.Headers.CacheControl = "no-store, private";
+        controller.Response.Headers.XContentTypeOptions = "nosniff";
+        return controller.Ok(ApiResponse<AttachmentPreviewPayload>.Success(payload));
+    }
+
     private static async Task<(MemoryStream? Buffer, string? UpstreamMime, IActionResult? ErrorResult)> LoadAttachmentAsync(
         ControllerBase controller,
         IFileStorageService fileStorageService,
