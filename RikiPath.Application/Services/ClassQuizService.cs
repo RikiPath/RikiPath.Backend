@@ -33,9 +33,10 @@ public sealed class ClassQuizService(
     {
         var cohort = await LoadMentorCohortAsync(cohortId, cancellationToken);
         if (cohort is null) return ApiResponse<QuizBankDto>.Fail("Bạn chỉ được giao bài kiểm tra cho lớp do mình phụ trách.", HttpStatusCode.Forbidden);
-        var levelCode = cohort.Plan.CertificateLevel.Code.Trim().ToUpperInvariant();
-        var bank = await LoadBankQuestionsAsync(cohort.Plan.CertificateLevelId, null, cancellationToken);
-        return ApiResponse<QuizBankDto>.Success(new QuizBankDto(levelCode, bank.Select(q => ToBankDto(q, levelCode)).ToList()));
+        var level = await ResolveCohortLevelAsync(cohort, cancellationToken);
+        if (level is null) return ApiResponse<QuizBankDto>.Fail("Cấp độ lớp học không hợp lệ.", HttpStatusCode.Conflict);
+        var bank = await LoadBankQuestionsAsync(level.Value.Id, null, cancellationToken);
+        return ApiResponse<QuizBankDto>.Success(new QuizBankDto(level.Value.Code, bank.Select(q => ToBankDto(q, level.Value.Code)).ToList()));
     }
 
     // ---------------------------------------------------------------- Mentor: create & publish
@@ -76,10 +77,11 @@ public sealed class ClassQuizService(
 
         var bankIds = request.Items.Where(i => i.BankQuestionId.HasValue).Select(i => i.BankQuestionId!.Value).ToList();
         if (bankIds.Count != bankIds.Distinct().Count()) return Invalid("Đề có câu hỏi bị trùng.");
-        var bank = (await LoadBankQuestionsAsync(cohort.Plan.CertificateLevelId, bankIds, cancellationToken)).ToDictionary(q => q.Question.Id);
-
-        var levelId = cohort.Plan.CertificateLevelId;
-        var levelCode = cohort.Plan.CertificateLevel.Code.Trim().ToUpperInvariant();
+        var level = await ResolveCohortLevelAsync(cohort, cancellationToken);
+        if (level is null) return Invalid("Cấp độ lớp học không hợp lệ.");
+        var levelId = level.Value.Id;
+        var levelCode = level.Value.Code;
+        var bank = (await LoadBankQuestionsAsync(levelId, bankIds, cancellationToken)).ToDictionary(q => q.Question.Id);
         var questions = new List<PlacementSnapshotQuestionItem>();
         var customIndex = 0;
         foreach (var item in request.Items)
@@ -374,12 +376,20 @@ public sealed class ClassQuizService(
     {
         var actor = claims.GetUserClaim();
         var cohort = await uow.StudyCohorts.Query().AsNoTracking()
-            .Include(c => c.Plan).ThenInclude(p => p.CertificateLevel)
             .Include(c => c.Enrollments)
             .FirstOrDefaultAsync(c => c.Id == cohortId, ct);
         if (cohort is null) return null;
         if (actor.Role == Role.Mentor && cohort.MentorId != actor.Id) return null;
         return actor.Role is Role.Mentor or Role.Admin ? cohort : null;
+    }
+
+    private async Task<(int Id, string Code)?> ResolveCohortLevelAsync(StudyCohort cohort, CancellationToken ct)
+    {
+        var code = (cohort.Level ?? string.Empty).Trim().ToUpperInvariant();
+        if (code.Length == 0) return null;
+        var level = await uow.CertificateLevels.Query().AsNoTracking()
+            .FirstOrDefaultAsync(l => !l.IsDeleted && l.Code == code, ct);
+        return level is null ? null : (level.Id, level.Code.Trim().ToUpperInvariant());
     }
 
     private async Task<ClassQuizAssignment?> LoadAssignmentAsync(int assignmentId, CancellationToken ct)

@@ -18,6 +18,14 @@ public interface IStudyCourseService
     // Tìm lớp nhóm theo Mentor, cấp độ, cường độ, thứ và khung giờ (giờ Việt Nam).
     Task<ApiResponse<object>> CohortsAsync(CohortDiscoveryFilter? filter, CancellationToken ct);
     Task<ApiResponse<object>> SaveCohortAsync(int? id, SaveStudyCohort request, CancellationToken ct);
+    Task<ApiResponse<object>> CreateAdminCohortAsync(CreateAdminCohortRequest request, CancellationToken ct);
+    Task<ApiResponse<object>> AdminCohortMentorCandidatesAsync(AdminCohortMentorCandidatesRequest request, CancellationToken ct);
+    Task<ApiResponse<object>> CohortMentorInvitationsAsync(int? cohortId, CancellationToken ct);
+    Task<ApiResponse<object>> InviteCohortMentorAsync(int cohortId, InviteCohortMentorRequest request, CancellationToken ct);
+    Task<ApiResponse<object>> AcceptCohortMentorInvitationAsync(int invitationId, CancellationToken ct);
+    Task<ApiResponse<object>> DeclineCohortMentorInvitationAsync(int invitationId, DeclineCohortInvitationRequest request, CancellationToken ct);
+    Task<ApiResponse<object>> CancelCohortMentorInvitationAsync(int invitationId, CancellationToken ct);
+    Task<ApiResponse<object>> RequestCohortMentorChangeAsync(int cohortId, RequestCohortMentorChangeRequest request, CancellationToken ct);
     // Admin xem trước xung đột lịch dạy của Mentor cho các khung giờ đã chọn (không ghi dữ liệu).
     Task<ApiResponse<object>> CohortSchedulePreviewAsync(CohortSchedulePreviewRequest request, CancellationToken ct);
     Task<ApiResponse<object>> CatalogAsync(CancellationToken ct);
@@ -36,6 +44,8 @@ public interface IStudyCourseService
     Task<ApiResponse<object>> CancelPendingEnrollmentAsync(int id, CancellationToken ct);
     Task<ApiResponse<object>> CancelCohortEnrollmentAsync(int id, CancelCohortEnrollmentRequest? request, CancellationToken ct);
     Task<ApiResponse<object>> ConfirmPaymentAsync(int courseId, PaymentCallbackResult callback, string? reference, CancellationToken ct);
+    // Chỉ gọi nội bộ sau khi backend đã truy vấn trực tiếp trạng thái đơn từ PayOS.
+    Task<ApiResponse<object>> ConfirmVerifiedPaymentStatusAsync(int courseId, PaymentLinkInformation info, CancellationToken ct);
     Task<ApiResponse<object>> ReconcileCoursePaymentAsync(int courseId, CancellationToken ct);
     Task<ApiResponse<object>> AttendanceAsync(int id, int sessionId, ConfirmCourseAttendance request, CancellationToken ct);
     Task<ApiResponse<object>> CompleteAsync(int id, CancellationToken ct);
@@ -43,6 +53,9 @@ public interface IStudyCourseService
     Task<ApiResponse<object>> ReviewRetakeAsync(int id, int requestId, ReviewCourseRetake request, CancellationToken ct);
     Task<ApiResponse<object>> SaveRetakeSupportPlanAsync(int id, int requestId, SaveRetakeSupportPlan request, CancellationToken ct);
     Task<PrivateVerificationReadResult?> EvidenceAsync(int id, int requestId, CancellationToken ct);
+    // Admin thay cố vấn chính cho phần còn lại của lớp.
+    Task<ApiResponse<object>> PreviewMentorReplacementAsync(int cohortId, int mentorId, int? fromSessionNumber, CancellationToken ct);
+    Task<ApiResponse<object>> ReplaceCohortMentorAsync(int cohortId, ReplaceCohortMentorRequest request, CancellationToken ct);
     Task<ApiResponse<object>> MentorAssignmentsAsync(int cohortId, CancellationToken ct);
     // Dời toàn bộ lịch / hủy lớp chưa có học viên (Mentor chính hoặc Admin yêu cầu, Admin duyệt từng lần).
     Task<ApiResponse<object>> CreateCohortScheduleRequestAsync(int cohortId, CreateCohortScheduleRequest request, CancellationToken ct);

@@ -161,6 +161,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         .Include(x => x.Sessions).Include(x => x.Homework).Include(x => x.RetakeRequests).Include(x => x.Audit).AsSplitQuery();
     private void Audit(StudyCourse c, string action, string detail)
         => c.Audit.Add(new() { ActorId = Actor.Id, Action = action, Detail = detail });
+    private static void AuditVerifiedPayment(StudyCourse c, string action, string detail)
+        => c.Audit.Add(new() { ActorId = 0, Action = action, Detail = detail });
     private static void Active(StudyCourse c) => Require(c.Status == "Active" && c.PaymentStatus is "Paid" or "PartiallyRefunded", "Khóa chưa hoạt động hoặc đã chốt dữ liệu.");
 
     private async Task<ApiResponse<object>> Run(Func<Task<object>> action)
@@ -225,10 +227,11 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
 
     public Task<ApiResponse<object>> PlansAsync(CancellationToken ct) => Run(async () =>
     {
+        if (Actor.Role != Role.Admin) return (object)new List<object>();
         var policy = await EffectiveGroupPolicyAsync(DateTime.UtcNow, ct);
         _ = policy;
         var rows = await uow.StudyCoursePlans.Query().Include(x => x.CertificateLevel)
-            .Where(x => Actor.Role == Role.Admin || (x.IsPublished && !x.CertificateLevel.IsDeleted && !x.CertificateLevel.CertificateType.IsDeleted && x.CertificateLevel.CertificateType.IsActive))
+            .Where(x => !x.CertificateLevel.IsDeleted && !x.CertificateLevel.CertificateType.IsDeleted)
             .OrderBy(x => x.Id).Select(x => new { x.Id, x.Name, x.CertificateLevelId, Level = x.CertificateLevel.Code,
                 x.DurationMonths, x.SessionsPerWeek, x.SessionMinutes, x.TotalSessions, x.RetakeClaimDays,
                 x.Price, x.IsPublished, x.Revision, x.SessionType, x.Capacity, x.TargetExamDate }).ToListAsync(ct);
@@ -266,9 +269,9 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     public Task<ApiResponse<object>> SavePlanAsync(int? id, SaveCoursePlan r, CancellationToken ct) => Run(() =>
     {
         Admin();
-        // Gói lớp nhóm chỉ được hệ thống khởi tạo/khớp tự động theo chính sách Học phí & tuyển sinh khi duyệt đề xuất mở lớp.
+        // Keep historical plans readable for Admin; new classes are created directly.
         Rule(false, "LEGACY_MANUAL_COURSE_PLAN_DISABLED",
-            "Gói lớp học nhóm được hệ thống tự động tạo theo chính sách Học phí & tuyển sinh khi phê duyệt đề xuất mở lớp; không hỗ trợ tạo hoặc chỉnh sửa gói lớp nhóm thủ công.",
+            "Lớp học mới được tạo trực tiếp theo lịch và học phí do Quản trị viên nhập; không còn tạo gói lớp nhóm.",
             HttpStatusCode.Conflict);
         return Task.FromResult<object>(new { Id = id ?? 0 });
     });
@@ -391,7 +394,6 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             return new Dictionary<int, CohortLifecycleMeta>();
 
         var cohorts = await uow.StudyCohorts.Query().AsNoTracking()
-            .Include(x => x.Plan)
             .Include(x => x.GroupPolicy)
             .Include(x => x.Enrollments).ThenInclude(e => e.Sessions)
             .Include(x => x.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
@@ -464,9 +466,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                     && proposalWeeksById.TryGetValue(x.SourceProposalId.Value, out var pw)
                     && pw > 0
                     ? pw
-                    : (x.Plan?.SessionsPerWeek > 0 && x.Plan.TotalSessions is int pts && pts > 0
-                        ? Math.Max(1, (int)Math.Ceiling((double)pts / x.Plan.SessionsPerWeek))
-                        : 1));
+                    : 1);
 
             result[x.Id] = new CohortLifecycleMeta(
                 CohortStatus: x.Status,
@@ -568,13 +568,9 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         {
             await enrollmentDeadlines.ProcessCohortIfPastCutoffAsync(cohortId, ct);
         }
-        var planId = await uow.StudyCohorts.Query()
-            .Where(x => x.Id == cohortId)
-            .Select(x => (int?)x.PlanId)
-            .SingleOrDefaultAsync(ct);
-        if (!planId.HasValue)
+        if (!await uow.StudyCohorts.Query().AnyAsync(x => x.Id == cohortId, ct))
             return ApiResponse<object>.Fail("Không tìm thấy lớp học.", HttpStatusCode.NotFound);
-        return await PurchaseAsync(new PurchaseCourse(planId.Value, r.IdempotencyKey, cohortId, r.EntitlementReference), ct);
+        return await PurchaseAsync(new PurchaseCourse(null, r.IdempotencyKey, cohortId, r.EntitlementReference), ct);
     }
 
     public Task<ApiResponse<object>> PurchaseAsync(PurchaseCourse r, CancellationToken ct) => Run(async () =>
@@ -590,17 +586,24 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             course = await uow.StudyCourses.Query().SingleOrDefaultAsync(x => x.LearnerId == Actor.Id && x.PurchaseKey == r.IdempotencyKey, token);
             if (course is not null)
             {
-                RequireConflict(course.PlanId == r.PlanId && course.CohortId == r.CohortId, "Mã giao dịch đã dùng cho gói khác.");
+                RequireConflict(course.CohortId == r.CohortId, "Mã giao dịch đã dùng cho lớp khác.");
                 entitlementMode = new GroupEnrollmentEntitlementDecision(true, RequiresCheckout: course.PaymentStatus == "Pending");
                 return;
             }
-            var p = await uow.StudyCoursePlans.GetByIdAsync(r.PlanId, token);
-            Require(p is { IsPublished: true, SessionMinutes: not null, TotalSessions: not null } && p.Price > 0, "Gói chưa đủ cấu hình để mua.");
-            Rule(p!.SessionType == "Group" && r.CohortId.HasValue, "INDIVIDUAL_COURSE_DISCONTINUED", "Khóa học cá nhân 1-1 đã ngừng hỗ trợ. Vui lòng chọn lớp học nhóm.", HttpStatusCode.Conflict);
-            Require(!p!.TargetExamDate.HasValue || p.TargetExamDate > DateTime.UtcNow, "Gói đã qua kỳ thi mục tiêu.");
-            Require(await uow.CertificateLevels.Query().AnyAsync(x => x.Id == p!.CertificateLevelId && !x.IsDeleted
-                && !x.CertificateType.IsDeleted && x.CertificateType.IsActive, token), "Cấp độ không còn mở đăng ký.");
-            StudyCohort? cohort = null;
+            Rule(r.CohortId.HasValue, "COHORT_REQUIRED", "Chọn lớp học để đăng ký.", HttpStatusCode.Conflict);
+            await uow.StudyCourses.LockScheduleAsync(Actor.Id, Actor.Id, token);
+            await uow.StudyCourses.LockCohortAsync(r.CohortId!.Value, token);
+            var cohort = await uow.StudyCohorts.Query()
+                .Include(x => x.GroupPolicy)
+                .Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
+                .Include(x => x.Enrollments).SingleOrDefaultAsync(x => x.Id == r.CohortId.Value, token);
+            var now = DateTime.UtcNow;
+            const string closedMessage = "Lớp học đã đóng tuyển sinh hoặc đã được hủy.";
+            Rule(cohort is not null && cohort.Status == "Published", "COHORT_ENROLLMENT_CLOSED", closedMessage, HttpStatusCode.Conflict);
+            var level = await uow.CertificateLevels.Query().AsNoTracking()
+                .Where(x => x.Code == cohort!.Level && !x.IsDeleted && !x.CertificateType.IsDeleted && x.CertificateType.IsActive)
+                .Select(x => new { x.Id }).FirstOrDefaultAsync(token);
+            Rule(level is not null, "COHORT_LEVEL_INVALID", "Cấp độ lớp không còn mở đăng ký.", HttpStatusCode.Conflict);
             int? cohortPolicyId = null;
             int? cohortPolicyVersion = null;
             int? cohortCapacitySnapshot = null;
@@ -608,25 +611,14 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             // Thời gian giữ chỗ do Admin cấu hình trong chính sách hiện hành (mặc định 10 phút).
             var holdPolicy = groupPolicies is null ? null : await groupPolicies.GetEffectiveAsync(DateTime.UtcNow, token);
             var holdMinutes = holdPolicy?.CheckoutHoldMinutes is int configuredHold and > 0 ? configuredHold : 10;
-            if (p!.SessionType == "Group")
+            if (cohort is not null)
             {
-                Require(r.CohortId.HasValue, "Chọn lớp có lịch cố định.");
-                await uow.StudyCourses.LockScheduleAsync(Actor.Id, Actor.Id, token);
-                await uow.StudyCourses.LockCohortAsync(r.CohortId!.Value, token);
-                cohort = await uow.StudyCohorts.Query()
-                    .Include(x => x.GroupPolicy)
-                    .Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
-                    .Include(x => x.Enrollments).SingleOrDefaultAsync(x => x.Id == r.CohortId.Value, token);
-                var now = DateTime.UtcNow;
-                const string closedMessage = "Lớp học đã đóng tuyển sinh hoặc đã được hủy.";
-                Rule(cohort is not null && cohort.PlanId == p.Id && cohort.Status == "Published",
-                    "COHORT_ENROLLMENT_CLOSED", closedMessage, HttpStatusCode.Conflict);
                 Rule(EnrollmentCutoffUtc(cohort!, holdPolicy) > now, "COHORT_ENROLLMENT_CLOSED", closedMessage, HttpStatusCode.Conflict);
                 Rule(!cohort!.Sessions.Any() || cohort.Sessions.Min(s => s.Availability.StartTime) > now,
                     "COHORT_ENROLLMENT_CLOSED", closedMessage, HttpStatusCode.Conflict);
                 // Bấm lặp (mã giao dịch mới) khi đơn cũ còn hạn: trả lại đơn đang chờ, không tạo checkout trùng.
                 var resumable = cohort.Enrollments
-                    .Where(x => x.LearnerId == Actor.Id && x.PlanId == p.Id && x.PaymentStatus == "Pending" && x.PaymentExpiresAt > now)
+                    .Where(x => x.LearnerId == Actor.Id && x.PaymentStatus == "Pending" && x.PaymentExpiresAt > now)
                     .OrderByDescending(x => x.Id).FirstOrDefault();
                 if (resumable is not null)
                 {
@@ -639,7 +631,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 if (policySlots.Count > 0)
                 {
                     var decision = (groupEntitlementContract ?? new GroupEnrollmentEntitlementContract())
-                        .EvaluateGroupEnrollment(cohort, p, Actor.Id, r.EntitlementReference);
+                        .EvaluateGroupEnrollment(cohort, Actor.Id, r.EntitlementReference);
                     if (!string.IsNullOrWhiteSpace(r.EntitlementReference))
                         Rule(decision.IsAuthorized, "COHORT_ENTITLEMENT_INVALID",
                             decision.ErrorMessage ?? "Mã quyền ghi danh lớp nhóm không hợp lệ.", HttpStatusCode.Conflict);
@@ -673,8 +665,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                     Rule(false, "COHORT_FULL", "Tất cả chỗ còn lại đang được giữ chờ thanh toán. Vui lòng thử lại sau ít phút.", HttpStatusCode.Conflict);
                 Rule(!cohort.Enrollments.Any(x => x.LearnerId == Actor.Id && ReservesSeat(x, now)),
                     "COHORT_ALREADY_ENROLLED", "Bạn đã đăng ký hoặc đang giữ chỗ lớp này.", HttpStatusCode.Conflict);
-                Rule(cohort.Sessions.Count == p.TotalSessions && cohort.Sessions.All(s => (s.Availability.EndTime - s.Availability.StartTime).TotalMinutes == p.SessionMinutes),
-                    "COHORT_PLAN_CHANGED", "Gói học đã thay đổi; Quản trị viên cần kiểm tra lại lớp.", HttpStatusCode.Conflict);
+                Rule(cohort.Sessions.Count > 0 && cohort.Sessions.All(s => s.Availability.EndTime > s.Availability.StartTime),
+                    "COHORT_SCHEDULE_INVALID", "Lịch lớp không hợp lệ; Quản trị viên cần kiểm tra lại lớp.", HttpStatusCode.Conflict);
                 Rule(!await HasLearnerConflictAsync(Actor.Id, cohort.Sessions.Select(s => s.Availability).ToList(), 0, token),
                     "COHORT_SCHEDULE_CONFLICT", "Bạn đã có lịch hoặc đang giữ chỗ trùng giờ.", HttpStatusCode.Conflict);
                 if (entitlementMode.RequiresCheckout)
@@ -687,17 +679,18 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                     checkoutExpiresAt = hold < cutoff ? hold : cutoff;
                 }
             }
-            else Require(!r.CohortId.HasValue, "Gói 1–1 không đăng ký vào lớp nhóm.");
             var grantDirectEntitlement = cohort is not null && !entitlementMode.RequiresCheckout;
-            var authoritativePrice = cohort?.TotalTuitionSnapshot is decimal snapshotTotal && snapshotTotal > 0
-                ? snapshotTotal
-                : p.Price;
+            var authoritativePrice = cohort?.TotalTuitionSnapshot ?? 0m;
             Require(authoritativePrice > 0 || grantDirectEntitlement, "Học phí lớp học chưa được cấu hình hợp lệ.");
+            var orderedSessions = cohort!.Sessions.OrderBy(s => s.Number).ToList();
+            var sessionMinutes = (int)(orderedSessions[0].Availability.EndTime - orderedSessions[0].Availability.StartTime).TotalMinutes;
+            var sessionsPerWeek = SchedulePatternOf(cohort).Select(s => s.Weekday).Distinct().Count();
             course = new StudyCourse { CohortId = cohort?.Id, MentorId = cohort?.MentorId, StartsAt = cohort?.StartsAt, EndsAt = cohort?.EndsAt,
-                SessionType = p.SessionType, TargetExamDate = p.TargetExamDate, LearnerId = Actor.Id, PurchaseKey = r.IdempotencyKey,
-                PlanId = p!.Id, Name = cohort?.Name ?? p.Name, CertificateLevelId = p.CertificateLevelId, PlanRevision = p.Revision,
-                DurationMonths = p.DurationMonths, SessionsPerWeek = p.SessionsPerWeek, TotalSessions = p.TotalSessions!.Value,
-                SessionMinutes = p.SessionMinutes!.Value, RetakeClaimDays = p.RetakeClaimDays,
+                SessionType = "Group", LearnerId = Actor.Id, PurchaseKey = r.IdempotencyKey,
+                Name = cohort.Name, CertificateLevelId = level!.Id,
+                DurationMonths = Math.Max(1, (int)Math.Ceiling(cohort.CourseDurationWeeks / 4d)),
+                SessionsPerWeek = sessionsPerWeek, TotalSessions = orderedSessions.Count,
+                SessionMinutes = sessionMinutes,
                 GroupPolicyId = cohortPolicyId ?? cohort?.GroupPolicyId,
                 PolicyVersionSnapshot = cohortPolicyVersion ?? cohort?.PolicyVersionSnapshot,
                 CapacitySnapshot = cohortCapacitySnapshot,
@@ -707,7 +700,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 Status = grantDirectEntitlement ? "Active" : "PendingPayment",
                 PaymentReference = entitlementMode.EntitlementReference,
                 PaymentExpiresAt = grantDirectEntitlement ? null : checkoutExpiresAt ?? DateTime.UtcNow.AddMinutes(holdMinutes),
-                OrderSnapshot = cohort is null ? null : CohortOrderSnapshot(cohort, p, authoritativePrice, cohortPolicyId, cohortPolicyVersion,
+                OrderSnapshot = CohortOrderSnapshot(cohort, authoritativePrice, cohortPolicyId, cohortPolicyVersion,
                     grantDirectEntitlement ? "AdminEntitlement" : "PayOS", grantDirectEntitlement ? null : holdMinutes) };
             if (grantDirectEntitlement && cohort is not null)
                 AddCohortSessions(course, cohort);
@@ -776,7 +769,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     });
 
     // Điều khoản đơn hàng bất biến chụp tại thời điểm checkout (giá, lịch, sức chứa, phiên bản chính sách).
-    private static string CohortOrderSnapshot(StudyCohort cohort, StudyCoursePlan plan, decimal authoritativePrice, int? policyId, int? policyVersion, string checkoutKind,
+    private static string CohortOrderSnapshot(StudyCohort cohort, decimal authoritativePrice, int? policyId, int? policyVersion, string checkoutKind,
         int? holdMinutes = null)
     {
         var hasSessions = cohort.Sessions.Count > 0;
@@ -785,14 +778,13 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             cohortId = cohort.Id,
             cohortRevision = cohort.Revision,
             cohortName = cohort.Name,
-            planId = plan.Id,
-            planRevision = plan.Revision,
+            level = cohort.Level,
             price = authoritativePrice,
             tuitionPerSessionSnapshot = cohort.TuitionPerSessionSnapshot,
             tuitionPolicyVersionSnapshot = cohort.TuitionPolicyVersionSnapshot,
             currency = "VND",
-            totalSessions = plan.TotalSessions,
-            sessionMinutes = plan.SessionMinutes,
+            totalSessions = cohort.Sessions.Count,
+            sessionMinutes = cohort.Sessions.Count == 0 ? 0 : (int)(cohort.Sessions[0].Availability.EndTime - cohort.Sessions[0].Availability.StartTime).TotalMinutes,
             firstSessionUtc = hasSessions ? cohort.Sessions.Min(s => s.Availability.StartTime) : cohort.StartsAt,
             lastSessionUtc = hasSessions ? cohort.Sessions.Max(s => s.Availability.EndTime) : cohort.EndsAt,
             enrollmentCutoffUtc = EnrollmentCutoffUtc(cohort),
@@ -922,6 +914,16 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             callback.OrderCode, reference, "PayOSWebhook", ct));
     }
 
+    public Task<ApiResponse<object>> ConfirmVerifiedPaymentStatusAsync(int courseId, PaymentLinkInformation info, CancellationToken ct)
+    {
+        if (!string.Equals(info.Status?.Trim(), "PAID", StringComparison.OrdinalIgnoreCase)
+            || info.AmountPaid < info.Amount)
+            return Task.FromResult(ApiResponse<object>.Fail("PayOS chưa xác nhận đủ tiền cho đơn này.", HttpStatusCode.Conflict));
+
+        return Run(() => ApplyVerifiedCoursePaymentAsync(courseId, true, info.Amount,
+            info.OrderCode, info.PaymentLinkId, "PayOSStatusQuery", ct));
+    }
+
     // Lõi xử lý thanh toán ĐÃ XÁC MINH (webhook có chữ ký hợp lệ hoặc truy vấn trạng thái server-to-server).
     // Toàn bộ cấp quyền + ghi danh nằm trong một giao dịch: lỗi ở bất kỳ bước nào sẽ hoàn tác cả hai.
     private async Task<object> ApplyVerifiedCoursePaymentAsync(int courseId, bool isSuccess, decimal amount, long orderCode,
@@ -951,7 +953,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 if (c.PaymentStatus == "Pending")
                 {
                     c.PaymentStatus = "Failed"; c.Status = "PaymentFailed"; c.PaymentExpiresAt = now;
-                    Audit(c, "PaymentFailed", $"Cổng thanh toán báo giao dịch không thành công ({source}); giải phóng giữ chỗ.");
+                    AuditVerifiedPayment(c, "PaymentFailed", $"Cổng thanh toán báo giao dịch không thành công ({source}); giải phóng giữ chỗ.");
                     await uow.SaveChangesAsync(token);
                 }
                 result = new { Confirmed = false, Idempotent = false, c.PaymentStatus, c.Status };
@@ -971,7 +973,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 c.Status = "PaymentReview";
                 c.PaymentReviewReason = "LATE_PAYMENT_AFTER_CANCEL_OR_FAILURE";
                 enteredPaymentReview = true;
-                Audit(c, "CancelledEnrollmentPaidLate", $"Đã nhận thanh toán sau khi đơn bị hủy/thất bại/hết hạn ({source}); Quản trị viên sẽ xem xét xử lý, không tự kích hoạt quyền học.");
+                AuditVerifiedPayment(c, "CancelledEnrollmentPaidLate", $"Đã nhận thanh toán sau khi đơn bị hủy/thất bại/hết hạn ({source}); Quản trị viên sẽ xem xét xử lý, không tự kích hoạt quyền học.");
                 await QueuePaymentReviewNotificationsAsync(c, token);
                 await uow.SaveChangesAsync(token);
                 result = new { Confirmed = true, Idempotent = false, c.Status, c.PaymentReviewReason };
@@ -984,7 +986,6 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 await uow.StudyCourses.LockCohortAsync(c.CohortId.Value, token);
                 var cohort = await uow.StudyCohorts.Query()
                     .Include(x => x.GroupPolicy)
-                    .Include(x => x.Plan)
                     .Include(x => x.Enrollments)
                     .Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
                     .SingleAsync(x => x.Id == c.CohortId.Value, token);
@@ -1007,7 +1008,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                     c.Status = "PaymentReview";
                     c.PaymentReviewReason = reviewReason;
                     enteredPaymentReview = true;
-                    Audit(c, "PaidEnrollmentUnresolved",
+                    AuditVerifiedPayment(c, "PaidEnrollmentUnresolved",
                         "Đã nhận thanh toán nhưng suất học không còn hợp lệ; chuyển Quản trị viên xem xét hoàn tiền hoặc hỗ trợ học viên.");
                     await QueuePaymentReviewNotificationsAsync(c, token);
                 }
@@ -1020,7 +1021,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                         await uow.CohortEnrollmentEntitlements.AddAsync(new CohortEnrollmentEntitlement
                         {
                             StudyCohortId = cohort.Id,
-                            PlanId = cohort.PlanId,
+                            PlanId = c.PlanId,
                             LearnerId = c.LearnerId,
                             SourceType = "VerifiedCoursePurchase",
                             EntitlementReference = $"PURCHASE-{c.Id}",
@@ -1032,7 +1033,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                         }, token);
                     }
                     AddCohortSessions(c, cohort);
-                    Audit(c, "CohortPurchaseConfirmed",
+                    AuditVerifiedPayment(c, "CohortPurchaseConfirmed",
                         $"Xác nhận thanh toán đơn PayOS {orderCode} ({source}); ghi danh lớp \"{cohort.Name}\" và cấp quyền PURCHASE-{c.Id}.");
 
                     var learnerInfo = await uow.UserAccounts.Query().AsNoTracking()

@@ -4,8 +4,8 @@ namespace RikiPath.Domain.Entities;
 public sealed class StudyCohort
 {
     public int Id { get; set; }
-    public int PlanId { get; set; }
-    public StudyCoursePlan Plan { get; set; } = null!;
+    // Learners discover and enroll in the class itself; its level is display and matching data.
+    public string Level { get; set; } = "";
     public string Name { get; set; } = "";
     public int MentorId { get; set; }
     public UserAccount Mentor { get; set; } = null!;

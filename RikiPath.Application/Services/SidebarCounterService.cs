@@ -18,37 +18,57 @@ public sealed class SidebarCounterService(
     IUnitOfWork unitOfWork,
     IClaimService claimService) : ISidebarCounterService
 {
+    private static long lastServerVersionMs;
+
+    private static long NextServerVersionMs()
+    {
+        while (true)
+        {
+            var previous = Interlocked.Read(ref lastServerVersionMs);
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var next = Math.Max(nowMs, previous + 1);
+            if (Interlocked.CompareExchange(ref lastServerVersionMs, next, previous) == previous)
+                return next;
+        }
+    }
+
     public async Task<ApiResponse<SidebarCountersResponse>> GetMyCountersAsync(
         CancellationToken cancellationToken = default)
     {
         var actor = claimService.GetUserClaim();
-        if (actor.Id <= 0)
+        return await GetForUserAsync(actor.Id, actor.Role, cancellationToken);
+    }
+
+    public async Task<ApiResponse<SidebarCountersResponse>> GetForUserAsync(
+        int userId, Role role, CancellationToken cancellationToken = default)
+    {
+        if (userId <= 0)
             return ApiResponse<SidebarCountersResponse>.Fail("Phiên đăng nhập không hợp lệ.", HttpStatusCode.Unauthorized);
 
         var userExists = await unitOfWork.UserAccounts.Query()
             .AsNoTracking()
-            .AnyAsync(u => u.Id == actor.Id && !u.IsDeleted && u.Role == actor.Role, cancellationToken);
+            .AnyAsync(u => u.Id == userId && !u.IsDeleted && u.Role == role, cancellationToken);
         if (!userExists)
             return ApiResponse<SidebarCountersResponse>.Fail("Tài khoản không còn hiệu lực hoặc vai trò đã thay đổi.", HttpStatusCode.Unauthorized);
 
         var utcNow = DateTime.UtcNow;
         var response = new SidebarCountersResponse
         {
-            Role = actor.Role.ToString(),
+            Role = role.ToString(),
             UpdatedAtUtc = utcNow,
-            ServerVersionMs = new DateTimeOffset(utcNow).ToUnixTimeMilliseconds(),
+            ServerVersionMs = NextServerVersionMs(),
             Counters = [],
         };
 
         // Execute queries sequentially: IUnitOfWork repositories share one scoped DbContext.
-        switch (actor.Role)
+        switch (role)
         {
             case Role.Learner:
-                await PopulateLearnerCountersAsync(actor.Id, utcNow, response, cancellationToken);
+                await PopulateLearnerCountersAsync(userId, utcNow, response, cancellationToken);
                 break;
 
             case Role.Mentor:
-                await PopulateMentorCountersAsync(actor.Id, utcNow, response, cancellationToken);
+                await PopulateMentorCountersAsync(userId, utcNow, response, cancellationToken);
                 break;
 
             case Role.Admin:
@@ -56,7 +76,7 @@ public sealed class SidebarCounterService(
                 break;
 
             case Role.ContentAuthor:
-                await PopulateContentAuthorCountersAsync(actor.Id, response, cancellationToken);
+                await PopulateContentAuthorCountersAsync(userId, response, cancellationToken);
                 break;
 
             default:
@@ -235,27 +255,20 @@ public sealed class SidebarCounterService(
             Kind = SidebarCounterKind.ActionRequired,
         });
 
-        var linkedCohortProposalIds = await unitOfWork.StudyCohorts.Query()
+        // The proposal workflow is read-only; new teaching requests are invitations.
+        var pendingCohortInvitations = await unitOfWork.StudyCohortMentorInvitations.Query()
             .AsNoTracking()
-            .Where(c => c.MentorId == mentorId && c.SourceProposalId != null)
-            .Select(c => c.SourceProposalId!.Value)
-            .Distinct()
-            .ToListAsync(ct);
-
-        // Tổng số đề xuất cần Giáo viên xử lý: Cần bổ sung hoặc Đã duyệt nhưng chưa mở tuyển sinh.
-        var proposalsActionRequired = await unitOfWork.MentorTeachingProposals.Query()
-            .AsNoTracking()
-            .CountAsync(p => p.MentorId == mentorId
-                && !p.IsHiddenFromMentorHistory
-                && (p.Status == MentorTeachingProposalStatus.ChangesRequested
-                    || (p.Status == MentorTeachingProposalStatus.Approved
-                        && !linkedCohortProposalIds.Contains(p.Id))),
-                ct);
+            .CountAsync(x => x.MentorId == mentorId && x.Status == StudyCohortMentorInvitation.Pending, ct);
 
         response.Counters.Add(new SidebarCounterItemDto
         {
             Key = "mentor.proposals_action_required",
-            Count = Math.Max(0, proposalsActionRequired),
+            Count = 0,
+            Kind = SidebarCounterKind.ActionRequired,
+        });
+        response.Counters.Add(new SidebarCounterItemDto
+        {
+            Key = "mentor.cohort_invitations_pending", Count = pendingCohortInvitations,
             Kind = SidebarCounterKind.ActionRequired,
         });
 
@@ -324,9 +337,7 @@ public sealed class SidebarCounterService(
             Kind = SidebarCounterKind.ActionRequired,
         });
 
-        var pendingProposals = await unitOfWork.MentorTeachingProposals.Query()
-            .AsNoTracking()
-            .CountAsync(p => p.Status == MentorTeachingProposalStatus.PendingReview, ct);
+        var pendingProposals = 0;
 
         // Exclude slots owned by a proposal so 1 proposal with multiple sessions is never counted multiple times.
         var pendingStandaloneSlots = await unitOfWork.MentorAvailabilities.Query()
@@ -335,7 +346,8 @@ public sealed class SidebarCounterService(
                 && x.TeachingProposalId == null
                 && !x.IsApproved
                 && x.RejectedAt == null
-                && x.StartTime > utcNow,
+                && x.StartTime > utcNow
+                && !unitOfWork.StudyCohorts.Query().Any(c => c.Sessions.Any(s => s.AvailabilityId == x.Id)),
                 ct);
 
         response.Counters.Add(new SidebarCounterItemDto
@@ -348,6 +360,14 @@ public sealed class SidebarCounterService(
                 ["pendingProposals"] = pendingProposals,
                 ["pendingStandaloneSlots"] = pendingStandaloneSlots,
             },
+        });
+        var mentorChangeRequests = await unitOfWork.StudyCohortMentorInvitations.Query().AsNoTracking()
+            .CountAsync(x => x.Status == StudyCohortMentorInvitation.ChangeRequested
+                || (x.Status == StudyCohortMentorInvitation.Declined && x.Cohort.Status == "Draft"), ct);
+        response.Counters.Add(new SidebarCounterItemDto
+        {
+            Key = "admin.cohort_mentor_changes", Count = mentorChangeRequests,
+            Kind = SidebarCounterKind.ActionRequired,
         });
 
         var pendingCohortScheduleRequests = await unitOfWork.CohortScheduleRequests.Query()

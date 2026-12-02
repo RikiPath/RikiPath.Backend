@@ -427,7 +427,7 @@ namespace RikiPath.Application.Services
                     foreach (var answer in request.Answers)
                         ApplyPlacementSelection(questionsById[answer.QuestionId], answer);
 
-                    var answerRows = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attemptId, transactionCancellationToken);
+                    var answerRows = await LoadAttemptAnswerRowsAsync(attemptId, transactionCancellationToken);
                     var answersByQuestionId = answerRows.ToDictionary(a => a.MockQuestionId);
                     foreach (var answer in request.Answers)
                     {
@@ -1329,7 +1329,7 @@ namespace RikiPath.Application.Services
                     ? question.OrderingResponse is { } sequence && sequence.SequenceEqual(answerKey)
                     : question.CorrectOptionId.HasValue && question.SelectedOptionId == question.CorrectOptionId;
 
-            var existingAnswerRows = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(
+            var existingAnswerRows = await LoadAttemptAnswerRowsAsync(
                 attempt.Id,
                 cancellationToken);
             if (existingAnswerRows.Count > 0)
@@ -2169,7 +2169,7 @@ namespace RikiPath.Application.Services
                 ? Math.Max(0, (int)(submittedUtc.Value - startedUtc).TotalSeconds)
                 : 0;
 
-            var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attempt.Id, cancellationToken);
+            var answers = await LoadAttemptAnswersForLegacyRecoveryAsync(attempt.Id, cancellationToken);
             var answersByQuestionId = answers.ToDictionary(a => a.MockQuestionId);
 
             // Tier 1: Frozen snapshot questions exist (without CompletedResult)
@@ -2229,7 +2229,23 @@ namespace RikiPath.Application.Services
             }
 
             // Tier 2: Reconstruct strictly from persisted MockTestSectionResults & MockTestAnswers
-            var persistedSections = await unitOfWork.MockTestSectionResults.GetByAttemptIdAsync(attempt.Id, cancellationToken);
+            var persistedSections = await unitOfWork.MockTestSectionResults.Query()
+                .Where(result => !result.IsDeleted && result.MockTestAttemptId == attempt.Id)
+                .OrderBy(result => result.MockTestSection.SortOrder)
+                .Select(result => new
+                {
+                    result.MockTestSectionId,
+                    result.CorrectCount,
+                    result.TotalCount,
+                    result.ScorePercent,
+                    SectionTitle = result.MockTestSection.Title,
+                    SectionSortOrder = result.MockTestSection.SortOrder,
+                    LanguageSkillName = result.MockTestSection.LanguageSkill.Name,
+                    LanguageSkillCode = result.MockTestSection.LanguageSkill.Code,
+                    CertificateLevelId = result.MockTestSection.MockTest.CertificateLevelId,
+                    CertificateLevelCode = result.MockTestSection.MockTest.CertificateLevel.Code,
+                })
+                .ToListAsync(cancellationToken);
             if (persistedSections.Count == 0 && answers.Count == 0)
             {
                 return null;
@@ -2254,23 +2270,22 @@ namespace RikiPath.Application.Services
 
             var sections = persistedSections.Count > 0
                 ? persistedSections
-                    .OrderBy(r => r.MockTestSection?.SortOrder ?? int.MaxValue)
+                    .OrderBy(r => r.SectionSortOrder)
                     .ThenBy(r => r.MockTestSectionId)
                     .Select(r =>
                     {
-                        var sec = r.MockTestSection;
-                        var lvlCode = NormalizeLevelCode(sec?.MockTest?.CertificateLevel?.Code);
-                        var lvlId = sec?.MockTest?.CertificateLevelId ?? 0;
-                        var skillName = sec?.LanguageSkill?.Name ?? string.Empty;
+                        var lvlCode = NormalizeLevelCode(r.CertificateLevelCode);
+                        var lvlId = r.CertificateLevelId;
+                        var skillName = r.LanguageSkillName ?? string.Empty;
                         var hasAudio = JlptSkillAssessmentPolicy.Classify(skillName) != JlptStudySkill.Listening
                             || !audioMissingSections.Contains(r.MockTestSectionId);
                         var pct = r.TotalCount > 0 ? Math.Round(r.CorrectCount * 100d / r.TotalCount, 2) : r.ScorePercent;
                         return new SectionResultItem
                         {
                             MockTestSectionId = r.MockTestSectionId,
-                            SectionTitle = sec?.Title ?? skillName,
+                            SectionTitle = r.SectionTitle ?? skillName,
                             LanguageSkillName = skillName,
-                            LanguageSkillCode = sec?.LanguageSkill?.Code,
+                            LanguageSkillCode = r.LanguageSkillCode,
                             JlptLevelId = lvlId,
                             JlptLevelName = IsSupportedLevel(lvlCode) ? lvlCode : string.Empty,
                             HasAudioEvidence = hasAudio,
@@ -2370,6 +2385,102 @@ namespace RikiPath.Application.Services
                 IsLegacyRecovered = true,
                 HasCompleteSkillData = sections.Count > 0,
             };
+        }
+
+        private async Task<List<MockTestAnswer>> LoadAttemptAnswerRowsAsync(
+            int attemptId,
+            CancellationToken cancellationToken)
+            => await unitOfWork.MockTestAnswers.Query()
+                .Where(answer => answer.MockTestAttemptId == attemptId)
+                .ToListAsync(cancellationToken);
+
+        /// <summary>
+        /// Rebuilds only the legacy recovery graph from explicit columns. The repository Include query
+        /// materializes shadow metadata columns that are absent in some deployed databases.
+        /// </summary>
+        private async Task<List<MockTestAnswer>> LoadAttemptAnswersForLegacyRecoveryAsync(
+            int attemptId,
+            CancellationToken cancellationToken)
+        {
+            var answers = await LoadAttemptAnswerRowsAsync(attemptId, cancellationToken);
+            if (answers.Count == 0)
+            {
+                return answers;
+            }
+
+            var questionIds = answers.Select(answer => answer.MockQuestionId).Distinct().ToArray();
+            var questionRows = await unitOfWork.MockQuestions.Query()
+                .Where(question => questionIds.Contains(question.Id))
+                .Select(question => new
+                {
+                    QuestionId = question.Id,
+                    question.AudioUrl,
+                    SectionId = question.MockTestSection == null ? (int?)null : question.MockTestSection.Id,
+                    SectionTitle = question.MockTestSection == null ? null : question.MockTestSection.Title,
+                    SectionSortOrder = question.MockTestSection == null ? (int?)null : question.MockTestSection.SortOrder,
+                    LanguageSkillId = question.MockTestSection == null ? (int?)null : question.MockTestSection.LanguageSkillId,
+                    LanguageSkillName = question.MockTestSection == null ? null : question.MockTestSection.LanguageSkill.Name,
+                    LanguageSkillCode = question.MockTestSection == null ? null : question.MockTestSection.LanguageSkill.Code,
+                    MockTestId = question.MockTestSection == null ? (int?)null : question.MockTestSection.MockTestId,
+                    CertificateLevelId = question.MockTestSection == null
+                        ? (int?)null
+                        : question.MockTestSection.MockTest.CertificateLevelId,
+                    CertificateLevelCode = question.MockTestSection == null
+                        ? null
+                        : question.MockTestSection.MockTest.CertificateLevel.Code,
+                })
+                .ToListAsync(cancellationToken);
+
+            var rowsByQuestionId = questionRows.ToDictionary(row => row.QuestionId);
+            foreach (var answer in answers)
+            {
+                if (!rowsByQuestionId.TryGetValue(answer.MockQuestionId, out var row))
+                {
+                    continue;
+                }
+
+                MockTestSection? section = null;
+                if (row.SectionId.HasValue)
+                {
+                    var levelId = row.CertificateLevelId ?? 0;
+                    var test = new MockTest
+                    {
+                        Id = row.MockTestId ?? 0,
+                        CertificateLevelId = levelId,
+                        CertificateLevel = new CertificateLevel
+                        {
+                            Id = levelId,
+                            Code = row.CertificateLevelCode ?? string.Empty,
+                        },
+                    };
+                    var skillId = row.LanguageSkillId ?? 0;
+                    section = new MockTestSection
+                    {
+                        Id = row.SectionId.Value,
+                        Title = row.SectionTitle ?? string.Empty,
+                        SortOrder = row.SectionSortOrder ?? 0,
+                        MockTestId = row.MockTestId ?? 0,
+                        MockTest = test,
+                        LanguageSkillId = skillId,
+                        LanguageSkill = new LanguageSkill
+                        {
+                            Id = skillId,
+                            Name = row.LanguageSkillName ?? string.Empty,
+                            Code = row.LanguageSkillCode ?? string.Empty,
+                        },
+                    };
+                }
+
+                answer.MockQuestion = new MockQuestion
+                {
+                    Id = row.QuestionId,
+                    AudioUrl = row.AudioUrl,
+                    MockTestSectionId = row.SectionId,
+                    MockTestSection = section,
+                };
+            }
+
+            return answers;
         }
 
         private static (List<MockTestSectionResult> Entities, List<SectionResultItem> Responses, double OverallScore)

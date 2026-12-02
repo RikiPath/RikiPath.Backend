@@ -70,16 +70,19 @@ namespace RikiPath.Application.Services
                 if (guard.Resume is not null) return guard.Resume;
                 if (guard.Failure is not null) return guard.Failure;
 
-                var level = course.Cohort.Plan?.CertificateLevel ?? course.CertificateLevel;
-                var scopeCode = NormalizeLevelCode(level?.Code);
+                var allLevelsRaw = (await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken))
+                    .Where(l => !l.IsDeleted && l.Id > 0 && !string.IsNullOrWhiteSpace(l.Code))
+                    .ToList();
+
+                var scopeCode = NormalizeLevelCode(!string.IsNullOrWhiteSpace(course.Cohort.Level)
+                    ? course.Cohort.Level
+                    : course.CertificateLevel?.Code);
+                var level = allLevelsRaw.FirstOrDefault(l => NormalizeLevelCode(l.Code) == scopeCode)
+                    ?? course.CertificateLevel;
                 if (level is null || !JlptCurriculum.IsSupportedStudyLevel(scopeCode))
                     return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
                         "Cấp độ của lớp học chưa được hỗ trợ đánh giá cuối khóa.",
                         HttpStatusCode.Conflict, errorCode: ErrorCourseFinalLevelUnsupported, retryable: false);
-
-                var allLevelsRaw = (await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken))
-                    .Where(l => !l.IsDeleted && l.Id > 0 && !string.IsNullOrWhiteSpace(l.Code))
-                    .ToList();
 
                 // Prefer questions the learner has not answered in any earlier assessment (incl. the pre-course baseline).
                 var seenQuestionIds = (await LoadUserPlacementAttemptsAsync(userId, cancellationToken))
@@ -200,7 +203,9 @@ namespace RikiPath.Application.Services
         private CourseFinalAssessmentStatusResponse BuildCourseFinalStatus(
             StudyCourse course, CourseCompetencyPolicy.FinalAttemptState state)
         {
-            var levelCode = NormalizeLevelCode(course.Cohort?.Plan?.CertificateLevel?.Code ?? course.CertificateLevel?.Code);
+            var levelCode = NormalizeLevelCode(!string.IsNullOrWhiteSpace(course.Cohort?.Level)
+                ? course.Cohort!.Level
+                : course.CertificateLevel?.Code);
             var comparisonLevel = string.IsNullOrWhiteSpace(levelCode) ? null : PlacementAssessmentModePolicy.ComparisonLevel(levelCode);
             var canStart = state.Availability is CourseFinalAvailability.Available or CourseFinalAvailability.InProgress
                 && (state.Availability == CourseFinalAvailability.InProgress
@@ -236,7 +241,7 @@ namespace RikiPath.Application.Services
         private async Task<StudyCourse?> LoadCourseForFinalAsync(int enrollmentId, CancellationToken cancellationToken)
             => await unitOfWork.StudyCourses.Query().AsNoTracking()
                 .Include(c => c.CertificateLevel)
-                .Include(c => c.Cohort).ThenInclude(c => c!.Plan).ThenInclude(p => p.CertificateLevel)
+                .Include(c => c.Cohort)
                 .FirstOrDefaultAsync(c => c.Id == enrollmentId, cancellationToken);
 
         private async Task<List<MockTestAttempt>> LoadCourseFinalAttemptsAsync(int userId, CancellationToken cancellationToken)

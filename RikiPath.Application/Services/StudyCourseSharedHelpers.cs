@@ -46,7 +46,6 @@ public sealed partial class StudyCourseService
     }
 
     private IQueryable<StudyCohort> CohortWithSchedulingDetails => uow.StudyCohorts.Query()
-        .Include(x => x.Plan).ThenInclude(x => x.CertificateLevel)
         .Include(x => x.Mentor)
         .Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
         .Include(x => x.Enrollments).AsSplitQuery();

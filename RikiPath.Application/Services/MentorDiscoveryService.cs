@@ -303,15 +303,13 @@ public sealed class MentorDiscoveryService(
 
         var now = DateTime.UtcNow;
         var rows = await unitOfWork.StudyCohorts.Query().AsNoTracking()
-            .Include(x => x.Plan).ThenInclude(x => x.CertificateLevel)
             .Include(x => x.GroupPolicy)
             .Include(x => x.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
             .Include(x => x.Enrollments)
             .AsSplitQuery()
             .Where(x => mentorIds.Contains(x.MentorId)
                 && x.Status == "Published"
-                && x.StartsAt > now
-                && x.Plan.IsPublished)
+                && x.StartsAt > now)
             .ToListAsync(ct);
 
         foreach (var group in rows.GroupBy(c => c.MentorId))
@@ -360,7 +358,7 @@ public sealed class MentorDiscoveryService(
                 totalRecruiting++;
                 if (isOpenForEnroll) openRecruiting++;
 
-                var levelCode = cohort.Plan?.CertificateLevel?.Code?.Trim().ToUpperInvariant();
+                var levelCode = cohort.Level.Trim().ToUpperInvariant();
                 var levelOk = string.IsNullOrEmpty(normalizedTeachingLevel)
                     || string.Equals(levelCode, normalizedTeachingLevel, StringComparison.OrdinalIgnoreCase);
                 if (levelOk && !string.IsNullOrEmpty(normalizedTeachingLevel))
@@ -480,7 +478,7 @@ public sealed class MentorDiscoveryService(
                 .Select(c => new
                 {
                     c.MentorId,
-                    LevelCode = c.Plan != null && c.Plan.CertificateLevel != null ? c.Plan.CertificateLevel.Code : null,
+                    LevelCode = c.Level,
                 })
                 .Distinct()
                 .ToListAsync(ct);

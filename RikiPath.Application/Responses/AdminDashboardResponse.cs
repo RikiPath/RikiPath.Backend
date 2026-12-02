@@ -40,6 +40,8 @@ public sealed class AdminDashboardResponse
     public int PendingContent { get; init; }
     public int PendingMentorSchedules { get; init; }
     public int PendingTeachingProposals { get; init; }
+    public int PendingCohortMentorInvitations { get; init; }
+    public int CohortMentorChangeRequests { get; init; }
     public int PendingVerifications { get; init; }
     public int PendingSlotCancelRequests { get; init; }
     public int PendingSlotChangeRequests { get; init; }
