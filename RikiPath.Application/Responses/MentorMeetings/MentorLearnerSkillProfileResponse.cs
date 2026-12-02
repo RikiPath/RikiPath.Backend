@@ -106,7 +106,9 @@ public sealed record InClassAssessmentEventResponse(
     double? ScorePercent,
     bool? Passed,
     List<string> Skills,
-    string? MentorFeedback);
+    string? MentorFeedback,
+    string Status = "NotSubmitted",
+    double? Score10 = null);
 
 public sealed record InClassCompetencyResponse(
     bool HasClassStarted,
@@ -124,7 +126,43 @@ public sealed record InClassCompetencyResponse(
     int ScoredAssessmentCount = 0,
     List<string>? Strengths = null,
     List<string>? FocusAreas = null,
-    List<CompetencyTrendPointResponse>? TrendPoints = null);
+    List<CompetencyTrendPointResponse>? TrendPoints = null,
+    double? AverageHomeworkScore10 = null,
+    List<HomeworkScorePointResponse>? HomeworkScoreTimeline = null,
+    InClassQuizSummaryResponse? Quizzes = null);
+
+public sealed record QuizSkillPointResponse(string SkillCode, int CorrectCount, int TotalCount, double ScorePercent);
+
+/// <summary>One completed in-class quiz (0–100%), with results only for the skills it actually tested.</summary>
+public sealed record InClassQuizResultResponse(
+    int QuizId,
+    int AssignmentId,
+    string Title,
+    DateTime CompletedAtUtc,
+    double ScorePercent,
+    int CorrectCount,
+    int TotalCount,
+    string StructureKey,
+    List<QuizSkillPointResponse> Skills);
+
+/// <summary>First vs latest result of one skill across comparable quizzes (same level and structure).</summary>
+public sealed record QuizSkillChangeResponse(
+    string SkillCode,
+    double FirstScorePercent,
+    double LatestScorePercent,
+    double? DeltaPercent,
+    int FirstQuizId,
+    int LatestQuizId);
+
+/// <summary>Quiz statistics kept apart from homework (0–10) and from the end-of-course assessment.</summary>
+public sealed record InClassQuizSummaryResponse(
+    int AssignedCount,
+    int CompletedCount,
+    double? AverageScorePercent,
+    List<InClassQuizResultResponse> Results,
+    List<QuizSkillChangeResponse> SkillChanges,
+    bool IsComparable,
+    string? ComparableStructureKey);
 
 public sealed record SkillComparisonItemResponse(
     string SkillCode,
@@ -132,7 +170,11 @@ public sealed record SkillComparisonItemResponse(
     double BaselineScorePercent,
     double CurrentScorePercent,
     double DeltaPercent,
-    string Status);
+    string Status,
+    int BaselineCorrectCount = 0,
+    int BaselineTotalCount = 0,
+    int CurrentCorrectCount = 0,
+    int CurrentTotalCount = 0);
 
 public sealed record CompetencyComparisonResponse(
     bool IsComparable,
@@ -153,7 +195,17 @@ public sealed record CompetencyComparisonResponse(
     double? MostImprovedDeltaPercent = null,
     string? PriorityFocusSkill = null,
     List<string>? CurrentStrengths = null,
-    List<string>? NextRecommendations = null);
+    List<string>? NextRecommendations = null,
+    string? ReasonCode = null,
+    string? ComparedLevelScope = null,
+    int? BaselineCorrectCount = null,
+    int? BaselineTotalCount = null,
+    int? CurrentCorrectCount = null,
+    int? CurrentTotalCount = null,
+    List<string>? DeclinedSkills = null,
+    List<string>? UnchangedSkills = null,
+    string? LowestCurrentSkill = null,
+    double? LowestCurrentScorePercent = null);
 
 public sealed record ParallelSelfStudySkillResponse(
     string SkillCode,
@@ -179,4 +231,51 @@ public sealed record MentorLearnerSkillProfileResponse(
     CompetencyComparisonResponse? Comparison = null,
     List<ParallelSelfStudySkillResponse>? ParallelSelfStudySkills = null,
     string? TargetJlptLevel = null,
-    DateTime? TargetExamDate = null);
+    DateTime? TargetExamDate = null,
+    CourseFinalAssessmentSummaryResponse? FinalAssessment = null,
+    PostCourseSupportResponse? PostCourseSupport = null,
+    string ViewerRole = "Mentor");
+
+/// <summary>Published homework score on the 0–10 display scale, in grading order (never includes unpublished drafts).</summary>
+public sealed record HomeworkScorePointResponse(
+    int AssignmentId,
+    string Title,
+    double Score10,
+    DateTime GradedAtUtc);
+
+public sealed record FinalSkillResultResponse(
+    string SkillCode,
+    string SkillLabel,
+    double ScorePercent,
+    int CorrectCount,
+    int TotalCount);
+
+/// <summary>End-of-course assessment state and official result for one class enrollment (same source for Mentor and Learner).</summary>
+public sealed record CourseFinalAssessmentSummaryResponse(
+    string Availability,
+    string? LevelCode,
+    int AttemptLimit,
+    int AttemptsUsed,
+    int? ActiveAttemptId,
+    int? PendingSubmissionAttemptId,
+    int? AttemptId,
+    DateTime? CompletedAtUtc,
+    double? OverallScorePercent,
+    int? CorrectCount,
+    int? TotalQuestions,
+    bool? Passed,
+    double PassThresholdPercent,
+    List<FinalSkillResultResponse> Skills);
+
+/// <summary>Data for the post-course reinforcement policy: raw homework ratio vs class threshold and official final result.</summary>
+public sealed record PostCourseSupportResponse(
+    int AssignedHomeworkCount,
+    int SubmittedHomeworkCount,
+    int NotSubmittedHomeworkCount,
+    double? SubmittedHomeworkPercent,
+    decimal HomeworkThresholdPercent,
+    string HomeworkThresholdComparison,
+    bool MeetsHomeworkThreshold,
+    bool FinalAssessmentCompleted,
+    bool? FinalAssessmentPassed,
+    bool NeedsReinforcementPlan);

@@ -344,7 +344,7 @@ public class MentorOutboxDispatcherService : BackgroundService
 
                     case "CohortLearningNotification":
                     {
-                        // Chuyển lớp / thay cố vấn chính: payload liệt kê sẵn người nhận; gửi sau commit, lỗi sẽ được thử lại.
+                        // Outbox payloads can list recipients explicitly; dispatch after commit and retry failures.
                         foreach (var item in root.GetProperty("Notifications").EnumerateArray())
                         {
                             var linkUrl = item.TryGetProperty("LinkUrl", out var link) && link.ValueKind == JsonValueKind.String ? link.GetString() : null;

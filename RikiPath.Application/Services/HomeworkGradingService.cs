@@ -171,6 +171,8 @@ public sealed partial class HomeworkService
             .SingleOrDefaultAsync(a => a.Id == id, ct);
         if (assignment?.Submission is not { IsDeleted: false } submission)
             return ApiResponse<HomeworkAiGradeDraft>.NotFound("Chưa tìm thấy bài nộp của học viên.");
+        if (await ClassRecordLock.IsCompletedAsync(unit, assignment.CohortId, ct))
+            return ApiResponse<HomeworkAiGradeDraft>.Fail(ClassRecordLock.Message, HttpStatusCode.Conflict, ClassRecordLock.ErrorCode);
         if (grader is null)
             return await DraftUnavailableAsync(assignment, "Tính năng chấm bài AI chưa sẵn sàng. Giáo viên có thể chấm trực tiếp.", HttpStatusCode.ServiceUnavailable, ct);
 
@@ -417,6 +419,11 @@ public sealed partial class HomeworkService
         {
             await unit.UserAccounts.GetByIdForUpdateAsync(learnerId.Value, token);
             var assignment = await query.AsTracking().Include(a => a.Submission).ThenInclude(s => s!.GradingResult).SingleOrDefaultAsync(token);
+            if (assignment is not null && await ClassRecordLock.IsCompletedUnderLockAsync(unit, assignment.CohortId, token))
+            {
+                response = ApiResponse<HomeworkGrade>.Fail(ClassRecordLock.Message, HttpStatusCode.Conflict, ClassRecordLock.ErrorCode);
+                return;
+            }
             if (assignment?.Submission is not { IsDeleted: false } submission) return;
             if (submission.Id != request.SubmissionId)
             {
@@ -457,7 +464,8 @@ public sealed partial class HomeworkService
             assignment.MentorScore = score;
             assignment.MentorFeedback = feedback;
             assignment.Passed = passed ?? assignment.Passed;
-            assignment.PublishedFeedbackAtUtc = grade.GradedAt;
+            // First publication time (KPI response SLA); later edits only move GradingResult.GradedAt.
+            assignment.PublishedFeedbackAtUtc ??= grade.GradedAt;
             assignment.PublishedByMentorId = actor.Id;
             persistedNotification = await NotifyAsync(assignment.LearnerId, "Đã có kết quả bài tập", assignment.Title, assignment.CohortId, token,
                 assignmentId: assignment.Id);

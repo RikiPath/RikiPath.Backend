@@ -404,7 +404,9 @@ public sealed partial class StudyCourseService
                             CanEnd = isSlotMentor && isWorkspaceOpen && s.Status == "InProgress",
                             CanMarkAttendance = isSlotMentor && isWorkspaceOpen
                                 && s.Status == "InProgress",
+                            // A completed class locks its learning records: no supplementary attendance afterwards.
                             CanSupplementAttendance = isSlotMentor && isWorkspaceOpen
+                                && !string.Equals(statusNormalized, "Completed", StringComparison.OrdinalIgnoreCase)
                                 && s.Status == "Completed" && pendingAttendanceCount > 0,
                             PendingAttendanceCount = pendingAttendanceCount,
                             s.Number,

@@ -14,24 +14,29 @@ namespace RikiPath.Application.Services;
 // Buổi đã diễn ra/đang diễn ra giữ nguyên khung giờ và Mentor thực dạy; chỉ các buổi tương lai được chuyển.
 public sealed partial class StudyCourseService
 {
+    private IQueryable<StudyCohort> CohortForMentorReplacement => uow.StudyCohorts.Query()
+        .Include(x => x.Mentor)
+        .Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
+        .Include(x => x.Enrollments).AsSplitQuery();
+
     private sealed record ReplacementEvaluation(StudyCohort? Cohort, UserAccount? Mentor, MentorGroupPolicy Policy, int FromSessionNumber,
-        List<StudyCohortSession> Retained, List<StudyCohortSession> Affected, List<TransferCheck> Checks, List<object> Conflicts)
+        List<StudyCohortSession> Retained, List<StudyCohortSession> Affected, List<CohortOperationCheck> Checks, List<object> Conflicts)
     {
         public bool Eligible => Checks.All(c => c.Passed);
-        public TransferCheck? FirstFailure => Checks.FirstOrDefault(c => !c.Passed);
+        public CohortOperationCheck? FirstFailure => Checks.FirstOrDefault(c => !c.Passed);
     }
 
     private async Task<ReplacementEvaluation> EvaluateReplacementAsync(int cohortId, int mentorId, int? fromSessionNumber, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var policy = await CurrentPolicyAsync(ct);
-        var checks = new List<TransferCheck>();
+        var checks = new List<CohortOperationCheck>();
         var conflicts = new List<object>();
         void Check(string code, bool passed, string message, HttpStatusCode status = HttpStatusCode.UnprocessableEntity)
-            => checks.Add(new TransferCheck(code, passed, message, (int)status));
+            => checks.Add(new CohortOperationCheck(code, passed, message, (int)status));
 
         Check("REPLACEMENT_DISABLED_BY_POLICY", policy.MentorReplacementEnabled, "Chính sách hiện hành chưa cho phép thay Giáo viên phụ trách.");
-        var cohort = await CohortForTransfer.SingleOrDefaultAsync(x => x.Id == cohortId, ct);
+        var cohort = await CohortForMentorReplacement.SingleOrDefaultAsync(x => x.Id == cohortId, ct);
         Check("REPLACEMENT_COHORT_NOT_FOUND", cohort is not null, "Không tìm thấy lớp.", HttpStatusCode.NotFound);
         if (cohort is null) return new ReplacementEvaluation(null, null, policy, 0, [], [], checks, conflicts);
         Check("REPLACEMENT_COHORT_NOT_ACTIVE", cohort.Status is "Published" or "Draft", "Lớp đã đóng; không thể thay Giáo viên.", HttpStatusCode.Conflict);
@@ -135,21 +140,6 @@ public sealed partial class StudyCourseService
             Checks = e.Checks.Select(c => new { c.Code, c.Passed, c.Message }),
             History = history.Select(h => new { h.Id, h.PreviousMentorId, h.MentorId, h.EffectiveFromSessionNumber, h.EffectiveFromUtc, h.AffectedSessionCount, h.Reason, h.AssignedById, h.CreatedAtUtc })
         };
-    });
-
-    public Task<ApiResponse<object>> MentorAssignmentsAsync(int cohortId, CancellationToken ct) => Run(async () =>
-    {
-        var cohort = await uow.StudyCohorts.Query().AsNoTracking().SingleOrDefaultAsync(x => x.Id == cohortId, ct);
-        Rule(cohort is not null, "REPLACEMENT_COHORT_NOT_FOUND", "Không tìm thấy lớp.", HttpStatusCode.NotFound);
-        var rows = await uow.StudyCohortMentorAssignments.Query().AsNoTracking().Where(x => x.CohortId == cohortId).OrderBy(x => x.Id).ToListAsync(ct);
-        if (Actor.Role != Role.Admin && !(Actor.Role == Role.Mentor
-            && (cohort!.MentorId == Actor.Id || rows.Any(x => x.MentorId == Actor.Id || x.PreviousMentorId == Actor.Id))))
-            throw new UnauthorizedAccessException();
-        return rows.Select(h => new
-        {
-            h.Id, h.PreviousMentorId, h.MentorId, h.EffectiveFromSessionNumber, h.EffectiveFromUtc, h.AffectedSessionCount,
-            Reason = Actor.Role == Role.Admin ? h.Reason : null, h.AssignedById, h.PolicyVersionSnapshot, h.CreatedAtUtc
-        }).ToList();
     });
 
     private Task<ApiResponse<object>> CommitAcceptedMentorReplacementAsync(int invitationId, int cohortId,

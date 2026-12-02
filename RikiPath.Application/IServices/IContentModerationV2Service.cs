@@ -72,4 +72,7 @@ public interface IContentModerationV2Service
 
     Task<ApiResponse> UnpublishAsync(
         UnpublishContentRequest request, int adminUserId, CancellationToken ct);
+
+    Task<ApiResponse> RepublishAsync(
+        UnpublishContentRequest request, int adminUserId, string adminName, CancellationToken ct);
 }

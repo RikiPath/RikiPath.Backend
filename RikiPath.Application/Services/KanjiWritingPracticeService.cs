@@ -33,7 +33,7 @@ namespace RikiPath.Application.Services
                 foreach (var item in dueItems)
                 {
                     var kanji = await unitOfWork.Kanjis.GetByIdAsync(item.KanjiId!.Value, cancellationToken);
-                    if (kanji is not null)
+                    if (kanji is not null && !kanji.IsDeleted && kanji.Status == ContentStatus.Published)
                         result.Add(MapToQueueItem(kanji, isNew: false));
                 }
 
@@ -54,7 +54,8 @@ namespace RikiPath.Application.Services
                             .ToHashSet();
 
                         var candidates = (await unitOfWork.Kanjis.FindAsync(
-                            k => k.ContentLevelMappings != null &&
+                            k => !k.IsDeleted && k.Status == ContentStatus.Published &&
+                                 k.ContentLevelMappings != null &&
                                  k.ContentLevelMappings.Any(m => m.CertificateLevelId == targetLevelId.Value && !m.IsDeleted),
                             cancellationToken))
                             .Where(k => !existingKanjiIds.Contains(k.Id))
@@ -102,7 +103,8 @@ namespace RikiPath.Application.Services
                     return ApiResponse<List<KanjiWritingQueueItem>>.Success([]);
 
                 var kanjis = (await unitOfWork.Kanjis.FindAsync(
-                     k => k.ContentLevelMappings != null &&
+                     k => !k.IsDeleted && k.Status == ContentStatus.Published &&
+                          k.ContentLevelMappings != null &&
                           k.ContentLevelMappings.Any(m => m.CertificateLevelId == targetLevelId && !m.IsDeleted),
                      cancellationToken))
                      .OrderBy(k => k.Id)
