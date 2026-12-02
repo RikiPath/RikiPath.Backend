@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.Common;
 using RikiPath.Application.DTOs.ContentAuthoring;
+using RikiPath.Application.Helpers;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Responses;
 using RikiPath.Domain.Entities;
@@ -175,12 +176,50 @@ public sealed class ExamBuilderService(
             };
             await unitOfWork.ContentBankItems.AddAsync(bank, ct);
         }
+        if (request.ParentExamId is > 0)
+            bank.TargetEntityId = request.ParentExamId;
         request.Id = null;
         bank.PayloadJson = JsonSerializer.Serialize(request, JsonOpts);
         bank.Status = ContentApprovalStatus.Draft;
         await unitOfWork.SaveChangesAsync(ct);
         request.Id = -bank.Id;
         return ApiResponse<ExamBuilderDto>.Success(request);
+    }
+
+    public async Task<ApiResponse<ExamBuilderDto>> SaveAndSubmitAsync(ExamBuilderDto request, int actorUserId, CancellationToken ct)
+    {
+        if (actorUserId <= 0) return ApiResponse<ExamBuilderDto>.Unauthorized();
+        ApiResponse<ExamBuilderDto> result = ApiResponse<ExamBuilderDto>.Fail("Không thể gửi duyệt đề thi.");
+        ApiResponse<ExamBuilderDto>? failedSubmit = null;
+        try
+        {
+            await unitOfWork.ExecuteInTransactionAsync(async token =>
+            {
+                var saved = await SaveDraftAsync(request, actorUserId, token);
+                if (!saved.IsSuccess || saved.Result?.Id is not int draftId)
+                {
+                    failedSubmit = saved;
+                    throw new InvalidOperationException(saved.ErrorMessage ?? "Không thể lưu đề thi.");
+                }
+                var submitted = await SubmitExamInternalAsync(draftId, actorUserId, notify: false, token);
+                if (!submitted.IsSuccess)
+                {
+                    failedSubmit = submitted;
+                    throw new InvalidOperationException(submitted.ErrorMessage ?? "Đề thi chưa đủ điều kiện gửi duyệt.");
+                }
+                result = submitted;
+            }, ct);
+        }
+        catch (InvalidOperationException) when (failedSubmit is not null)
+        {
+            return failedSubmit;
+        }
+        if (result.IsSuccess && sidebarNotifier is not null)
+        {
+            await sidebarNotifier.NotifyAdminsAsync("exam_submitted", ct);
+            await sidebarNotifier.NotifyUsersAsync([actorUserId], "exam_submitted", ct);
+        }
+        return result;
     }
 
     public async Task<ApiResponse<ExamBuilderDto>> CreateNewVersionAsync(int sourceExamId, int actorUserId, CancellationToken ct)
@@ -233,10 +272,14 @@ public sealed class ExamBuilderService(
             allowed.Where(CanonicalQuestionValidator.SupportedJlptLevelCodes.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase)));
     }
 
-    public async Task<ApiResponse<ExamBuilderDto>> SubmitExamAsync(int examId, int actorUserId, CancellationToken ct)
+    public Task<ApiResponse<ExamBuilderDto>> SubmitExamAsync(int examId, int actorUserId, CancellationToken ct) =>
+        SubmitExamInternalAsync(examId, actorUserId, notify: true, ct);
+
+    private async Task<ApiResponse<ExamBuilderDto>> SubmitExamInternalAsync(
+        int examId, int actorUserId, bool notify, CancellationToken ct)
     {
         if (examId >= 0)
-            return ApiResponse<ExamBuilderDto>.Fail("Hãy tạo phiên bản nháp trong Content Bank trước khi gửi duyệt.");
+            return ApiResponse<ExamBuilderDto>.Fail("Hãy tạo đề mới hoặc đề xuất chỉnh sửa trước khi gửi duyệt.");
         var bank = await Drafts(actorUserId).FirstOrDefaultAsync(item => item.Id == -examId, ct);
         if (bank is null) return ApiResponse<ExamBuilderDto>.NotFound("Không tìm thấy bản nháp của bạn.");
         if (bank.Status == ContentApprovalStatus.PendingReview)
@@ -331,25 +374,78 @@ public sealed class ExamBuilderService(
             requireFullCoverage: bank.EntityType == ImportEntityType.MockTest);
         if (validationError is not null) return ApiResponse<ExamBuilderDto>.Fail(validationError);
         var now = DateTime.UtcNow;
-        var approval = new ContentApprovalRequest
+        var targetId = bank.TargetEntityId ?? draft.ParentExamId;
+        var rowKey = $"{draft.Title} / {level.Code}";
+        var actor = await unitOfWork.UserAccounts.Query().AsNoTracking()
+            .Where(u => u.Id == actorUserId)
+            .Select(u => new { u.FirstName, u.LastName })
+            .FirstOrDefaultAsync(ct);
+        var actorName = actor is null ? $"User #{actorUserId}" : UserNameHelper.FormatFullName(actor.FirstName, actor.LastName);
+
+        ContentApprovalRequest? existingApproval = null;
+        if (bank.LatestBatchId.HasValue)
         {
-            BatchId = Guid.NewGuid(), EntityType = bank.EntityType,
-            Action = bank.TargetEntityId.HasValue ? ImportRowAction.Modified : ImportRowAction.New,
-            TargetEntityId = bank.TargetEntityId,
-            RowKey = $"{draft.Title} / {level.Code} (v{draft.Version})",
-            PayloadJson = payloadJson, SourceRowNumber = 1,
-            SourceFileName = "Exam Builder", Status = ContentApprovalStatus.PendingReview,
-            SubmittedByUserId = actorUserId, SubmittedAt = now,
-            SourceType = draft.SourceType, SourceReference = draft.SourceReference,
-            CertificateLevelId = level.Id,
-            AiProvenanceJson = draft.AiProvenance is null ? null : JsonSerializer.Serialize(draft.AiProvenance, JsonOpts),
-            ValidationSummaryJson = JsonSerializer.Serialize(validation.Result, JsonOpts)
-        };
-        await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
+            existingApproval = await unitOfWork.ContentApprovalRequests.Query()
+                .FirstOrDefaultAsync(r => !r.IsDeleted && r.BatchId == bank.LatestBatchId.Value &&
+                    r.SubmittedByUserId == actorUserId &&
+                    (r.EntityType == ImportEntityType.MockTest || r.EntityType == ImportEntityType.PracticeSet) &&
+                    (r.Status == ContentApprovalStatus.Draft ||
+                     r.Status == ContentApprovalStatus.Rejected ||
+                     r.Status == ContentApprovalStatus.ChangesRequested), ct);
+        }
+
+        if (existingApproval is not null)
+        {
+            ReviewHistoryHelper.EnsurePreviousDecisionRecorded(existingApproval);
+            var prev = existingApproval.Status;
+            existingApproval.EntityType = bank.EntityType;
+            existingApproval.Action = targetId.HasValue ? ImportRowAction.Modified : ImportRowAction.New;
+            existingApproval.TargetEntityId = targetId;
+            existingApproval.RowKey = rowKey;
+            existingApproval.PayloadJson = payloadJson;
+            existingApproval.Status = ContentApprovalStatus.PendingReview;
+            existingApproval.SubmittedAt = now;
+            existingApproval.ModifiedDate = now;
+            existingApproval.ReviewedAt = null;
+            existingApproval.ReviewedByName = null;
+            existingApproval.ReviewNote = null;
+            existingApproval.CertificateLevelId = level.Id;
+            existingApproval.SourceType = draft.SourceType;
+            existingApproval.SourceReference = draft.SourceReference;
+            existingApproval.AiProvenanceJson = draft.AiProvenance is null ? null : JsonSerializer.Serialize(draft.AiProvenance, JsonOpts);
+            existingApproval.ValidationSummaryJson = JsonSerializer.Serialize(validation.Result, JsonOpts);
+            ReviewHistoryHelper.Append(existingApproval, "Resubmitted", prev, ContentApprovalStatus.PendingReview, actorUserId, actorName, now);
+            bank.LatestBatchId = existingApproval.BatchId;
+        }
+        else
+        {
+            var approval = new ContentApprovalRequest
+            {
+                BatchId = Guid.NewGuid(), EntityType = bank.EntityType,
+                Action = targetId.HasValue ? ImportRowAction.Modified : ImportRowAction.New,
+                TargetEntityId = targetId,
+                RowKey = rowKey,
+                PayloadJson = payloadJson, SourceRowNumber = 1,
+                SourceFileName = "Exam Builder", Status = ContentApprovalStatus.PendingReview,
+                SubmittedByUserId = actorUserId, SubmittedAt = now,
+                SourceType = draft.SourceType, SourceReference = draft.SourceReference,
+                CertificateLevelId = level.Id,
+                AiProvenanceJson = draft.AiProvenance is null ? null : JsonSerializer.Serialize(draft.AiProvenance, JsonOpts),
+                ValidationSummaryJson = JsonSerializer.Serialize(validation.Result, JsonOpts)
+            };
+            ReviewHistoryHelper.Append(approval, "Submitted", ContentApprovalStatus.Draft, ContentApprovalStatus.PendingReview, actorUserId, actorName, now);
+            await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
+            bank.LatestBatchId = approval.BatchId;
+        }
+
+        bank.TargetEntityId = targetId;
         bank.Status = ContentApprovalStatus.PendingReview;
-        bank.LatestBatchId = approval.BatchId;
         await unitOfWork.SaveChangesAsync(ct);
-        if (sidebarNotifier is not null) await sidebarNotifier.NotifyAdminsAsync("exam_submitted", ct);
+        if (notify && sidebarNotifier is not null)
+        {
+            await sidebarNotifier.NotifyAdminsAsync("exam_submitted", ct);
+            await sidebarNotifier.NotifyUsersAsync([actorUserId], "exam_submitted", ct);
+        }
         draft.Id = examId;
         draft.PublishStatus = ContentStatus.PendingReview;
         return ApiResponse<ExamBuilderDto>.Success(draft);

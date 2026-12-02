@@ -411,7 +411,8 @@ public sealed partial class HomeworkService(
             StudyCourseId: item.StudyCourseId,
             CohortName: item.Cohort?.Name,
             Attachments: VisibleAttachments(item, user.Role),
-            LearnerAvatarUrl: item.Learner?.AvatarUrl), item, user.Role)).ToList();
+            LearnerAvatarUrl: item.Learner?.AvatarUrl,
+            ClassCompleted: item.Cohort?.Status == "Completed"), item, user.Role)).ToList();
     }
 
     public async Task<ApiResponse<LessonDetailResponse>> GetAssignedLessonAsync(int assignmentId, int lessonId, CancellationToken ct)
@@ -460,6 +461,11 @@ public sealed partial class HomeworkService(
                 .Include(item => item.Exercises).Include(item => item.HomeworkAssignmentLessons)
                 .SingleOrDefaultAsync(item => item.Id == assignmentId && item.LearnerId == userId && !item.IsDeleted, token);
             if (assignment is null) return;
+            if (await ClassRecordLock.IsCompletedUnderLockAsync(unit, assignment.CohortId, token))
+            {
+                response = ApiResponse<HomeworkSubmissionDetail>.Fail(ClassRecordLock.Message, HttpStatusCode.Conflict, ClassRecordLock.ErrorCode);
+                return;
+            }
             if (assignment.Status == "Graded" || assignment.PublishedFeedbackAtUtc.HasValue
                 || assignment.Submission?.GradingResult is { IsDeleted: false })
             {

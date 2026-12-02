@@ -353,6 +353,97 @@ namespace RikiPath.Application.Services
             };
         }
 
+        public async Task<ApiResponse<PagedResult<LessonCardResponse>>> SearchLessonsAsync(
+            LessonSearchFilter filter, CancellationToken cancellationToken)
+        {
+            try
+            {
+                Normalize(filter);
+                var query = unitOfWork.Lessons.Query().AsNoTracking()
+                    .Include(l => l.CertificateLevel)
+                    .Include(l => l.LanguageSkill)
+                    .Include(l => l.Topic)
+                    .Include(l => l.LessonVocabularies)
+                    .Include(l => l.LessonKanjis)
+                    .Include(l => l.LessonGrammars)
+                    .Where(l => !l.IsDeleted && l.Status == Domain.Enums.ContentStatus.Published);
+
+                if (filter.JlptLevelId.HasValue)
+                    query = query.Where(l => l.CertificateLevelId == filter.JlptLevelId.Value);
+
+                if (!string.IsNullOrWhiteSpace(filter.Keyword))
+                {
+                    var term = filter.Keyword.Trim().ToLower();
+                    query = query.Where(l => l.Title.ToLower().Contains(term) ||
+                        (l.Description != null && l.Description.ToLower().Contains(term)));
+                }
+
+                var total = await query.CountAsync(cancellationToken);
+                var rows = await query
+                    .OrderBy(l => l.CertificateLevelId)
+                    .ThenBy(l => l.SortOrder)
+                    .ThenBy(l => l.Id)
+                    .Skip((filter.Page - 1) * filter.PageSize)
+                    .Take(filter.PageSize)
+                    .ToListAsync(cancellationToken);
+
+                return ApiResponse<PagedResult<LessonCardResponse>>.Success(new PagedResult<LessonCardResponse>
+                {
+                    Page = filter.Page,
+                    PageSize = filter.PageSize,
+                    TotalCount = total,
+                    Items = rows.Select(MapLesson).ToList(),
+                });
+            }
+            catch (Exception ex)
+            {
+                return ApiResponse<PagedResult<LessonCardResponse>>.Fail(
+                    "Không thể tải thư viện bài học.", HttpStatusCode.InternalServerError, errors: BuildDebugErrors(ex));
+            }
+        }
+
+        public async Task<ApiResponse<LessonCardResponse>> GetLessonDetailAsync(int id, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var lesson = await unitOfWork.Lessons.Query().AsNoTracking()
+                    .Include(l => l.CertificateLevel)
+                    .Include(l => l.LanguageSkill)
+                    .Include(l => l.Topic)
+                    .Include(l => l.LessonVocabularies)
+                    .Include(l => l.LessonKanjis)
+                    .Include(l => l.LessonGrammars)
+                    .FirstOrDefaultAsync(l => l.Id == id && !l.IsDeleted && l.Status == Domain.Enums.ContentStatus.Published, cancellationToken);
+
+                return lesson is null
+                    ? ApiResponse<LessonCardResponse>.NotFound("Không tìm thấy bài học đã duyệt.")
+                    : ApiResponse<LessonCardResponse>.Success(MapLesson(lesson));
+            }
+            catch (Exception ex)
+            {
+                return ApiResponse<LessonCardResponse>.Fail(
+                    "Không thể tải chi tiết bài học.", HttpStatusCode.InternalServerError, errors: BuildDebugErrors(ex));
+            }
+        }
+
+        private static LessonCardResponse MapLesson(Lesson lesson) => new()
+        {
+            Id = lesson.Id,
+            Title = lesson.Title,
+            Description = lesson.Description,
+            SortOrder = lesson.SortOrder,
+            EstimatedMinutes = lesson.EstimatedMinutes,
+            CertificateLevelId = lesson.CertificateLevelId,
+            JlptLevelName = lesson.CertificateLevel?.Code ?? string.Empty,
+            LanguageSkillId = lesson.LanguageSkillId,
+            SkillName = lesson.LanguageSkill?.Name ?? string.Empty,
+            TopicTitle = lesson.Topic?.Title,
+            LearningObjectives = lesson.LearningObjectives,
+            VocabularyCount = lesson.LessonVocabularies?.Count ?? 0,
+            KanjiCount = lesson.LessonKanjis?.Count ?? 0,
+            GrammarCount = lesson.LessonGrammars?.Count ?? 0,
+        };
+
         private static List<string> BuildDebugErrors(Exception ex)
         {
             var errors = new List<string> { $"{ex.GetType().Name}: {ex.Message}" };

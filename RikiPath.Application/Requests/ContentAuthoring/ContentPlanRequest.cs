@@ -67,6 +67,7 @@
 
     public class ConfirmContentPlanRequest
     {
+        public bool SubmitForReview { get; set; }
         public List<ConfirmPlanKanjiGroup> KanjiGroups { get; set; } = new();
         public List<ConfirmPlanVocabularyGroup> VocabularyGroups { get; set; } = new();
         public List<ConfirmPlanGrammarGroup> GrammarGroups { get; set; } = new();

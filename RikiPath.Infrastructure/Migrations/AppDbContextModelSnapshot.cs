@@ -844,6 +844,129 @@ namespace RikiPath.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.ClassQuiz", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CertificateLevelId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CohortId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("DueAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("MentorId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("PublishedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("QuestionCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("QuestionSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SkillCodes")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("StructureKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("TimeLimitMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CertificateLevelId");
+
+                    b.HasIndex("MentorId");
+
+                    b.HasIndex("CohortId", "IsDeleted", "DueAtUtc");
+
+                    b.ToTable("ClassQuizzes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ClassQuiz_QuestionCount", "\"QuestionCount\" BETWEEN 1 AND 200");
+
+                            t.HasCheckConstraint("CK_ClassQuiz_Status", "\"Status\" IN ('Published','Cancelled')");
+
+                            t.HasCheckConstraint("CK_ClassQuiz_TimeLimit", "\"TimeLimitMinutes\" BETWEEN 1 AND 240");
+                        });
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.ClassQuizAssignment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AssignedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("AttemptId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("EnrollmentId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LearnerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("QuizId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId")
+                        .IsUnique()
+                        .HasFilter("\"AttemptId\" IS NOT NULL");
+
+                    b.HasIndex("EnrollmentId");
+
+                    b.HasIndex("LearnerId", "EnrollmentId");
+
+                    b.HasIndex("QuizId", "LearnerId")
+                        .IsUnique();
+
+                    b.ToTable("ClassQuizAssignments", (string)null);
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.CohortComplaint", b =>
                 {
                     b.Property<int>("Id")
@@ -6637,6 +6760,12 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("PlacementAttemptLimit")
                         .HasColumnType("integer");
 
+                    b.Property<decimal>("RemediationAttendanceThresholdPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasDefaultValue(90m);
+
                     b.Property<decimal>("RemediationCompletionThresholdPercent")
                         .HasPrecision(5, 2)
                         .HasColumnType("numeric(5,2)");
@@ -6657,6 +6786,11 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Property<int>("RestMinutes")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("RetakeSupportEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
 
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
@@ -6731,6 +6865,8 @@ namespace RikiPath.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_MentorGroupPolicy_Remediation", "\"RemediationCompletionThresholdPercent\" > 0 AND \"RemediationCompletionThresholdPercent\" <= 100");
 
+                            t.HasCheckConstraint("CK_MentorGroupPolicy_RemediationAttendance", "\"RemediationAttendanceThresholdPercent\" > 0 AND \"RemediationAttendanceThresholdPercent\" <= 100");
+
                             t.HasCheckConstraint("CK_MentorGroupPolicy_ReplacementLead", "\"MentorReplacementLeadHours\" BETWEEN 0 AND 720");
 
                             t.HasCheckConstraint("CK_MentorGroupPolicy_State", "\"Revision\" > 0 AND NOT (\"IsActive\" AND (\"IsArchivedRevision\" OR \"IsDeleted\"))");
@@ -6761,12 +6897,14 @@ namespace RikiPath.Infrastructure.Migrations
                             MinimumPreparationDays = 1,
                             MinimumPublishedEnrollmentDays = 7,
                             PlacementAttemptLimit = 2,
+                            RemediationAttendanceThresholdPercent = 90m,
                             RemediationCompletionThresholdPercent = 90m,
                             RemediationThresholdComparison = ">",
                             RequireAdminRemediationReview = true,
                             RequireOfficialExamEvidence = true,
                             ReschedulingLeadHours = 24,
                             RestMinutes = 15,
+                            RetakeSupportEnabled = true,
                             Revision = 1,
                             SessionMinutes = 90,
                             TransferAllowedAfterSourceStart = false,
@@ -6817,6 +6955,117 @@ namespace RikiPath.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_MentorHourlyRate_Positive", "\"AmountPerHour\" > 0");
 
                             t.HasCheckConstraint("CK_MentorHourlyRate_Range", "\"EffectiveUntilUtc\" IS NULL OR \"EffectiveUntilUtc\" > \"EffectiveFromUtc\"");
+                        });
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.MentorKpiPolicy", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("AverageRatingTarget")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("CreatedByAdminId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("DeletedByAdminId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("EffectiveFromMonth")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("GradingCompletionTargetPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<int>("HomeworkMinimumCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HomeworkPerSessionCount")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("MinimumPresencePercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<decimal>("OnTimeResponseTargetPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<decimal>("PositiveReviewTargetPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<int>("ResponseSlaHours")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("TeachingCompletionTargetPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByAdminId");
+
+                    b.HasIndex("EffectiveFromMonth")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = FALSE");
+
+                    b.HasIndex("Version")
+                        .IsUnique();
+
+                    b.ToTable("MentorKpiPolicies", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MentorKpiPolicy_Homework", "\"HomeworkMinimumCount\" >= 0 AND \"HomeworkPerSessionCount\" > 0");
+
+                            t.HasCheckConstraint("CK_MentorKpiPolicy_Month", "EXTRACT(DAY FROM \"EffectiveFromMonth\") = 1");
+
+                            t.HasCheckConstraint("CK_MentorKpiPolicy_Percents", "\"MinimumPresencePercent\" > 0 AND \"MinimumPresencePercent\" <= 100 AND \"TeachingCompletionTargetPercent\" > 0 AND \"TeachingCompletionTargetPercent\" <= 100 AND \"GradingCompletionTargetPercent\" > 0 AND \"GradingCompletionTargetPercent\" <= 100 AND \"OnTimeResponseTargetPercent\" > 0 AND \"OnTimeResponseTargetPercent\" <= 100 AND \"PositiveReviewTargetPercent\" > 0 AND \"PositiveReviewTargetPercent\" <= 100");
+
+                            t.HasCheckConstraint("CK_MentorKpiPolicy_Rating", "\"AverageRatingTarget\" >= 1 AND \"AverageRatingTarget\" <= 5");
+
+                            t.HasCheckConstraint("CK_MentorKpiPolicy_Sla", "\"ResponseSlaHours\" > 0");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AverageRatingTarget = 4m,
+                            CreatedAtUtc = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            EffectiveFromMonth = new DateOnly(2026, 1, 1),
+                            GradingCompletionTargetPercent = 90m,
+                            HomeworkMinimumCount = 1,
+                            HomeworkPerSessionCount = 2,
+                            IsDeleted = false,
+                            MinimumPresencePercent = 80m,
+                            Note = "Phiên bản khởi tạo",
+                            OnTimeResponseTargetPercent = 90m,
+                            PositiveReviewTargetPercent = 80m,
+                            ResponseSlaHours = 24,
+                            TeachingCompletionTargetPercent = 90m,
+                            Version = 1
                         });
                 });
 
@@ -7774,6 +8023,65 @@ namespace RikiPath.Infrastructure.Migrations
                     b.ToTable("MentorTeachingQualifications", t =>
                         {
                             t.HasCheckConstraint("CK_MentorTeachingQualification_Revoked", "\"RevokedAtUtc\" IS NULL OR \"RevokedAtUtc\" >= \"VerifiedAtUtc\"");
+                        });
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.MentorTimesheetAdjustment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AdminId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CohortSessionId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Evidence")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("MentorId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("NewConfirmedMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("NewStatus")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("PreviousConfirmedMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PreviousStatus")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MentorId");
+
+                    b.HasIndex("CohortSessionId", "CreatedAtUtc");
+
+                    b.ToTable("MentorTimesheetAdjustments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_MentorTimesheetAdjustment_Minutes", "\"NewConfirmedMinutes\" >= 0 AND \"PreviousConfirmedMinutes\" >= 0");
+
+                            t.HasCheckConstraint("CK_MentorTimesheetAdjustment_Status", "\"NewStatus\" IN ('Taught', 'Absent')");
                         });
                 });
 
@@ -11677,6 +11985,67 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("CertificateLevel");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.ClassQuiz", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
+                        .WithMany()
+                        .HasForeignKey("CertificateLevelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.StudyCohort", "Cohort")
+                        .WithMany()
+                        .HasForeignKey("CohortId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "Mentor")
+                        .WithMany()
+                        .HasForeignKey("MentorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CertificateLevel");
+
+                    b.Navigation("Cohort");
+
+                    b.Navigation("Mentor");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.ClassQuizAssignment", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.MockTestAttempt", "Attempt")
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RikiPath.Domain.Entities.StudyCourse", "Enrollment")
+                        .WithMany()
+                        .HasForeignKey("EnrollmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "Learner")
+                        .WithMany()
+                        .HasForeignKey("LearnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.ClassQuiz", "Quiz")
+                        .WithMany("Assignments")
+                        .HasForeignKey("QuizId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Attempt");
+
+                    b.Navigation("Enrollment");
+
+                    b.Navigation("Learner");
+
+                    b.Navigation("Quiz");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.CohortComplaint", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.StudyCohort", "Cohort")
@@ -12964,6 +13333,16 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("MentorUser");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.MentorKpiPolicy", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "CreatedByAdmin")
+                        .WithMany()
+                        .HasForeignKey("CreatedByAdminId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CreatedByAdmin");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.MentorPayoutAttempt", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.UserAccount", "ConfirmedByAdmin")
@@ -13245,6 +13624,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("MentorUser");
 
                     b.Navigation("VerifiedByAdmin");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.MentorTimesheetAdjustment", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.StudyCohortSession", "CohortSession")
+                        .WithMany()
+                        .HasForeignKey("CohortSessionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CohortSession");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.MentorWeeklyAvailability", b =>
@@ -14057,6 +14447,11 @@ namespace RikiPath.Infrastructure.Migrations
             modelBuilder.Entity("RikiPath.Domain.Entities.CertificateType", b =>
                 {
                     b.Navigation("Levels");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.ClassQuiz", b =>
+                {
+                    b.Navigation("Assignments");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.CohortComplaint", b =>

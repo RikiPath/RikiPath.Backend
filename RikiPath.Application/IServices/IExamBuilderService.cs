@@ -86,6 +86,8 @@ public interface IExamBuilderService
 
     Task<ApiResponse<ExamBuilderDto>> SaveDraftAsync(ExamBuilderDto request, int actorUserId, CancellationToken ct);
 
+    Task<ApiResponse<ExamBuilderDto>> SaveAndSubmitAsync(ExamBuilderDto request, int actorUserId, CancellationToken ct);
+
     Task<ApiResponse<ExamBuilderDto>> CreateNewVersionAsync(int sourceExamId, int actorUserId, CancellationToken ct);
 
     Task<ApiResponse<ExamBlueprintValidationResponse>> ValidateExamAsync(int examId, CancellationToken ct);

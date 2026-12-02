@@ -113,6 +113,11 @@ public sealed class CanonicalPassageDto
 {
     public int? Id { get; set; }
     public int? MockTestSectionId { get; set; }
+    public int? MockTestId { get; set; }
+    public string? MockTestTitle { get; set; }
+    public string? MockTestExamKind { get; set; }
+    public string? SectionTitle { get; set; }
+    public int QuestionCount { get; set; }
     public Guid? PassageIdentity { get; set; }
     public string PassageCode { get; set; } = string.Empty;
     public int CertificateLevelId { get; set; }
@@ -142,6 +147,10 @@ public sealed class CanonicalQuestionDto
 {
     public int? Id { get; set; }
     public int? MockTestSectionId { get; set; }
+    public int? MockTestId { get; set; }
+    public string? MockTestTitle { get; set; }
+    public string? MockTestExamKind { get; set; }
+    public string? SectionTitle { get; set; }
     public Guid? QuestionIdentity { get; set; }
     public int Version { get; set; } = 1;
     public int? ParentQuestionId { get; set; }

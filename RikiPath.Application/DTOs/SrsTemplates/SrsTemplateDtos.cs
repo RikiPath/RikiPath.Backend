@@ -43,11 +43,13 @@ public sealed class SaveSrsCardTemplateRequest
     public int? VocabularyId { get; set; }
     public int? KanjiId { get; set; }
     public int? GrammarPatternId { get; set; }
+    public bool SubmitForReview { get; set; }
 }
 
 public sealed class ReviewSrsCardTemplateRequest
 {
     public bool Approve { get; set; }
+    public bool RequestChanges { get; set; }
 
     [MaxLength(1000)]
     public string? ReviewNote { get; set; }

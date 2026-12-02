@@ -13,6 +13,7 @@ public sealed class MentorGroupPolicyConfig : IEntityTypeConfiguration<MentorGro
             t.HasCheckConstraint("CK_MentorGroupPolicy_Capacity", "\"MaxLearners\" BETWEEN 1 AND 50");
             t.HasCheckConstraint("CK_MentorGroupPolicy_Positive", "\"Version\" > 0 AND \"SessionMinutes\" > 0 AND \"RestMinutes\" >= 0 AND \"MinimumPreparationDays\" >= 1 AND \"CancellationLeadHours\" >= 0 AND \"ReschedulingLeadHours\" >= 0 AND \"HomeworkDeadlineDays\" > 0 AND \"PlacementAttemptLimit\" > 0 AND \"KpiReportingPeriodDays\" > 0");
             t.HasCheckConstraint("CK_MentorGroupPolicy_Remediation", "\"RemediationCompletionThresholdPercent\" > 0 AND \"RemediationCompletionThresholdPercent\" <= 100");
+            t.HasCheckConstraint("CK_MentorGroupPolicy_RemediationAttendance", "\"RemediationAttendanceThresholdPercent\" > 0 AND \"RemediationAttendanceThresholdPercent\" <= 100");
             t.HasCheckConstraint("CK_MentorGroupPolicy_Evidence", "\"RequireOfficialExamEvidence\" AND \"RequireAdminRemediationReview\"");
             t.HasCheckConstraint("CK_MentorGroupPolicy_Comparison", "\"RemediationThresholdComparison\" IN ('>', '>=')");
             t.HasCheckConstraint("CK_MentorGroupPolicy_ReplacementLead", "\"MentorReplacementLeadHours\" BETWEEN 0 AND 720");
@@ -40,6 +41,9 @@ public sealed class MentorGroupPolicyConfig : IEntityTypeConfiguration<MentorGro
         b.Property(x => x.DeletedAtUtc).HasColumnType("timestamp with time zone");
         b.Property(x => x.RemediationThresholdComparison).HasMaxLength(2).IsRequired();
         b.Property(x => x.RemediationCompletionThresholdPercent).HasPrecision(5, 2);
+        b.Property(x => x.RemediationAttendanceThresholdPercent).HasPrecision(5, 2)
+            .HasDefaultValue(MentorGroupPolicy.DefaultRetakeAttendanceThresholdPercent);
+        b.Property(x => x.RetakeSupportEnabled).HasDefaultValue(true);
         b.Property(x => x.TuitionPerSessionN5).HasPrecision(18, 0);
         b.Property(x => x.TuitionPerSessionN4).HasPrecision(18, 0);
         b.Property(x => x.TuitionPerSessionN3).HasPrecision(18, 0);

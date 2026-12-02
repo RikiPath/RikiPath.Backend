@@ -29,11 +29,15 @@ public sealed class CreateMentorGroupPolicyRequest
     // Nhóm E — Đào tạo & đánh giá
     public int HomeworkDeadlineDays { get; init; } = 7;
     public int PlacementAttemptLimit { get; init; } = 2;
-    public decimal RemediationCompletionThresholdPercent { get; init; } = 90m;
-    public string RemediationThresholdComparison { get; init; } = ">";
+    public decimal RemediationCompletionThresholdPercent { get; init; } = RikiPath.Domain.Entities.MentorGroupPolicy.DefaultRetakeHomeworkThresholdPercent;
+    public string RemediationThresholdComparison { get; init; } = ">=";
     public bool RequireOfficialExamEvidence { get; init; } = true;
     public bool RequireAdminRemediationReview { get; init; } = true;
     public int KpiReportingPeriodDays { get; init; } = 30;
+
+    // Nhóm F — Hỗ trợ ôn lại JLPT
+    public bool RetakeSupportEnabled { get; init; } = true;
+    public decimal RemediationAttendanceThresholdPercent { get; init; } = RikiPath.Domain.Entities.MentorGroupPolicy.DefaultRetakeAttendanceThresholdPercent;
 
     // Học phí mỗi buổi theo cấp độ JLPT
     public decimal TuitionPerSessionN5 { get; init; } = 60_000m;
@@ -72,11 +76,15 @@ public sealed class UpdateMentorGroupPolicyRequest
     // Nhóm E — Đào tạo & đánh giá
     public int HomeworkDeadlineDays { get; init; } = 7;
     public int PlacementAttemptLimit { get; init; } = 2;
-    public decimal RemediationCompletionThresholdPercent { get; init; } = 90m;
-    public string RemediationThresholdComparison { get; init; } = ">";
+    public decimal RemediationCompletionThresholdPercent { get; init; } = RikiPath.Domain.Entities.MentorGroupPolicy.DefaultRetakeHomeworkThresholdPercent;
+    public string RemediationThresholdComparison { get; init; } = ">=";
     public bool RequireOfficialExamEvidence { get; init; } = true;
     public bool RequireAdminRemediationReview { get; init; } = true;
     public int KpiReportingPeriodDays { get; init; } = 30;
+
+    // Nhóm F — Hỗ trợ ôn lại JLPT (null = keep the current version's value)
+    public bool? RetakeSupportEnabled { get; init; }
+    public decimal? RemediationAttendanceThresholdPercent { get; init; }
 
     public decimal? TuitionPerSessionN5 { get; init; }
     public decimal? TuitionPerSessionN4 { get; init; }
@@ -117,4 +125,8 @@ public sealed class UpdateMentorGroupPolicySectionRequest
     public decimal? RemediationCompletionThresholdPercent { get; init; }
     public string? RemediationThresholdComparison { get; init; }
     public int? KpiReportingPeriodDays { get; init; }
+
+    // F. Hỗ trợ ôn lại JLPT (sectionKey: "retake") — also owns RemediationCompletionThresholdPercent.
+    public bool? RetakeSupportEnabled { get; init; }
+    public decimal? RemediationAttendanceThresholdPercent { get; init; }
 }

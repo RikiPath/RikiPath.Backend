@@ -218,6 +218,8 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
                 PlacementAttemptLimit = request.PlacementAttemptLimit,
                 RemediationCompletionThresholdPercent = request.RemediationCompletionThresholdPercent,
                 RemediationThresholdComparison = request.RemediationThresholdComparison,
+                RetakeSupportEnabled = request.RetakeSupportEnabled ?? target.RetakeSupportEnabled,
+                RemediationAttendanceThresholdPercent = request.RemediationAttendanceThresholdPercent ?? target.RemediationAttendanceThresholdPercent,
                 RequireOfficialExamEvidence = target.RequireOfficialExamEvidence,
                 RequireAdminRemediationReview = target.RequireAdminRemediationReview,
                 KpiReportingPeriodDays = request.KpiReportingPeriodDays,
@@ -240,8 +242,17 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
             return ApiResponse<MentorGroupPolicy>.Fail("Phiên bản chính sách không hợp lệ.", HttpStatusCode.BadRequest);
 
         var normalizedSection = (sectionKey ?? string.Empty).Trim().ToLowerInvariant();
-        if (normalizedSection is not ("structure" or "schedule" or "admission" or "coordination" or "training"))
+        if (normalizedSection is not ("structure" or "tuition" or "schedule" or "operations" or "admission" or "coordination" or "training" or "retake"))
             return ApiResponse<MentorGroupPolicy>.Fail("Nhóm cấu hình không hợp lệ.", HttpStatusCode.BadRequest);
+
+        // Card → fields: "tuition" and "operations" group the existing fields without new storage.
+        var structureSection = normalizedSection == "structure";
+        var tuitionSection = normalizedSection is "structure" or "tuition";
+        var scheduleSection = normalizedSection is "schedule" or "operations";
+        var coordinationSection = normalizedSection is "coordination" or "operations";
+        var admissionSection = normalizedSection == "admission";
+        var trainingSection = normalizedSection == "training";
+        var retakeSection = normalizedSection == "retake";
 
         return await SaveUpdatedPolicyAsync(
             policyId,
@@ -251,67 +262,71 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
             target => new CreateMentorGroupPolicyRequest
             {
                 ExpectedCurrentVersion = target.Version,
-                MaxLearners = normalizedSection == "structure"
+                MaxLearners = structureSection
                     ? (request.MaxLearners ?? target.MaxLearners)
                     : target.MaxLearners,
-                SessionMinutes = normalizedSection == "structure"
+                SessionMinutes = structureSection
                     ? (request.SessionMinutes ?? target.SessionMinutes)
                     : target.SessionMinutes,
-                TuitionPerSessionN5 = normalizedSection == "structure"
+                TuitionPerSessionN5 = tuitionSection
                     ? (request.TuitionPerSessionN5 ?? target.TuitionPerSessionN5)
                     : target.TuitionPerSessionN5,
-                TuitionPerSessionN4 = normalizedSection == "structure"
+                TuitionPerSessionN4 = tuitionSection
                     ? (request.TuitionPerSessionN4 ?? target.TuitionPerSessionN4)
                     : target.TuitionPerSessionN4,
-                TuitionPerSessionN3 = normalizedSection == "structure"
+                TuitionPerSessionN3 = tuitionSection
                     ? (request.TuitionPerSessionN3 ?? target.TuitionPerSessionN3)
                     : target.TuitionPerSessionN3,
-                TuitionPerSessionN2 = normalizedSection == "structure"
+                TuitionPerSessionN2 = tuitionSection
                     ? (request.TuitionPerSessionN2 ?? target.TuitionPerSessionN2)
                     : target.TuitionPerSessionN2,
-                RestMinutes = normalizedSection == "schedule"
+                RestMinutes = scheduleSection
                     ? (request.RestMinutes ?? target.RestMinutes)
                     : target.RestMinutes,
-                MinimumPreparationDays = normalizedSection == "schedule"
+                MinimumPreparationDays = scheduleSection
                     ? (request.MinimumPreparationDays ?? target.MinimumPreparationDays)
                     : target.MinimumPreparationDays,
-                MinimumPublishedEnrollmentDays = normalizedSection == "admission"
+                MinimumPublishedEnrollmentDays = admissionSection
                     ? (request.MinimumPublishedEnrollmentDays ?? target.MinimumPublishedEnrollmentDays)
                     : target.MinimumPublishedEnrollmentDays,
-                CheckoutHoldMinutes = normalizedSection == "admission"
+                CheckoutHoldMinutes = admissionSection
                     ? (request.CheckoutHoldMinutes ?? target.CheckoutHoldMinutes)
                     : target.CheckoutHoldMinutes,
-                CancellationLeadHours = normalizedSection == "coordination"
+                CancellationLeadHours = coordinationSection
                     ? (request.CancellationLeadHours ?? target.CancellationLeadHours)
                     : target.CancellationLeadHours,
-                ReschedulingLeadHours = normalizedSection == "coordination"
+                ReschedulingLeadHours = coordinationSection
                     ? (request.ReschedulingLeadHours ?? target.ReschedulingLeadHours)
                     : target.ReschedulingLeadHours,
-                MentorReplacementLeadHours = normalizedSection == "coordination"
+                MentorReplacementLeadHours = coordinationSection
                     ? (request.MentorReplacementLeadHours ?? target.MentorReplacementLeadHours)
                     : target.MentorReplacementLeadHours,
-                LearnerTransferEnabled = normalizedSection == "coordination"
+                LearnerTransferEnabled = coordinationSection
                     ? (request.LearnerTransferEnabled ?? target.LearnerTransferEnabled)
                     : target.LearnerTransferEnabled,
                 TransferAllowedAfterSourceStart = false,
-                MentorReplacementEnabled = normalizedSection == "coordination"
+                MentorReplacementEnabled = coordinationSection
                     ? (request.MentorReplacementEnabled ?? target.MentorReplacementEnabled)
                     : target.MentorReplacementEnabled,
-                HomeworkDeadlineDays = normalizedSection == "training"
+                HomeworkDeadlineDays = trainingSection
                     ? (request.HomeworkDeadlineDays ?? target.HomeworkDeadlineDays)
                     : target.HomeworkDeadlineDays,
-                PlacementAttemptLimit = normalizedSection == "training"
+                PlacementAttemptLimit = trainingSection
                     ? (request.PlacementAttemptLimit ?? target.PlacementAttemptLimit)
                     : target.PlacementAttemptLimit,
-                RemediationCompletionThresholdPercent = normalizedSection == "training"
+                RemediationCompletionThresholdPercent = retakeSection || trainingSection
                     ? (request.RemediationCompletionThresholdPercent ?? target.RemediationCompletionThresholdPercent)
                     : target.RemediationCompletionThresholdPercent,
-                RemediationThresholdComparison = normalizedSection == "training"
-                    ? (request.RemediationThresholdComparison ?? target.RemediationThresholdComparison)
-                    : target.RemediationThresholdComparison,
+                RemediationThresholdComparison = CourseRetakePolicy.Comparison,
+                RetakeSupportEnabled = retakeSection
+                    ? (request.RetakeSupportEnabled ?? target.RetakeSupportEnabled)
+                    : target.RetakeSupportEnabled,
+                RemediationAttendanceThresholdPercent = retakeSection
+                    ? (request.RemediationAttendanceThresholdPercent ?? target.RemediationAttendanceThresholdPercent)
+                    : target.RemediationAttendanceThresholdPercent,
                 RequireOfficialExamEvidence = target.RequireOfficialExamEvidence,
                 RequireAdminRemediationReview = target.RequireAdminRemediationReview,
-                KpiReportingPeriodDays = normalizedSection == "training"
+                KpiReportingPeriodDays = trainingSection
                     ? (request.KpiReportingPeriodDays ?? target.KpiReportingPeriodDays)
                     : target.KpiReportingPeriodDays,
             },
@@ -699,7 +714,10 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
         policy.HomeworkDeadlineDays = request.HomeworkDeadlineDays;
         policy.PlacementAttemptLimit = request.PlacementAttemptLimit;
         policy.RemediationCompletionThresholdPercent = request.RemediationCompletionThresholdPercent;
-        policy.RemediationThresholdComparison = request.RemediationThresholdComparison;
+        // Retake support is always evaluated with ">="; the stored operator only documents that for new versions.
+        policy.RemediationThresholdComparison = CourseRetakePolicy.Comparison;
+        policy.RetakeSupportEnabled = request.RetakeSupportEnabled;
+        policy.RemediationAttendanceThresholdPercent = request.RemediationAttendanceThresholdPercent;
         policy.RequireOfficialExamEvidence = request.RequireOfficialExamEvidence;
         policy.RequireAdminRemediationReview = request.RequireAdminRemediationReview;
         policy.KpiReportingPeriodDays = request.KpiReportingPeriodDays;
@@ -741,6 +759,8 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
         policy.PlacementAttemptLimit,
         policy.RemediationCompletionThresholdPercent,
         policy.RemediationThresholdComparison,
+        policy.RetakeSupportEnabled,
+        policy.RemediationAttendanceThresholdPercent,
         policy.KpiReportingPeriodDays,
         policy.TuitionPerSessionN5,
         policy.TuitionPerSessionN4,
@@ -778,9 +798,11 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
         if (request.PlacementAttemptLimit is < 1 or > 20)
             return "Giới hạn lượt đánh giá năng lực phải từ 1 đến 20 lượt.";
         if (request.RemediationCompletionThresholdPercent is <= 0 or > 100)
-            return "Ngưỡng hoàn thành bài tập phải lớn hơn 0% và không vượt quá 100%.";
+            return "Tỷ lệ hoàn thành bài tập tối thiểu phải lớn hơn 0% và không vượt quá 100%.";
         if (request.RemediationThresholdComparison is not (">" or ">="))
             return "Cách so sánh ngưỡng hoàn thành bài tập không hợp lệ.";
+        if (request.RemediationAttendanceThresholdPercent is <= 0 or > 100)
+            return "Tỷ lệ chuyên cần tối thiểu phải lớn hơn 0% và không vượt quá 100%.";
         if (!request.RequireOfficialExamEvidence || !request.RequireAdminRemediationReview)
             return "Yêu cầu học lại luôn cần minh chứng JLPT chính thức và quản trị viên xét duyệt.";
         if (request.KpiReportingPeriodDays is < 1 or > 365)
