@@ -12,16 +12,16 @@ using RikiPath.Domain.Enums;
 namespace RikiPath.Infrastructure.Services;
 
 /// <summary>
-/// Tự động hóa vòng đời giữ chỗ và tuyển sinh lớp học:
-/// 1) Giải phóng giữ chỗ thanh toán đã quá hạn (sau khi đối soát PayOS để không làm mất giao dịch đã trả tiền).
-/// 2) Tự động đóng tuyển sinh & hủy các lớp không có học viên khi hết hạn tuyển sinh, giải phóng lịch Giáo viên.
-/// 3) Tự động đồng bộ các đề xuất đã phê duyệt chưa tạo lớp (nếu có).
+/// Tự động hóa thanh toán giữ chỗ và vòng đời tuyển sinh lớp học.
+/// Mỗi lượt chạy đối soát một nhóm giữ chỗ còn hạn với PayOS, kiểm tra giữ chỗ đã hết hạn trước khi giải phóng,
+/// rồi đóng tuyển sinh lớp đến hạn hoặc hủy lớp không có học viên.
 /// </summary>
 public sealed class StudyCohortLifecycleWorker(
     IServiceScopeFactory scopes,
     ILogger<StudyCohortLifecycleWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(30);
+    private int lastActiveHoldCourseId;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -44,6 +44,7 @@ public sealed class StudyCohortLifecycleWorker(
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var nowUtc = DateTime.UtcNow;
 
+            await ReconcileActiveSeatHoldsAsync(scope.ServiceProvider, db, nowUtc, ct);
             await ExpireStaleSeatHoldsAsync(scope.ServiceProvider, db, nowUtc, ct);
             await ProcessEnrollmentDeadlinesAsync(scope.ServiceProvider, ct);
         }
@@ -54,6 +55,56 @@ public sealed class StudyCohortLifecycleWorker(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "StudyCohortLifecycleWorker pass encountered an unexpected error.");
+        }
+    }
+
+    private async Task ReconcileActiveSeatHoldsAsync(IServiceProvider sp, AppDbContext db, DateTime nowUtc, CancellationToken ct)
+    {
+        // Webhooks can be delayed or unavailable in local development. Check a bounded, rotating
+        // set of live holds against PayOS so a paid learner is enrolled before the hold expires.
+        const int batchSize = 12;
+        var pending = db.StudyCourses.AsNoTracking()
+            .Where(c => c.CohortId.HasValue && c.Status == "PendingPayment"
+                && c.PaymentStatus == "Pending" && c.Amount > 0
+                && c.PaymentExpiresAt.HasValue && c.PaymentExpiresAt.Value > nowUtc);
+        var courseIds = await pending.Where(c => c.Id > lastActiveHoldCourseId)
+            .OrderBy(c => c.Id).Select(c => c.Id).Take(batchSize).ToListAsync(ct);
+        var nextCursor = courseIds.Count > 0 ? courseIds[^1] : lastActiveHoldCourseId;
+        if (courseIds.Count < batchSize)
+        {
+            var remaining = batchSize - courseIds.Count;
+            var wrappedIds = await pending.Where(c => c.Id <= lastActiveHoldCourseId)
+                .OrderBy(c => c.Id).Select(c => c.Id).Take(remaining).ToListAsync(ct);
+            courseIds.AddRange(wrappedIds);
+            if (nextCursor == lastActiveHoldCourseId && wrappedIds.Count > 0)
+                nextCursor = wrappedIds[^1];
+        }
+        if (courseIds.Count == 0)
+            return;
+
+        lastActiveHoldCourseId = nextCursor;
+        var paymentClient = sp.GetRequiredService<IPaymentGatewayClient>();
+        var courses = sp.GetRequiredService<IStudyCourseService>();
+        foreach (var courseId in courseIds)
+        {
+            PaymentLinkInformation info;
+            try
+            {
+                info = await paymentClient.GetPaymentInformationAsync(700_000_000L + courseId, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogDebug(ex, "PayOS status check failed for live StudyCourse #{CourseId}.", courseId);
+                continue;
+            }
+
+            if (!string.Equals(info.Status?.Trim(), "PAID", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var result = await courses.ConfirmVerifiedPaymentStatusAsync(courseId, info, ct);
+            if (!result.IsSuccess)
+                logger.LogWarning("Verified PayOS payment for StudyCourse #{CourseId} could not be applied: {ErrorCode}",
+                    courseId, result.ErrorCode ?? result.StatusCode.ToString(CultureInfo.InvariantCulture));
         }
     }
 

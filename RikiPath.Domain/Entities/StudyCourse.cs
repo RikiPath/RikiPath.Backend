@@ -31,8 +31,9 @@ public sealed class StudyCourse
     public UserAccount Learner { get; set; } = null!;
     public int? MentorId { get; set; }
     public UserAccount? Mentor { get; set; }
-    public int PlanId { get; set; }
-    public StudyCoursePlan Plan { get; set; } = null!;
+    // Legacy orders keep their plan; class enrollment no longer requires one.
+    public int? PlanId { get; set; }
+    public StudyCoursePlan? Plan { get; set; }
     public int? RetakeOfId { get; set; }
     public StudyCourse? RetakeOf { get; set; }
     public string Name { get; set; } = "";

@@ -163,7 +163,6 @@ public sealed class CohortEnrollmentDeadlineService(
             await unitOfWork.StudyCourses.LockScheduleAsync(mentorId.Value, mentorId.Value, token);
 
             var cohort = await db.StudyCohorts
-                .Include(c => c.Plan).ThenInclude(p => p.CertificateLevel)
                 .Include(c => c.GroupPolicy)
                 .Include(c => c.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
                 .Include(c => c.Enrollments).ThenInclude(e => e.Audit)
@@ -316,7 +315,7 @@ public sealed class CohortEnrollmentDeadlineService(
 
                 if (!alreadyNotified)
                 {
-                    var levelCode = cohort.Plan?.CertificateLevel?.Code?.Trim();
+                    var levelCode = cohort.Level.Trim();
                     var levelLabel = string.IsNullOrWhiteSpace(levelCode) ? "JLPT" : levelCode;
                     var notifications = new List<object>(1 + confirmedEnrollments.Count)
                     {

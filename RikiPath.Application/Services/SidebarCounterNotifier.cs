@@ -7,11 +7,12 @@ using RikiPath.Domain.Enums;
 namespace RikiPath.Application.Services;
 
 /// <summary>
-/// Best-effort SignalR trigger prompting affected users' frontends to refetch authoritative sidebar counters.
+/// Best-effort SignalR delivery of authoritative sidebar counter snapshots.
 /// Never throws or aborts domain transactions.
 /// </summary>
 public sealed class SidebarCounterNotifier(
     IUnitOfWork unitOfWork,
+    ISidebarCounterService counterService,
     IHubContext<NotificationHub>? hubContext = null) : ISidebarCounterNotifier
 {
     public async Task NotifyUsersAsync(
@@ -26,22 +27,32 @@ public sealed class SidebarCounterNotifier(
         if (targets.Count == 0)
             return;
 
-        var payload = new { Reason = reason, AtUtc = DateTime.UtcNow };
-        foreach (var userId in targets)
+        try
         {
-            try
+            var users = await unitOfWork.UserAccounts.Query().AsNoTracking()
+                .Where(u => targets.Contains(u.Id) && !u.IsDeleted)
+                .Select(u => new { u.Id, u.Role })
+                .ToListAsync(cancellationToken);
+            foreach (var user in users)
             {
-                await hubContext.Clients
-                    .Group($"user_{userId}")
-                    .SendAsync("SidebarCountersChanged", payload, cancellationToken);
-                await hubContext.Clients
-                    .Group($"user_{userId}")
-                    .SendAsync("NotificationsSynced", payload, cancellationToken);
+                try
+                {
+                    var result = await counterService.GetForUserAsync(user.Id, user.Role, cancellationToken);
+                    if (!result.IsSuccess || result.Result is null)
+                        continue;
+                    await hubContext.Clients
+                        .Group($"user_{user.Id}")
+                        .SendAsync("SidebarCountersChanged", new { Reason = reason, Snapshot = result.Result }, cancellationToken);
+                }
+                catch
+                {
+                    // Other users can still receive their snapshot.
+                }
             }
-            catch
-            {
-                // Best-effort SignalR signal; fallback polling & focus refetch still maintain consistency.
-            }
+        }
+        catch
+        {
+            // A failed best-effort notification cannot abort the business operation.
         }
     }
 
@@ -58,7 +69,17 @@ public sealed class SidebarCounterNotifier(
                 .Select(u => u.Id)
                 .ToListAsync(cancellationToken);
 
-            await NotifyUsersAsync(adminIds, reason, cancellationToken);
+            if (adminIds.Count == 0)
+                return;
+
+            var result = await counterService.GetForUserAsync(adminIds[0], Role.Admin, cancellationToken);
+            if (!result.IsSuccess || result.Result is null)
+                return;
+
+            var payload = new { Reason = reason, Snapshot = result.Result };
+            foreach (var adminId in adminIds)
+                await hubContext.Clients.Group($"user_{adminId}")
+                    .SendAsync("SidebarCountersChanged", payload, cancellationToken);
         }
         catch
         {

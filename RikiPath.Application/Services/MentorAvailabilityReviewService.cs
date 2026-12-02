@@ -117,6 +117,8 @@ public sealed class MentorAvailabilityReviewService(
         var seed = await unitOfWork.MentorAvailabilities.Query().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
         if (seed is null)
             return ApiResponse<MentorAvailabilityResponse>.Fail("Không tìm thấy lịch dạy của Giáo viên.", HttpStatusCode.NotFound);
+        if (await unitOfWork.StudyCohorts.AnyAsync(c => c.Sessions.Any(s => s.AvailabilityId == id), cancellationToken))
+            return ApiResponse<MentorAvailabilityResponse>.Fail("Lịch lớp do quy trình phân công mentor quản lý.", HttpStatusCode.Conflict);
 
         ApiResponse<MentorAvailabilityResponse>? errorResponse = null;
         MentorAvailabilityResponse? mapped = null;
@@ -692,6 +694,8 @@ public sealed class MentorAvailabilityReviewService(
             return ApiResponse<bool>.Fail("Bạn không có quyền xóa khung giờ này.", HttpStatusCode.Forbidden);
         if (slot.IsApproved || slot.BookedCount > 0 || slot.RejectedAt != null || slot.StartTime <= DateTime.UtcNow)
             return ApiResponse<bool>.Fail("Lịch đã duyệt, đã xử lý hoặc đã bắt đầu không thể xóa trực tiếp.", HttpStatusCode.Conflict);
+        if (await unitOfWork.StudyCohorts.AnyAsync(c => c.Sessions.Any(s => s.AvailabilityId == id), cancellationToken))
+            return ApiResponse<bool>.Fail("Lịch thuộc lớp nhóm; hãy phản hồi lời mời hoặc gửi yêu cầu đổi lịch.", HttpStatusCode.Conflict);
 
         slot.IsDeleted = true;
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -785,6 +789,8 @@ public sealed class MentorAvailabilityReviewService(
                 .ToListAsync(token);
             if (slots.Count != distinctIds.Count)
             { error = ApiResponse<bool>.Fail("Có khung giờ không tồn tại.", HttpStatusCode.NotFound); return; }
+            if (await unitOfWork.StudyCohorts.AnyAsync(c => c.Sessions.Any(s => distinctIds.Contains(s.AvailabilityId)), token))
+            { error = ApiResponse<bool>.Fail("Lịch lớp do quy trình phân công mentor quản lý.", HttpStatusCode.Conflict); return; }
             if (slots.Any(x => x.CancelRequestedAt is null))
             { error = ApiResponse<bool>.Fail("Có khung giờ chưa có yêu cầu hủy.", HttpStatusCode.Conflict); return; }
 
@@ -844,6 +850,7 @@ public sealed class MentorAvailabilityReviewService(
         var slots = await unitOfWork.MentorAvailabilities.Query()
             .Include(x => x.Mentor)
             .Where(x => !x.IsDeleted && !x.IsApproved && x.RejectedAt == null && x.StartTime > DateTime.UtcNow)
+            .Where(x => !unitOfWork.StudyCohorts.Query().Any(c => c.Sessions.Any(s => s.AvailabilityId == x.Id)))
             .OrderBy(x => x.MentorId).ThenBy(x => x.StartTime)
             .ToListAsync(cancellationToken);
         return ApiResponse<List<MentorAvailabilityResponse>>.Success(slots

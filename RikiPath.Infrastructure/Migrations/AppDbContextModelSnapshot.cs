@@ -359,6 +359,40 @@ namespace RikiPath.Infrastructure.Migrations
                     b.ToTable("AiCreditTopUps");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.AiRuntimeConfiguration", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ProtectedSecretsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SettingsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UpdatedByAdminId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AiRuntimeConfigurations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AiRuntimeConfiguration_Singleton", "\"Id\" = 1 AND \"Revision\" > 0");
+                        });
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.CertificateLevel", b =>
                 {
                     b.Property<int>("Id")
@@ -9759,6 +9793,11 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int?>("GroupPolicyId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
                     b.Property<int>("MentorId")
                         .HasColumnType("integer");
 
@@ -9766,9 +9805,6 @@ namespace RikiPath.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
-
-                    b.Property<int>("PlanId")
-                        .HasColumnType("integer");
 
                     b.Property<int?>("PolicyVersionSnapshot")
                         .HasColumnType("integer");
@@ -9806,8 +9842,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("GroupPolicyId");
 
                     b.HasIndex("MentorId");
-
-                    b.HasIndex("PlanId");
 
                     b.HasIndex("SourceProposalId")
                         .IsUnique()
@@ -9893,6 +9927,81 @@ namespace RikiPath.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_StudyCohortMentorAssignment_Reason", "length(btrim(\"Reason\")) > 0");
 
                             t.HasCheckConstraint("CK_StudyCohortMentorAssignment_Sessions", "\"EffectiveFromSessionNumber\" > 0 AND \"AffectedSessionCount\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.StudyCohortMentorInvitation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AssignedByAdminId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AssignmentReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("ChangeReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("CohortId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CohortRevisionAtInvite")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeclineReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int?>("FromSessionNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("IdempotencyKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("MentorId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("RespondedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignedByAdminId");
+
+                    b.HasIndex("CohortId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Pending'");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("MentorId", "Status");
+
+                    b.ToTable("StudyCohortMentorInvitations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CohortMentorInvitation_ChangeReason", "\"Status\" <> 'ChangeRequested' OR length(btrim(coalesce(\"ChangeReason\", ''))) > 0");
+
+                            t.HasCheckConstraint("CK_CohortMentorInvitation_DeclineReason", "\"Status\" <> 'Declined' OR length(btrim(coalesce(\"DeclineReason\", ''))) > 0");
                         });
                 });
 
@@ -10023,7 +10132,7 @@ namespace RikiPath.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<int>("PlanId")
+                    b.Property<int?>("PlanId")
                         .HasColumnType("integer");
 
                     b.Property<int>("PlanRevision")
@@ -13617,12 +13726,6 @@ namespace RikiPath.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("RikiPath.Domain.Entities.StudyCoursePlan", "Plan")
-                        .WithMany()
-                        .HasForeignKey("PlanId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("RikiPath.Domain.Entities.MentorTeachingProposal", "SourceProposal")
                         .WithMany()
                         .HasForeignKey("SourceProposalId")
@@ -13631,8 +13734,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("GroupPolicy");
 
                     b.Navigation("Mentor");
-
-                    b.Navigation("Plan");
 
                     b.Navigation("SourceProposal");
                 });
@@ -13669,6 +13770,32 @@ namespace RikiPath.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Cohort");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.StudyCohortMentorInvitation", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "AssignedByAdmin")
+                        .WithMany()
+                        .HasForeignKey("AssignedByAdminId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RikiPath.Domain.Entities.StudyCohort", "Cohort")
+                        .WithMany()
+                        .HasForeignKey("CohortId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.UserAccount", "Mentor")
+                        .WithMany()
+                        .HasForeignKey("MentorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AssignedByAdmin");
+
+                    b.Navigation("Cohort");
+
+                    b.Navigation("Mentor");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.StudyCohortSession", b =>
@@ -13722,8 +13849,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasOne("RikiPath.Domain.Entities.StudyCoursePlan", "Plan")
                         .WithMany()
                         .HasForeignKey("PlanId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("RikiPath.Domain.Entities.StudyCourse", "RetakeOf")
                         .WithMany()

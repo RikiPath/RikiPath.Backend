@@ -143,7 +143,7 @@ public sealed class MentorTeachingConflictService(IUnitOfWork uow, IMentorGroupP
                     CohortId = g.Id,
                     g.Name,
                     g.Status,
-                    JlptLevel = g.Plan.CertificateLevel != null ? g.Plan.CertificateLevel.Code : null,
+                    JlptLevel = g.Level,
                     ProposalId = g.SourceProposalId,
                     s.Availability.StartTime,
                     s.Availability.EndTime,

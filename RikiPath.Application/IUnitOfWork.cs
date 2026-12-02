@@ -104,6 +104,7 @@ namespace RikiPath.Application
         IGenericRepository<CourseScheduleRequest> CourseScheduleRequests { get; }
         IGenericRepository<CohortTransferRequest> CohortTransferRequests { get; }
         IGenericRepository<StudyCohortMentorAssignment> StudyCohortMentorAssignments { get; }
+        IGenericRepository<StudyCohortMentorInvitation> StudyCohortMentorInvitations { get; }
         IGenericRepository<CohortScheduleRequest> CohortScheduleRequests { get; }
         IGenericRepository<CohortMentorReview> CohortMentorReviews { get; }
         IGenericRepository<CohortComplaint> CohortComplaints { get; }
@@ -113,6 +114,7 @@ namespace RikiPath.Application
 
         // Db Helpers
         Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+        void ClearTrackedEntities();
         Task ExecuteInTransactionAsync(
             Func<CancellationToken, Task> operation,
             CancellationToken cancellationToken = default);

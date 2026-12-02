@@ -53,9 +53,9 @@ public sealed partial class StudyCourseService
             .Select(RikiPath.Domain.MentorScheduling.MentorSlotPolicy.GetJlptRank)
             .DefaultIfEmpty(0)
             .Max();
-        var targetLevelCode = cohort.Plan.CertificateLevel?.Code;
+        var targetLevelCode = cohort.Level;
         var hasDirectQualification = uow.MentorTeachingQualifications is not null && await uow.MentorTeachingQualifications.Query()
-            .AnyAsync(q => q.MentorUserId == mentorId && q.CertificateLevelId == cohort.Plan.CertificateLevelId && q.IsActive && q.RevokedAtUtc == null, ct);
+            .AnyAsync(q => q.MentorUserId == mentorId && q.CertificateLevel.Code == targetLevelCode && q.IsActive && q.RevokedAtUtc == null, ct);
         var qualified = hasDirectQualification || RikiPath.Domain.MentorScheduling.MentorSlotPolicy.CanMentorTeachLevel(highestRank, targetLevelCode);
         Check("REPLACEMENT_LEVEL_NOT_QUALIFIED", qualified, $"Giáo viên thay thế chưa được cấp quyền giảng dạy cấp độ {targetLevelCode}.");
 
@@ -121,7 +121,7 @@ public sealed partial class StudyCourseService
             CohortId = e.Cohort.Id, e.Cohort.Name, e.Cohort.Revision, e.Cohort.Capacity,
             CurrentMentorId = e.Cohort.MentorId, CurrentMentorName = $"{e.Cohort.Mentor?.FirstName} {e.Cohort.Mentor?.LastName}".Trim(),
             ReplacementMentorId = mentorId, ReplacementMentorName = e.Mentor is null ? null : $"{e.Mentor.FirstName} {e.Mentor.LastName}".Trim(),
-            Level = e.Cohort.Plan.CertificateLevel?.Code, PolicyVersion = e.Policy.Version, LeadHours = e.Policy.MentorReplacementLeadHours,
+            Level = e.Cohort.Level, PolicyVersion = e.Policy.Version, LeadHours = e.Policy.MentorReplacementLeadHours,
             e.FromSessionNumber, e.Eligible,
             Impact = new
             {
@@ -152,9 +152,11 @@ public sealed partial class StudyCourseService
         }).ToList();
     });
 
-    public Task<ApiResponse<object>> ReplaceCohortMentorAsync(int cohortId, ReplaceCohortMentorRequest r, CancellationToken ct) => Run(async () =>
+    private Task<ApiResponse<object>> CommitAcceptedMentorReplacementAsync(int invitationId, int cohortId,
+        ReplaceCohortMentorRequest r, int assignedByAdminId, CancellationToken ct) => Run(async () =>
     {
-        Admin();
+        Rule(Actor.Role == Role.Mentor && Actor.Id == r.MentorId, "INVITATION_FORBIDDEN",
+            "Chỉ mentor được mời mới có thể xác nhận.", HttpStatusCode.Forbidden);
         Rule(r.IdempotencyKey != Guid.Empty, "REPLACEMENT_IDEMPOTENCY_KEY_REQUIRED", "Thiếu mã chống gửi trùng.");
         var reason = r.Reason?.Trim() ?? "";
         Rule(reason.Length is >= 10 and <= 1000, "REPLACEMENT_REASON_REQUIRED", "Vui lòng nhập lý do thay Giáo viên từ 10 đến 1000 ký tự.");
@@ -170,6 +172,10 @@ public sealed partial class StudyCourseService
                 return;
             }
             await uow.StudyCourses.LockCohortAsync(cohortId, token);
+            var invitation = await uow.StudyCohortMentorInvitations.Query()
+                .SingleOrDefaultAsync(x => x.Id == invitationId && x.CohortId == cohortId && x.MentorId == Actor.Id, token);
+            Rule(invitation is not null && invitation.Status == StudyCohortMentorInvitation.Pending,
+                "INVITATION_NOT_PENDING", "Lời mời đã được xử lý.", HttpStatusCode.Conflict);
             var currentMentorId = await uow.StudyCohorts.Query().AsNoTracking().Where(x => x.Id == cohortId).Select(x => (int?)x.MentorId).SingleOrDefaultAsync(token);
             Rule(currentMentorId.HasValue, "REPLACEMENT_COHORT_NOT_FOUND", "Không tìm thấy lớp.", HttpStatusCode.NotFound);
             // Cùng khóa lịch với luồng tạo lớp/đặt lịch để không ai chen vào lịch của hai Mentor trong lúc chuyển.
@@ -187,7 +193,7 @@ public sealed partial class StudyCourseService
             {
                 CohortId = cohort.Id, PreviousMentorId = previousMentorId, MentorId = r.MentorId,
                 EffectiveFromSessionNumber = e.FromSessionNumber, EffectiveFromUtc = e.Affected.Min(s => s.Availability.StartTime),
-                AffectedSessionCount = e.Affected.Count, Reason = reason, AssignedById = Actor.Id, IdempotencyKey = r.IdempotencyKey,
+                AffectedSessionCount = e.Affected.Count, Reason = reason, AssignedById = assignedByAdminId, IdempotencyKey = r.IdempotencyKey,
                 PolicyId = e.Policy.Id == 0 ? null : e.Policy.Id, PolicyVersionSnapshot = e.Policy.Version == 0 ? null : e.Policy.Version,
                 CreatedAtUtc = now,
                 ImpactSnapshot = JsonSerializer.Serialize(new
@@ -234,6 +240,19 @@ public sealed partial class StudyCourseService
             }
             cohort.MentorId = r.MentorId;
             cohort.Revision++;
+            invitation!.Status = StudyCohortMentorInvitation.Accepted;
+            invitation.RespondedAtUtc = now;
+            invitation.Revision++;
+            var priorInvitations = await uow.StudyCohortMentorInvitations.Query()
+                .Where(x => x.CohortId == cohortId && x.MentorId == previousMentorId
+                    && (x.Status == StudyCohortMentorInvitation.Accepted
+                        || x.Status == StudyCohortMentorInvitation.ChangeRequested))
+                .ToListAsync(token);
+            foreach (var prior in priorInvitations)
+            {
+                prior.Status = StudyCohortMentorInvitation.Replaced;
+                prior.Revision++;
+            }
             await uow.SaveChangesAsync(token);
             Rule(cohort.Capacity == capacityBefore && cohort.Enrollments.Select(x => x.Id).OrderBy(x => x).SequenceEqual(enrollmentIds),
                 "REPLACEMENT_INVARIANT", "Sĩ số hoặc ghi danh bị thay đổi ngoài dự kiến.", HttpStatusCode.Conflict);
@@ -242,6 +261,12 @@ public sealed partial class StudyCourseService
                 learnerIds.Select(id => (id, "Lớp học có Giáo viên mới", $"Từ buổi {e.FromSessionNumber}, {NotificationDisplayNormalizer.ClassSubject(cohort.Name, lowercasePrefix: true)} sẽ do Giáo viên mới phụ trách.", "CohortMentorReplaced", (string?)"/my-courses"))
                     .Append((r.MentorId, "Bạn được phân công lớp mới", $"Bạn phụ trách {NotificationDisplayNormalizer.ClassSubject(cohort.Name, lowercasePrefix: true)} từ buổi {e.FromSessionNumber}.", "CohortMentorReplaced", (string?)$"/mentor/cohorts/{cohort.Id}"))
                     .Append((previousMentorId, "Thay đổi phân công lớp", $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} đã được chuyển cho Giáo viên khác phụ trách từ buổi {e.FromSessionNumber}.", "CohortMentorReplaced", (string?)"/mentor/cohorts")));
+            var admins = await uow.UserAccounts.Query().Where(x => x.Role == Role.Admin && !x.IsDeleted)
+                .Select(x => x.Id).ToListAsync(token);
+            QueueNotifications($"cohort-mentor-invitation:{invitationId}:accepted", "StudyCohortMentorInvitation",
+                invitationId.ToString(), admins.Select(id => (id, "Mentor đã nhận lớp",
+                    $"Mentor đã đồng ý dạy lớp {cohort.Name}.", "CohortMentorInvitation",
+                    (string?)$"/admin/study-courses?cohortId={cohort.Id}&invitationId={invitationId}")));
             await uow.SaveChangesAsync(token);
             result = new { AssignmentId = assignment.Id, CohortId = cohort.Id, assignment.MentorId, assignment.PreviousMentorId,
                 assignment.EffectiveFromSessionNumber, assignment.AffectedSessionCount, CohortRevision = cohort.Revision, Idempotent = false };

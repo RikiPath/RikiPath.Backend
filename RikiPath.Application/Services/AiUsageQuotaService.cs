@@ -36,9 +36,7 @@ namespace RikiPath.Application.Services
             var primary = aiSettings?.Value?.RateLimit;
             var fallback = appSettings?.Value?.Ai?.RateLimit;
             // Program.cs binds section "Ai" to IOptions<AiSettings>, whereas legacy deployments may nest under "AppSettings:Ai".
-            _limits = (primary is not null && (primary.MaxRequestsPerUserPerDay != 20 || primary.MaxTokensPerUserPerDay != 50000 || fallback is null))
-                ? primary
-                : (fallback ?? new AiRateLimitSettings());
+            _limits = primary ?? fallback ?? new AiRateLimitSettings();
             _translationLimits = translationSettings?.Value ?? new TranslationSettings();
         }
 

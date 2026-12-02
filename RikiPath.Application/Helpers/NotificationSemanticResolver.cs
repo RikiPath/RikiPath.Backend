@@ -49,6 +49,7 @@ public static partial class NotificationSemanticResolver
         public Dictionary<int, (string Status, bool MentorResponded, bool IsPaymentCategory)> ComplaintStates { get; } = [];
         public Dictionary<int, string> TransferStatuses { get; } = [];
         public Dictionary<int, (string Status, string Kind)> CohortScheduleStatuses { get; } = [];
+        public Dictionary<int, string> CohortMentorInvitationStatuses { get; } = [];
         public Dictionary<int, int> PendingCourseScheduleRequestsByCourse { get; } = [];
         public int PendingPaymentReviewsCount { get; set; }
         public int PendingContentApprovalsCount { get; set; }
@@ -74,6 +75,8 @@ public static partial class NotificationSemanticResolver
         "LearningFeedbackPending",
         "CohortTransfer",
         "CohortScheduleRequest",
+        "CohortMentorInvitation",
+        "CohortMentorChange",
         "CohortPaymentReconciliation",
         "CourseScheduleRequest",
         "PaymentReview",
@@ -678,6 +681,27 @@ public static partial class NotificationSemanticResolver
             return new SemanticResolution(CategoryInfo, false, null);
         }
 
+        if (string.Equals(type, "CohortMentorInvitation", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(type, "CohortMentorChange", StringComparison.OrdinalIgnoreCase))
+        {
+            var invitationId = ExtractQueryInt(link, "invitationId");
+            var status = invitationId.HasValue && snapshot is not null
+                ? snapshot.CohortMentorInvitationStatuses.GetValueOrDefault(invitationId.Value)
+                : null;
+            var actionable = recipientRole == Role.Mentor
+                ? snapshot is null ? status is null or StudyCohortMentorInvitation.Pending : status == StudyCohortMentorInvitation.Pending
+                : status is StudyCohortMentorInvitation.Declined or StudyCohortMentorInvitation.ChangeRequested
+                    || (snapshot is null && (string.Equals(type, "CohortMentorChange", StringComparison.OrdinalIgnoreCase)
+                        || titleLower.Contains("từ chối", StringComparison.Ordinal)));
+            if (status is StudyCohortMentorInvitation.Accepted or StudyCohortMentorInvitation.Replaced
+                or StudyCohortMentorInvitation.Cancelled)
+                actionable = false;
+            var exists = status is not null || snapshot is null;
+            return new SemanticResolution(actionable ? CategoryWarning : CategoryInfo, actionable,
+                actionable ? ActionPending : ActionResolved, "CohortMentorInvitation", invitationId,
+                status, actionable ? "Chờ xử lý" : "Đã xử lý", exists);
+        }
+
         // 10. Cohort Schedule Request & Payment Reconciliation
         if (string.Equals(type, "CohortScheduleRequest", StringComparison.OrdinalIgnoreCase))
         {
@@ -1042,6 +1066,7 @@ public static partial class NotificationSemanticResolver
         var feedbackIds = new HashSet<int>();
         var transferIds = new HashSet<int>();
         var cohortScheduleIds = new HashSet<int>();
+        var cohortMentorInvitationIds = new HashSet<int>();
         var homeworkAssignmentIds = new HashSet<int>();
         var homeworkGroupKeys = new HashSet<Guid>();
 
@@ -1067,6 +1092,9 @@ public static partial class NotificationSemanticResolver
             if (type == "LearningFeedbackPending") TryAdd(feedbackIds, ExtractQueryInt(link, "feedbackId"));
             TryAdd(transferIds, ExtractQueryInt(link, "transferRequestId"));
             TryAdd(cohortScheduleIds, ExtractQueryInt(link, "cohortScheduleRequestId"));
+            if (string.Equals(type, "CohortMentorInvitation", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(type, "CohortMentorChange", StringComparison.OrdinalIgnoreCase))
+                TryAdd(cohortMentorInvitationIds, ExtractQueryInt(link, "invitationId"));
             TryAdd(mentorIds, ExtractQueryInt(link, "mentorId"));
 
             if (linkLower.StartsWith("/admin/payments", StringComparison.Ordinal)
@@ -1249,6 +1277,16 @@ public static partial class NotificationSemanticResolver
                 .ToListAsync(ct);
             foreach (var r in rows)
                 snapshot.CohortScheduleStatuses[r.Id] = (r.Status, r.Kind);
+        }
+
+        if (cohortMentorInvitationIds.Count > 0)
+        {
+            var rows = await unitOfWork.StudyCohortMentorInvitations.Query().AsNoTracking()
+                .Where(x => cohortMentorInvitationIds.Contains(x.Id)
+                    && (snapshot.RecipientRole == Role.Admin || x.MentorId == userId))
+                .Select(x => new { x.Id, x.Status }).ToListAsync(ct);
+            foreach (var row in rows)
+                snapshot.CohortMentorInvitationStatuses[row.Id] = row.Status;
         }
 
         if (checkPendingContent)
