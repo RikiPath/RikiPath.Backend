@@ -18,6 +18,8 @@ public sealed partial class StudyCourseService
     public Task<ApiResponse<object>> RequestChangeAsync(int id, RequestCourseChange r, CancellationToken ct) => Change(id, async c =>
     {
         Active(c);
+        Require(!c.CohortId.HasValue || Actor.Role == Role.Admin,
+            "Với lớp nhóm, Mentor gửi yêu cầu đổi người dạy; Học viên gửi yêu cầu chuyển lớp để Admin duyệt.");
         Require(r.Kind is "Cancel" or "Move" && !string.IsNullOrWhiteSpace(r.Reason) && r.Reason.Length <= 1000, "Chọn hủy/dời và nhập lý do.");
         var s = c.Sessions.SingleOrDefault(x => x.Id == r.SessionId);
         var now = DateTime.UtcNow;

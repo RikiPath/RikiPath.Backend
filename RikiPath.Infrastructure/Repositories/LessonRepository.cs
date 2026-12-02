@@ -79,7 +79,21 @@ namespace RikiPath.Infrastructure.Repositories
             int lessonId,
             CancellationToken cancellationToken = default)
         {
-            return await LearnerVisibleLessons()
+            return await LearnerVisibleWithBankLinks()
+                .FirstOrDefaultAsync(lesson => lesson.Id == lessonId, cancellationToken);
+        }
+
+        public async Task<IReadOnlyList<Lesson>> GetLearnerVisibleByIdsAsync(
+            IReadOnlyCollection<int> lessonIds,
+            CancellationToken cancellationToken = default)
+        {
+            if (lessonIds.Count == 0) return [];
+            return await LearnerVisibleWithBankLinks()
+                .Where(lesson => lessonIds.Contains(lesson.Id))
+                .ToListAsync(cancellationToken);
+        }
+
+        private IQueryable<Lesson> LearnerVisibleWithBankLinks() => LearnerVisibleLessons()
                 .Include(lesson => lesson.CertificateLevel)
                     .ThenInclude(level => level.CertificateType)
                 .Include(lesson => lesson.LanguageSkill)
@@ -92,9 +106,7 @@ namespace RikiPath.Infrastructure.Repositories
                 .Include(lesson => lesson.LessonGrammars!
                     .Where(link => !link.GrammarPattern.IsDeleted && link.GrammarPattern.Status == ContentStatus.Published))
                     .ThenInclude(link => link.GrammarPattern)
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(lesson => lesson.Id == lessonId, cancellationToken);
-        }
+                .AsSplitQuery();
 
         private IQueryable<Lesson> LearnerVisibleLessons() =>
             _context.Lessons.AsNoTracking().Where(lesson =>
@@ -141,5 +153,43 @@ namespace RikiPath.Infrastructure.Repositories
                  .OrderBy(x => x.SortOrder)
                  .ThenBy(x => x.Id)
                  .ToListAsync(cancellationToken);
+
+        public async Task<(int Total, Lesson? Lesson)> GetByCertificateLevelPositionAsync(
+            int certificateLevelId, int zeroBasedPosition, CancellationToken cancellationToken = default)
+        {
+            var visible = _context.Lessons.AsNoTracking().Where(lesson =>
+                lesson.CertificateLevelId == certificateLevelId
+                && !lesson.IsDeleted
+                && lesson.Status == ContentStatus.Published
+                && !lesson.CertificateLevel.IsDeleted
+                && !lesson.CertificateLevel.CertificateType.IsDeleted
+                && lesson.CertificateLevel.CertificateType.IsActive
+                && lesson.CertificateLevel.CertificateType.Name == "JLPT"
+                && !lesson.LanguageSkill.IsDeleted);
+
+            var total = await visible.CountAsync(cancellationToken);
+            if (zeroBasedPosition < 0 || zeroBasedPosition >= total)
+                return (total, null);
+
+            var lesson = await visible
+                .OrderBy(x => x.SortOrder)
+                .ThenBy(x => x.Id)
+                .Skip(zeroBasedPosition)
+                .Include(x => x.LanguageSkill)
+                .Include(x => x.Topic)
+                .Include(x => x.LessonKanjis!.Where(link =>
+                    !link.Kanji.IsDeleted && link.Kanji.Status == ContentStatus.Published))
+                    .ThenInclude(link => link.Kanji)
+                .Include(x => x.LessonVocabularies!.Where(link =>
+                    !link.Vocabulary.IsDeleted && link.Vocabulary.Status == ContentStatus.Published))
+                    .ThenInclude(link => link.Vocabulary)
+                .Include(x => x.LessonGrammars!.Where(link =>
+                    !link.GrammarPattern.IsDeleted && link.GrammarPattern.Status == ContentStatus.Published))
+                    .ThenInclude(link => link.GrammarPattern)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(cancellationToken);
+
+            return (total, lesson);
+        }
     }
 }

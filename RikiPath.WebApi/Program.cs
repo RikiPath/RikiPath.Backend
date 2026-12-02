@@ -171,7 +171,8 @@ internal class Program
         builder.Services.AddHttpClient();
         builder.Services.AddHttpClient<RikiPath.Application.Services.SupabaseFileStorageService>();
         var calendarProtection = builder.Services.AddDataProtection().SetApplicationName("RikiPath.MentorCalendar");
-        var calendarKeysPath = builder.Configuration["GoogleCalendar:DataProtectionKeysPath"];
+        var calendarKeysPath = builder.Configuration["GoogleCalendar:DataProtectionKeysPath"]
+            ?? builder.Configuration["AiConfiguration:DataProtectionKeysPath"];
         if (!string.IsNullOrWhiteSpace(calendarKeysPath)) calendarProtection.PersistKeysToFileSystem(new DirectoryInfo(calendarKeysPath));
         builder.Services.AddHttpClient("MentorCalendar", c => c.Timeout = TimeSpan.FromSeconds(15));
         builder.Services.AddScoped<IMentorCalendarService, MentorCalendarService>();

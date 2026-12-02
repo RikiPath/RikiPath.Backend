@@ -50,20 +50,24 @@ public sealed class AdminTeachingProposalController(
     }
 
     [HttpPost("{id:int}/review")]
-    public async Task<IActionResult> Review(int id, [FromBody] ReviewTeachingProposalRequest request, CancellationToken ct)
-        => ToActionResult(await service.ReviewProposalAsync(id, request, ct));
+    public IActionResult Review(int id, [FromBody] ReviewTeachingProposalRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpPost("bulk-approve/validate")]
-    public async Task<IActionResult> PrevalidateBulkApprove([FromBody] BulkApproveTeachingProposalsRequest request, CancellationToken ct)
-        => ToActionResult(await service.PrevalidateBulkApproveAsync(request, ct));
+    public IActionResult PrevalidateBulkApprove([FromBody] BulkApproveTeachingProposalsRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpPost("bulk-approve")]
-    public async Task<IActionResult> BulkApprove([FromBody] BulkApproveTeachingProposalsRequest request, CancellationToken ct)
-        => ToActionResult(await service.BulkApproveProposalsAsync(request, ct));
+    public IActionResult BulkApprove([FromBody] BulkApproveTeachingProposalsRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpPost("repair-invalid-schedules")]
-    public async Task<IActionResult> RepairInvalidNeedsRevisionSchedules(CancellationToken ct)
-        => ToActionResult(await service.RepairInvalidNeedsRevisionSchedulesAsync(ct));
+    public IActionResult RepairInvalidNeedsRevisionSchedules(CancellationToken ct)
+        => Closed();
+
+    private IActionResult Closed()
+        => Conflict(ApiResponse<object>.Fail("Lịch và lớp nhóm hiện do Admin tạo và mời mentor nhận dạy.",
+            System.Net.HttpStatusCode.Conflict, "MENTOR_SELF_SCHEDULING_CLOSED"));
 
     private IActionResult ToActionResult<T>(ApiResponse<T> response)
         => StatusCode(response.StatusCode, response);

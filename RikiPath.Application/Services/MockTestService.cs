@@ -826,7 +826,7 @@ namespace RikiPath.Application.Services
                 if (attempt.IsCompleted)
                     return ApiResponse<StartAttemptResponse>.Fail("Lượt làm bài đã được nộp.", HttpStatusCode.Conflict, errorCode: "MOCK_TEST_COMPLETED");
 
-                var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attemptId, cancellationToken);
+                var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(attemptId, cancellationToken);
                 var mockTest = answers.FirstOrDefault()?.MockQuestion?.MockTestSection?.MockTest;
                 var resolvedExamKind = ResolveEffectiveExamKind(
                     frozen?.ExamKind,
@@ -973,7 +973,7 @@ namespace RikiPath.Application.Services
                         return;
                     }
 
-                    var snapshotAnswers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(
+                    var snapshotAnswers = await LoadAttemptAnswersWithLegacyProjectionAsync(
                         attemptId, transactionCancellationToken);
                     if (snapshotAnswers.Count == 0)
                     {
@@ -1317,7 +1317,7 @@ namespace RikiPath.Application.Services
                         response = ApiResponse<bool>.Fail("Lượt làm bài đã kết thúc.", HttpStatusCode.Conflict, errorCode: "MOCK_TEST_ABANDONED");
                         return;
                     }
-                    var snapshots = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attemptId, ct);
+                    var snapshots = await LoadAttemptAnswersWithLegacyProjectionAsync(attemptId, ct);
                     var mockTest = snapshots.FirstOrDefault()?.MockQuestion.MockTestSection.MockTest;
                     var timeLimitMinutes = mockTest?.TimeLimitMinutes ?? 0;
                     var isPractice = (mockTest is not null && IsPracticeExamKind(mockTest.ExamKind)) || IsPracticeExamKind(existingSnap?.ExamKind);
@@ -1433,7 +1433,7 @@ namespace RikiPath.Application.Services
                     var frozenRaw = TryReadMockSnapshotSafe(attempt);
                     if (IsAttemptAbandoned(frozenRaw)) continue;
 
-                    var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attempt.Id, cancellationToken);
+                    var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(attempt.Id, cancellationToken);
                     if (answers.Count == 0) continue;
                     var frozenQuestions = ReadFrozenQuestions(attempt, answers);
                     var frozen = frozenQuestions is null ? frozenRaw : ReadMockSnapshot(attempt);
@@ -1562,7 +1562,7 @@ namespace RikiPath.Application.Services
                         alreadyCompleted = true;
                         return;
                     }
-                    var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attemptId, ct);
+                    var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(attemptId, ct);
                     if (answers.Count == 0 || answers.Select(a => a.MockQuestion.MockTestSection.MockTestId).Distinct().Count() != 1)
                     {
                         response = ApiResponse<AttemptResultResponse>.Fail("Dữ liệu câu hỏi của lượt thi không hợp lệ.", HttpStatusCode.Conflict);
@@ -1678,7 +1678,7 @@ namespace RikiPath.Application.Services
                     attemptId, cancellationToken);
 
                 // Đồng bộ với SubmitAttemptAsync: trả luôn danh sách câu sai.
-                var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(
+                var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(
                     attemptId, cancellationToken);
                 var snap = TryReadMockSnapshotSafe(attempt);
                 var mockTest = answers.FirstOrDefault()?.MockQuestion?.MockTestSection?.MockTest
@@ -1765,25 +1765,83 @@ namespace RikiPath.Application.Services
             }
         }
 
+        private static IQueryable<MockTest> ProjectLearnerTestGraph(IQueryable<MockTest> query) =>
+            query.Select(test => new MockTest
+            {
+                Id = test.Id,
+                Title = test.Title,
+                Description = test.Description,
+                TimeLimitMinutes = test.TimeLimitMinutes,
+                CertificateLevelId = test.CertificateLevelId,
+                ExamKind = test.ExamKind,
+                IsArchivedVersion = test.IsArchivedVersion,
+                IsManagedWorkflow = test.IsManagedWorkflow,
+                IsDeleted = test.IsDeleted,
+                CreatedDate = test.CreatedDate,
+                ModifiedDate = test.ModifiedDate,
+                CertificateLevel = new CertificateLevel
+                {
+                    Id = test.CertificateLevel.Id,
+                    Code = test.CertificateLevel.Code,
+                    IsDeleted = test.CertificateLevel.IsDeleted,
+                },
+                Sections = test.Sections!
+                    .Where(section => !section.IsDeleted)
+                    .Select(section => new MockTestSection
+                    {
+                        Id = section.Id,
+                        Title = section.Title,
+                        SortOrder = section.SortOrder,
+                        LanguageSkillId = section.LanguageSkillId,
+                        IsDeleted = section.IsDeleted,
+                        LanguageSkill = new LanguageSkill
+                        {
+                            Id = section.LanguageSkill.Id,
+                            Name = section.LanguageSkill.Name,
+                        },
+                        Questions = section.Questions!
+                            .Where(question => !question.IsDeleted)
+                            .Select(question => new MockQuestion
+                            {
+                                Id = question.Id,
+                                QuestionText = question.QuestionText,
+                                QuestionType = question.QuestionType,
+                                InteractionDataJson = question.InteractionDataJson,
+                                AnswerKeyJson = question.AnswerKeyJson,
+                                AudioUrl = question.AudioUrl,
+                                ImageUrl = question.ImageUrl,
+                                SortOrder = question.SortOrder,
+                                IsDeleted = question.IsDeleted,
+                                Options = question.Options!
+                                    .Where(option => !option.IsDeleted)
+                                    .Select(option => new MockQuestionOption
+                                    {
+                                        Id = option.Id,
+                                        OptionText = option.OptionText,
+                                        ImageUrl = option.ImageUrl,
+                                        IsCorrect = option.IsCorrect,
+                                        SortOrder = option.SortOrder,
+                                        IsDeleted = option.IsDeleted,
+                                    })
+                                    .ToList(),
+                            })
+                            .ToList(),
+                    })
+                    .ToList(),
+            });
+
         public async Task<ApiResponse<List<TestSummaryResponse>>> GetTestsByLevelAsync(
             int certificationLevelId, CancellationToken cancellationToken = default)
         {
             try
             {
-                var tests = await unitOfWork.MockTests.Query().AsNoTracking()
+                var query = unitOfWork.MockTests.Query().AsNoTracking()
                     .Where(test => !test.IsDeleted && test.CertificateLevelId == certificationLevelId
                         && test.ExamKind == ExamKind.FullMockTest
-                        && !test.IsArchivedVersion)
-                    .Include(test => test.CertificateLevel)
-                    .Include(test => test.Sections.Where(section => !section.IsDeleted))
-                        .ThenInclude(section => section.LanguageSkill)
-                    .Include(test => test.Sections.Where(section => !section.IsDeleted))
-                        .ThenInclude(section => section.Questions.Where(question => !question.IsDeleted))
-                        .ThenInclude(question => question.Options.Where(option => !option.IsDeleted))
-                    .Include(test => test.Sections.Where(section => !section.IsDeleted))
-                        .ThenInclude(section => section.Questions.Where(question => !question.IsDeleted))
-                        .ThenInclude(question => question.Passage)
-                    .AsSplitQuery().ToListAsync(cancellationToken);
+                        && !test.IsArchivedVersion);
+                var tests = await ProjectLearnerTestGraph(query)
+                    .AsSplitQuery()
+                    .ToListAsync(cancellationToken);
 
                 var approvedIds = (await ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork)
                     .ToListAsync(cancellationToken)).ToHashSet();
@@ -1829,11 +1887,7 @@ namespace RikiPath.Application.Services
                     query = query.Where(t => t.Title.ToLower().Contains(kw) || (t.Description != null && t.Description.ToLower().Contains(kw)));
                 }
 
-                var tests = await query
-                    .Include(t => t.CertificateLevel)
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.LanguageSkill)
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Options!.Where(o => !o.IsDeleted))
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Passage)
+                var tests = await ProjectLearnerTestGraph(query)
                     .AsSplitQuery()
                     .OrderByDescending(t => t.ModifiedDate ?? t.CreatedDate)
                     .ToListAsync(cancellationToken);
@@ -1881,11 +1935,7 @@ namespace RikiPath.Application.Services
                     query = query.Where(t => t.Title.ToLower().Contains(kw) || (t.Description != null && t.Description.ToLower().Contains(kw)));
                 }
 
-                var tests = await query
-                    .Include(t => t.CertificateLevel)
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.LanguageSkill)
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Options!.Where(o => !o.IsDeleted))
-                    .Include(t => t.Sections!.Where(s => !s.IsDeleted)).ThenInclude(s => s.Questions!.Where(q => !q.IsDeleted)).ThenInclude(q => q.Passage)
+                var tests = await ProjectLearnerTestGraph(query)
                     .AsSplitQuery()
                     .OrderBy(t => t.CertificateLevelId).ThenByDescending(t => t.CreatedDate)
                     .ToListAsync(cancellationToken);
@@ -2680,7 +2730,7 @@ namespace RikiPath.Application.Services
                     return ApiResponse<DetailedAttemptResultResponse>.Fail(
                         "Lượt làm bài này chưa được nộp/chấm điểm.", HttpStatusCode.BadRequest);
 
-                var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(
+                var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(
                     attemptId, cancellationToken);
                 var frozenQuestionsById = ReadFrozenQuestions(attempt, answers);
 
@@ -2926,7 +2976,7 @@ namespace RikiPath.Application.Services
                 var active = attempts.FirstOrDefault(a => !a.IsCompleted);
                 if (active is not null)
                 {
-                    var activeAnswers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(active.Id, cancellationToken);
+                    var activeAnswers = await LoadAttemptAnswersWithLegacyProjectionAsync(active.Id, cancellationToken);
                     if (activeAnswers.Count > 0 && !IsExpired(active, activeAnswers))
                     {
                         status.HasActiveAttempt = true;
@@ -2939,7 +2989,7 @@ namespace RikiPath.Application.Services
                 var completed = attempts.FirstOrDefault(a => a.IsCompleted);
                 if (completed is not null)
                 {
-                    var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(completed.Id, cancellationToken);
+                    var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(completed.Id, cancellationToken);
                     if (answers.Count > 0)
                     {
                         var latest = await BuildPlacementResultAsync(completed, answers, cancellationToken);
@@ -3101,7 +3151,7 @@ namespace RikiPath.Application.Services
                 if (active is null)
                     return ApiResponse<PlacementAttemptSnapshotResponse?>.Success(null);
 
-                var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(active.Id, cancellationToken);
+                var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(active.Id, cancellationToken);
                 // Hết giờ thì không cho resume; FE cho học viên làm lại.
                 if (answers.Count == 0 || IsExpired(active, answers))
                     return ApiResponse<PlacementAttemptSnapshotResponse?>.Success(null);
@@ -3197,7 +3247,7 @@ namespace RikiPath.Application.Services
 
                     if (existing is not null)
                     {
-                        var existingAnswers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(existing.Id, ct);
+                        var existingAnswers = await LoadAttemptAnswersWithLegacyProjectionAsync(existing.Id, ct);
                         if (!request.RestartExisting && existingAnswers.Count > 0 &&
                             existingAnswers.All(answer => answer.MockQuestion.MockTestSection.MockTestId == request.MockTestId) &&
                             !IsExpired(existing, existingAnswers))
@@ -3235,7 +3285,7 @@ namespace RikiPath.Application.Services
                     await unitOfWork.SaveChangesAsync(ct);
 
                     // Load lại để có đủ navigation (Section/Test/Options) dựng snapshot.
-                    var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attempt.Id, ct);
+                    var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(attempt.Id, ct);
                     response = ApiResponse<PlacementAttemptSnapshotResponse>.Created(
                         await BuildSnapshotAsync(attempt, answers, isResumed: false, ct));
                 }, cancellationToken);
@@ -3259,7 +3309,7 @@ namespace RikiPath.Application.Services
                 if (attempt is null)
                     return ApiResponse<PlacementAnswerAckResponse>.Fail(error!, code);
 
-                var snapshots = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attemptId, cancellationToken);
+                var snapshots = await LoadAttemptAnswersWithLegacyProjectionAsync(attemptId, cancellationToken);
                 if (snapshots.Count == 0)
                     return ApiResponse<PlacementAnswerAckResponse>.Fail(
                         "Lượt làm bài không có snapshot hợp lệ.", HttpStatusCode.Conflict);
@@ -3307,7 +3357,7 @@ namespace RikiPath.Application.Services
                 if (attempt is null)
                     return ApiResponse<PlacementAnswersSavedResponse>.Fail(error!, code);
 
-                var snapshots = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attemptId, cancellationToken);
+                var snapshots = await LoadAttemptAnswersWithLegacyProjectionAsync(attemptId, cancellationToken);
                 if (snapshots.Count == 0 || IsExpired(attempt, snapshots))
                     return ApiResponse<PlacementAnswersSavedResponse>.Fail(
                         "Lượt làm bài không hợp lệ hoặc đã hết thời gian.", HttpStatusCode.BadRequest);
@@ -3368,7 +3418,7 @@ namespace RikiPath.Application.Services
                         return;
                     }
 
-                    var snapshots = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attemptId, ct);
+                    var snapshots = await LoadAttemptAnswersWithLegacyProjectionAsync(attemptId, ct);
                     if (snapshots.Count == 0)
                     {
                         response = ApiResponse<PlacementTestResultResponse>.Fail(
@@ -3451,7 +3501,7 @@ namespace RikiPath.Application.Services
                     return ApiResponse<PlacementTestResultResponse>.Fail(
                         "Lượt làm bài này chưa được nộp/chấm điểm.", HttpStatusCode.BadRequest);
 
-                var answers = await unitOfWork.MockTestAnswers.GetByAttemptIdAsync(attemptId, cancellationToken);
+                var answers = await LoadAttemptAnswersWithLegacyProjectionAsync(attemptId, cancellationToken);
                 if (answers.Count == 0)
                     return ApiResponse<PlacementTestResultResponse>.Fail(
                         "Lượt làm bài không có dữ liệu hợp lệ.", HttpStatusCode.Conflict);
@@ -3501,6 +3551,180 @@ namespace RikiPath.Application.Services
             if (attempt.IsCompleted)
                 return (null, HttpStatusCode.BadRequest, "Lượt làm bài này đã được nộp trước đó.");
             return (attempt, HttpStatusCode.OK, null);
+        }
+
+        /// <summary>
+        /// Loads attempt answers without materializing legacy shadow columns from MockQuestions or MockTests.
+        /// Those columns are not present in every deployed schema, but the learner flows below only need
+        /// question content, options, section, test and level data.
+        /// </summary>
+        private async Task<List<MockTestAnswer>> LoadAttemptAnswersWithLegacyProjectionAsync(
+            int attemptId, CancellationToken ct)
+        {
+            var answers = await unitOfWork.MockTestAnswers.Query()
+                .Where(answer => answer.MockTestAttemptId == attemptId)
+                .OrderBy(answer => answer.MockQuestion.MockTestSection!.SortOrder)
+                .ThenBy(answer => answer.MockQuestion.SortOrder)
+                .ToListAsync(ct);
+
+            if (answers.Count == 0)
+                return answers;
+
+            var questionIds = answers.Select(answer => answer.MockQuestionId).Distinct().ToArray();
+            var questionRows = await unitOfWork.MockQuestions.Query()
+                .Where(question => questionIds.Contains(question.Id))
+                .Select(question => new AttemptAnswerQuestionProjection
+                {
+                    QuestionId = question.Id,
+                    QuestionText = question.QuestionText,
+                    QuestionType = question.QuestionType,
+                    InteractionDataJson = question.InteractionDataJson,
+                    AnswerKeyJson = question.AnswerKeyJson,
+                    AudioUrl = question.AudioUrl,
+                    AudioTranscript = question.AudioTranscript,
+                    ImageUrl = question.ImageUrl,
+                    Explanation = question.Explanation,
+                    SortOrder = question.SortOrder,
+                    GroupSortOrder = question.GroupSortOrder,
+                    IsDeleted = question.IsDeleted,
+                    SectionId = question.MockTestSection!.Id,
+                    SectionTitle = question.MockTestSection.Title,
+                    SectionSortOrder = question.MockTestSection.SortOrder,
+                    SectionIsDeleted = question.MockTestSection.IsDeleted,
+                    LanguageSkillId = question.MockTestSection.LanguageSkillId,
+                    LanguageSkillName = question.MockTestSection.LanguageSkill.Name,
+                    LanguageSkillCode = question.MockTestSection.LanguageSkill.Code,
+                    LanguageSkillIsDeleted = question.MockTestSection.LanguageSkill.IsDeleted,
+                    MockTestId = question.MockTestSection.MockTestId,
+                    MockTestTitle = question.MockTestSection.MockTest.Title,
+                    MockTestTimeLimitMinutes = question.MockTestSection.MockTest.TimeLimitMinutes,
+                    MockTestExamKind = question.MockTestSection.MockTest.ExamKind,
+                    MockTestIsDeleted = question.MockTestSection.MockTest.IsDeleted,
+                    MockTestIsArchivedVersion = question.MockTestSection.MockTest.IsArchivedVersion,
+                    MockTestIsManagedWorkflow = question.MockTestSection.MockTest.IsManagedWorkflow,
+                    CertificateLevelId = question.MockTestSection.MockTest.CertificateLevelId,
+                    CertificateLevelCode = question.MockTestSection.MockTest.CertificateLevel.Code,
+                    CertificateLevelIsDeleted = question.MockTestSection.MockTest.CertificateLevel.IsDeleted,
+                    Options = question.Options!
+                        .Select(option => new AttemptAnswerOptionProjection
+                        {
+                            Id = option.Id,
+                            OptionText = option.OptionText,
+                            ImageUrl = option.ImageUrl,
+                            Explanation = option.Explanation,
+                            IsCorrect = option.IsCorrect,
+                            SortOrder = option.SortOrder,
+                            IsDeleted = option.IsDeleted,
+                        })
+                        .ToList(),
+                })
+                .AsSplitQuery()
+                .ToListAsync(ct);
+
+            var levels = new Dictionary<int, CertificateLevel>();
+            var skills = new Dictionary<int, LanguageSkill>();
+            var tests = new Dictionary<int, MockTest>();
+            var sections = new Dictionary<int, MockTestSection>();
+            var questions = new Dictionary<int, MockQuestion>();
+
+            foreach (var row in questionRows)
+            {
+                if (questions.ContainsKey(row.QuestionId))
+                    continue;
+
+                if (!levels.TryGetValue(row.CertificateLevelId, out var level))
+                {
+                    level = new CertificateLevel
+                    {
+                        Id = row.CertificateLevelId,
+                        Code = row.CertificateLevelCode,
+                        IsDeleted = row.CertificateLevelIsDeleted,
+                    };
+                    levels.Add(level.Id, level);
+                }
+
+                if (!skills.TryGetValue(row.LanguageSkillId, out var skill))
+                {
+                    skill = new LanguageSkill
+                    {
+                        Id = row.LanguageSkillId,
+                        Name = row.LanguageSkillName,
+                        Code = row.LanguageSkillCode,
+                        IsDeleted = row.LanguageSkillIsDeleted,
+                    };
+                    skills.Add(skill.Id, skill);
+                }
+
+                if (!tests.TryGetValue(row.MockTestId, out var test))
+                {
+                    test = new MockTest
+                    {
+                        Id = row.MockTestId,
+                        Title = row.MockTestTitle,
+                        TimeLimitMinutes = row.MockTestTimeLimitMinutes,
+                        ExamKind = row.MockTestExamKind,
+                        CertificateLevelId = row.CertificateLevelId,
+                        CertificateLevel = level,
+                        IsDeleted = row.MockTestIsDeleted,
+                        IsArchivedVersion = row.MockTestIsArchivedVersion,
+                        IsManagedWorkflow = row.MockTestIsManagedWorkflow,
+                    };
+                    tests.Add(test.Id, test);
+                }
+
+                if (!sections.TryGetValue(row.SectionId, out var section))
+                {
+                    section = new MockTestSection
+                    {
+                        Id = row.SectionId,
+                        Title = row.SectionTitle,
+                        SortOrder = row.SectionSortOrder,
+                        MockTestId = row.MockTestId,
+                        LanguageSkillId = row.LanguageSkillId,
+                        LanguageSkill = skill,
+                        MockTest = test,
+                        IsDeleted = row.SectionIsDeleted,
+                    };
+                    sections.Add(section.Id, section);
+                }
+
+                var question = new MockQuestion
+                {
+                    Id = row.QuestionId,
+                    QuestionText = row.QuestionText,
+                    QuestionType = row.QuestionType,
+                    InteractionDataJson = row.InteractionDataJson,
+                    AnswerKeyJson = row.AnswerKeyJson,
+                    AudioUrl = row.AudioUrl,
+                    AudioTranscript = row.AudioTranscript,
+                    ImageUrl = row.ImageUrl,
+                    Explanation = row.Explanation,
+                    SortOrder = row.SortOrder,
+                    GroupSortOrder = row.GroupSortOrder,
+                    IsDeleted = row.IsDeleted,
+                    MockTestSectionId = row.SectionId,
+                    MockTestSection = section,
+                    Options = row.Options.Select(option => new MockQuestionOption
+                    {
+                        Id = option.Id,
+                        OptionText = option.OptionText,
+                        ImageUrl = option.ImageUrl,
+                        Explanation = option.Explanation,
+                        IsCorrect = option.IsCorrect,
+                        SortOrder = option.SortOrder,
+                        IsDeleted = option.IsDeleted,
+                    }).ToList(),
+                };
+                questions.Add(question.Id, question);
+            }
+
+            foreach (var answer in answers)
+            {
+                if (answer.MockQuestion is null && questions.TryGetValue(answer.MockQuestionId, out var question))
+                    answer.MockQuestion = question;
+            }
+
+            return answers;
         }
 
         // Tổng thời gian = tổng TimeLimitMinutes của các đề tham gia attempt; tính từ StartedAt phía server.
@@ -3705,6 +3929,52 @@ namespace RikiPath.Application.Services
             int CorrectCount,
             int TotalCount,
             double ScorePercent);
+
+        private sealed class AttemptAnswerQuestionProjection
+        {
+            public int QuestionId { get; set; }
+            public string QuestionText { get; set; } = string.Empty;
+            public string QuestionType { get; set; } = "SingleChoice";
+            public string? InteractionDataJson { get; set; }
+            public string? AnswerKeyJson { get; set; }
+            public string? AudioUrl { get; set; }
+            public string? AudioTranscript { get; set; }
+            public string? ImageUrl { get; set; }
+            public string? Explanation { get; set; }
+            public int SortOrder { get; set; }
+            public int GroupSortOrder { get; set; }
+            public bool IsDeleted { get; set; }
+            public int SectionId { get; set; }
+            public string SectionTitle { get; set; } = string.Empty;
+            public int SectionSortOrder { get; set; }
+            public bool SectionIsDeleted { get; set; }
+            public int LanguageSkillId { get; set; }
+            public string LanguageSkillName { get; set; } = string.Empty;
+            public string? LanguageSkillCode { get; set; }
+            public bool LanguageSkillIsDeleted { get; set; }
+            public int MockTestId { get; set; }
+            public string MockTestTitle { get; set; } = string.Empty;
+            public int MockTestTimeLimitMinutes { get; set; }
+            public ExamKind MockTestExamKind { get; set; }
+            public bool MockTestIsDeleted { get; set; }
+            public bool MockTestIsArchivedVersion { get; set; }
+            public bool MockTestIsManagedWorkflow { get; set; }
+            public int CertificateLevelId { get; set; }
+            public string CertificateLevelCode { get; set; } = string.Empty;
+            public bool CertificateLevelIsDeleted { get; set; }
+            public List<AttemptAnswerOptionProjection> Options { get; set; } = [];
+        }
+
+        private sealed class AttemptAnswerOptionProjection
+        {
+            public int Id { get; set; }
+            public string OptionText { get; set; } = string.Empty;
+            public string? ImageUrl { get; set; }
+            public string? Explanation { get; set; }
+            public bool IsCorrect { get; set; }
+            public int SortOrder { get; set; }
+            public bool IsDeleted { get; set; }
+        }
 
         private static MockAttemptScoringSummary BuildScoringFromProjectedRows(
             string? examKind,
