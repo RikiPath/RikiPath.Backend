@@ -62,6 +62,7 @@ public sealed class ContentTemplatesAndExportController(
         IFormFile? file,
         [FromQuery] UnifiedImportKind expectedKind = UnifiedImportKind.Auto,
         [FromQuery] string? idempotencyKey = null,
+        [FromQuery] bool submitForReview = false,
         CancellationToken ct = default)
     {
         if (file is null || file.Length == 0)
@@ -69,7 +70,7 @@ public sealed class ContentTemplatesAndExportController(
 
         await using var stream = file.OpenReadStream();
         var res = await unifiedImportService.ConfirmFromArchiveAsync(
-            stream, file.FileName, expectedKind, idempotencyKey, claimService.GetUserClaim().Id, ct);
+            stream, file.FileName, expectedKind, idempotencyKey, claimService.GetUserClaim().Id, ct, submitForReview);
         return StatusCode(res.StatusCode, res);
     }
 

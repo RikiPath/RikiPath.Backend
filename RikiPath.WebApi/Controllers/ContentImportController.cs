@@ -17,7 +17,6 @@ namespace RikiPath.Api.Controllers
     [Route("api/content-import")]
     [Authorize(Roles = "ContentAuthor,Admin")]
     public class ContentImportController(IExcelContentImportService importService, IFileStorageService fileStorage,
-        ICurriculumPackageImportService? curriculumImport = null,
         IContentAudioTranscriptionService? transcriptions = null,
         ILogger<ContentImportController>? logger = null,
         IAwsAudioFileStorageService? awsAudio = null) : ControllerBase
@@ -32,16 +31,15 @@ namespace RikiPath.Api.Controllers
         [RequestFormLimits(MultipartBodyLengthLimit = ListeningAudioFilePolicy.MaxBytes + 4L * 1024 * 1024)]
         public async Task<IActionResult> UploadListeningAudio(IFormFile? file, CancellationToken cancellationToken)
         {
-            var extension = file is null ? null : Path.GetExtension(file.FileName);
-            if (file is null || file.Length < 12 || !ListeningAudioFilePolicy.IsSupportedExtension(extension))
-                return BadRequest(ApiResponse<UploadedFileResult>.Fail("Vui lòng chọn file nghe .mp3 hoặc .wav."));
+            if (file is null || file.Length < 4 || !string.Equals(Path.GetExtension(file.FileName), ".mp3", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(ApiResponse<UploadedFileResult>.Fail("Vui lòng chọn file nghe .mp3."));
 
             await using var stream = file.OpenReadStream();
-            if (!await ListeningAudioFilePolicy.HasSupportedAudioHeaderAsync(stream, file.FileName, cancellationToken))
-                return BadRequest(ApiResponse<UploadedFileResult>.Fail("File nghe không có định dạng MP3 hoặc WAV hợp lệ."));
+            if (!await HasMp3HeaderAsync(stream, cancellationToken))
+                return BadRequest(ApiResponse<UploadedFileResult>.Fail("File nghe không có định dạng MP3 hợp lệ."));
 
             if (file.Length > ListeningAudioFilePolicy.MaxBytes)
-                return BadRequest(ApiResponse<UploadedFileResult>.Fail("File âm thanh không được vượt quá 500 MB."));
+                return BadRequest(ApiResponse<UploadedFileResult>.Fail("File MP3 không được vượt quá 500 MB."));
 
             await using var audio = file.OpenReadStream();
             if (transcriptions is not null)
@@ -74,8 +72,7 @@ namespace RikiPath.Api.Controllers
                     return StatusCode(failure.StatusCode, failure);
                 }
             }
-            var contentType = ListeningAudioFilePolicy.GetContentType(extension);
-            var uploaded = await fileStorage.UploadAsync(audio, file.FileName, contentType, "jlpt-listening", cancellationToken);
+            var uploaded = await fileStorage.UploadAsync(audio, file.FileName, "audio/mpeg", "jlpt-listening", cancellationToken);
             uploaded = uploaded with { Url = NormalizeLocalMediaUrl(uploaded.Url) };
             return Ok(ApiResponse<UploadedFileResult>.Success(uploaded));
         }
@@ -241,10 +238,10 @@ namespace RikiPath.Api.Controllers
                     throw new InvalidDataException("Đường dẫn file phải nằm trong thư mục import được phép.");
                 var extension = Path.GetExtension(fullPath).ToLowerInvariant();
                 var contentType = isAudio
-                    ? (ListeningAudioFilePolicy.IsSupportedExtension(extension) ? ListeningAudioFilePolicy.GetContentType(extension) : null)
+                    ? (extension == ".mp3" ? "audio/mpeg" : null)
                     : extension switch { ".jpg" or ".jpeg" => "image/jpeg", ".png" => "image/png", ".webp" => "image/webp", ".gif" => "image/gif", _ => null };
                 if (contentType is null)
-                    throw new InvalidDataException(isAudio ? "Đường dẫn audio phải trỏ tới file .mp3 hoặc .wav." : "Ảnh phải là JPG, PNG, WebP hoặc GIF.");
+                    throw new InvalidDataException(isAudio ? "Đường dẫn audio phải trỏ tới file .mp3." : "Ảnh phải là JPG, PNG, WebP hoặc GIF.");
 
                 for (string? entry = fullPath; entry is not null; entry = Path.GetDirectoryName(entry))
                 {
@@ -254,9 +251,9 @@ namespace RikiPath.Api.Controllers
 
                 await using var audio = System.IO.File.OpenRead(fullPath);
                 if (audio.Length > (isAudio ? 25 * 1024 * 1024 : ImportImageFiles.MaxImageBytes))
-                    throw new InvalidDataException(isAudio ? "File âm thanh tối đa 25 MB." : "Ảnh tối đa 10 MB.");
-                if (isAudio && !await ListeningAudioFilePolicy.HasSupportedAudioHeaderAsync(audio, fullPath, cancellationToken))
-                    throw new InvalidDataException("File nghe không có định dạng MP3 hoặc WAV hợp lệ.");
+                    throw new InvalidDataException(isAudio ? "MP3 tối đa 25 MB." : "Ảnh tối đa 10 MB.");
+                if (isAudio && !await HasMp3HeaderAsync(audio, cancellationToken))
+                    throw new InvalidDataException("File nghe không có định dạng MP3 hợp lệ.");
                 audio.Position = 0;
                 if (!isAudio)
                 {
@@ -293,6 +290,18 @@ namespace RikiPath.Api.Controllers
             }
         }
 
+        private static async Task<bool> HasMp3HeaderAsync(Stream audio, CancellationToken cancellationToken)
+        {
+            var header = new byte[4];
+            if (await audio.ReadAtLeastAsync(header, header.Length, false, cancellationToken) < header.Length)
+                return false;
+
+            var hasId3 = header[0] == 'I' && header[1] == 'D' && header[2] == '3' && header[3] is >= 2 and <= 4;
+            var hasMp3Frame = header[0] == 0xff && (header[1] & 0xe6) == 0xe2 &&
+                (header[1] & 0x18) != 0x08 && (header[2] & 0xf0) != 0xf0 && (header[2] & 0x0c) != 0x0c;
+            return hasId3 || hasMp3Frame;
+        }
+
         /// <summary>
         /// Lưu các dòng hợp lệ từ bản xem trước thành bản nháp của tác giả. Với file lớn,
         /// gửi các nhóm dòng tuần tự cùng BatchId; chỉ gửi duyệt khi mọi nhóm đã lưu xong.
@@ -322,52 +331,6 @@ namespace RikiPath.Api.Controllers
             }
 
             return Ok(result);
-        }
-
-        [HttpGet("curriculum-package/inventory")]
-        [ProducesResponseType(typeof(ApiResponse<CurriculumPackageInventoryResponse>), StatusCodes.Status200OK)]
-        public async Task<IActionResult> GetCurriculumPackageInventory(CancellationToken cancellationToken)
-        {
-            if (curriculumImport is null)
-                return StatusCode(503, ApiResponse<CurriculumPackageInventoryResponse>.Fail("Dịch vụ nhập gói giáo trình chưa được kích hoạt."));
-
-            var result = await curriculumImport.GetInventoryAsync(cancellationToken);
-            return result.IsSuccess ? Ok(result) : BadRequest(result);
-        }
-
-        [HttpPost("curriculum-package/preview")]
-        [ProducesResponseType(typeof(ApiResponse<CurriculumPackagePreviewResponse>), StatusCodes.Status200OK)]
-        [ProducesResponseType(typeof(ApiResponse<CurriculumPackagePreviewResponse>), StatusCodes.Status400BadRequest)]
-        public async Task<IActionResult> PreviewCurriculumPackage(
-            [FromBody] CurriculumPackagePreviewRequest request,
-            CancellationToken cancellationToken)
-        {
-            if (curriculumImport is null)
-                return StatusCode(503, ApiResponse<CurriculumPackagePreviewResponse>.Fail("Dịch vụ nhập gói giáo trình chưa được kích hoạt."));
-
-            var result = await curriculumImport.PreviewAsync(request ?? new CurriculumPackagePreviewRequest(), cancellationToken);
-            return result.IsSuccess ? Ok(result) : BadRequest(result);
-        }
-
-        [HttpPost("curriculum-package/confirm")]
-        [ProducesResponseType(typeof(ApiResponse<CurriculumPackageConfirmResponse>), StatusCodes.Status200OK)]
-        [ProducesResponseType(typeof(ApiResponse<CurriculumPackageConfirmResponse>), StatusCodes.Status400BadRequest)]
-        public async Task<IActionResult> ConfirmCurriculumPackage(
-            [FromBody] CurriculumPackageConfirmRequest request,
-            CancellationToken cancellationToken)
-        {
-            if (curriculumImport is null)
-                return StatusCode(503, ApiResponse<CurriculumPackageConfirmResponse>.Fail("Dịch vụ nhập gói giáo trình chưa được kích hoạt."));
-
-            var actorUserId = GetCurrentUserId();
-            if (actorUserId is null)
-                return Unauthorized(ApiResponse<CurriculumPackageConfirmResponse>.Fail("Không xác định được thông tin người dùng."));
-
-            var result = await curriculumImport.ConfirmAsync(
-                request ?? new CurriculumPackageConfirmRequest(),
-                actorUserId.Value,
-                cancellationToken);
-            return result.IsSuccess ? Ok(result) : BadRequest(result);
         }
 
         /// <summary>

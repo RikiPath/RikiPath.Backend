@@ -62,7 +62,7 @@ namespace RikiPath.WebApi.Controllers
             if (transcriptions is not null && claims is not null &&
                 fileStorageService is not LocalDevMediaStorageService &&
                 (User.IsInRole("ContentAuthor") || User.IsInRole("Admin")) &&
-                RikiPath.Application.Services.ListeningAudioFilePolicy.IsSupportedExtension(ext))
+                ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {

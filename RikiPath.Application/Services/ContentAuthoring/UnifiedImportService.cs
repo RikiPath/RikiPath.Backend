@@ -21,7 +21,8 @@ namespace RikiPath.Application.Services.ContentAuthoring;
 public sealed partial class UnifiedImportService(
     IUnitOfWork unitOfWork,
     IQuestionBankService questionBankService,
-    IFileStorageService fileStorage) : IUnifiedImportService
+    IFileStorageService fileStorage,
+    ISidebarCounterNotifier? sidebarNotifier = null) : IUnifiedImportService
 {
     private const long MaxUploadBytes = 25 * 1024 * 1024;
     private const long MaxZipUncompressedBytes = 50 * 1024 * 1024;
@@ -133,7 +134,9 @@ public sealed partial class UnifiedImportService(
                     PassagesDrafted = existing.Count(e => e.EntityType == ImportEntityType.Passage),
                     QuestionsDrafted = existing.Count(e => e.EntityType == ImportEntityType.QuestionBank),
                     ExamDraftId = existing.FirstOrDefault(e => e.EntityType is ImportEntityType.MockTest or ImportEntityType.PracticeSet)?.TargetEntityId,
-                    ResultingStatus = ContentStatus.Draft,
+                    ResultingStatus = existing[0].Status == ContentApprovalStatus.PendingReview
+                        ? ContentStatus.PendingReview
+                        : ContentStatus.Draft,
                     Warnings = ["Yêu cầu này đã được xác nhận trước đó (idempotent)."],
                 });
             }
@@ -321,8 +324,11 @@ public sealed partial class UnifiedImportService(
         }
         else if (bank.Status == ContentApprovalStatus.PendingReview)
             return ApiResponse<ConfirmUnifiedImportResponse>.Conflict("Đề này đang chờ admin duyệt.");
+        var submitNow = request.SubmitForReview;
+        var targetStatus = submitNow ? ContentApprovalStatus.PendingReview : ContentApprovalStatus.Draft;
+        var now = DateTime.UtcNow;
         bank.PayloadJson = payloadJson;
-        bank.Status = ContentApprovalStatus.Draft;
+        bank.Status = targetStatus;
         bank.LatestBatchId = batchId;
         var approval = new ContentApprovalRequest
         {
@@ -331,19 +337,31 @@ public sealed partial class UnifiedImportService(
             TargetEntityId = bank.TargetEntityId,
             RowKey = $"{payload.Title} / {level.Code}", PayloadJson = payloadJson,
             SourceRowNumber = 1, SourceFileName = request.SourceFileName,
-            Status = ContentApprovalStatus.Draft, SubmittedByUserId = actorUserId,
-            SubmittedAt = DateTime.UtcNow, SourceType = NormalizeSourceType(request.SourceFormat),
+            Status = targetStatus, SubmittedByUserId = actorUserId,
+            SubmittedAt = now, SourceType = NormalizeSourceType(request.SourceFormat),
             SourceReference = blueprint.SourceReference,
             CertificateLevelId = level.Id,
             IdempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim()
         };
+        if (submitNow)
+        {
+            ReviewHistoryHelper.Append(approval, "Submitted", ContentApprovalStatus.Draft, ContentApprovalStatus.PendingReview, actorUserId, $"User #{actorUserId}", now);
+        }
         await unitOfWork.ContentApprovalRequests.AddAsync(approval, ct);
         await unitOfWork.SaveChangesAsync(ct);
+        if (submitNow && sidebarNotifier is not null)
+        {
+            await sidebarNotifier.NotifyAdminsAsync("unified_import_submitted", ct);
+            await sidebarNotifier.NotifyUsersAsync([actorUserId], "unified_import_submitted", ct);
+        }
         var result = new ConfirmUnifiedImportResponse
         {
             BatchId = batchId, ExamDraftId = null, PassagesDrafted = passageCount,
-            QuestionsDrafted = questionCount, ResultingStatus = ContentStatus.Draft,
-            Warnings = ["Đã lưu bản nháp trong Content Bank; các bảng đề thi chỉ được ghi sau khi admin duyệt."]
+            QuestionsDrafted = questionCount,
+            ResultingStatus = submitNow ? ContentStatus.PendingReview : ContentStatus.Draft,
+            Warnings = [submitNow
+                ? "Đã gửi nội dung để quản trị viên xét duyệt."
+                : "Đã lưu bản nháp; nội dung sẽ được đưa vào kho học liệu sau khi quản trị viên duyệt."]
         };
         return ApiResponse<ConfirmUnifiedImportResponse>.Success(result);
     }
@@ -354,7 +372,8 @@ public sealed partial class UnifiedImportService(
         UnifiedImportKind expectedKind,
         string? idempotencyKey,
         int actorUserId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool submitForReview = false)
     {
         await using var buffer = new MemoryStream();
         await CopyBoundedAsync(zipOrDataStream, buffer, MaxUploadBytes, ct);
@@ -393,6 +412,7 @@ public sealed partial class UnifiedImportService(
                 SourceFileName = preview.FileName,
                 SourceFormat = "Zip",
                 IdempotencyKey = idempotencyKey,
+                SubmitForReview = submitForReview,
                 ExamBlueprint = preview.ExamBlueprint,
                 Rows = preview.Rows,
             }, extractedStreams, actorUserId, ct);
