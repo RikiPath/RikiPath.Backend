@@ -61,7 +61,6 @@ public sealed class CohortEnrollmentEntitlementService(IUnitOfWork uow, IClaimSe
 
         var cohort = await uow.StudyCohorts.Query()
             .AsNoTracking()
-            .Include(x => x.Plan)
             .SingleOrDefaultAsync(x => x.Id == cohortId, ct);
         if (cohort is null)
             return ApiResponse<object>.Fail("Không tìm thấy lớp học định kỳ.", HttpStatusCode.NotFound);
@@ -101,7 +100,6 @@ public sealed class CohortEnrollmentEntitlementService(IUnitOfWork uow, IClaimSe
         var row = new CohortEnrollmentEntitlement
         {
             StudyCohortId = cohortId,
-            PlanId = cohort.PlanId,
             LearnerId = request.LearnerId,
             EntitlementReference = reference,
             SourceType = sourceType,
@@ -252,7 +250,7 @@ public sealed class CohortEnrollmentEntitlementService(IUnitOfWork uow, IClaimSe
         var now = DateTime.UtcNow;
         var rows = await uow.CohortEnrollmentEntitlements.Query()
             .AsNoTracking()
-            .Include(x => x.StudyCohort).ThenInclude(c => c.Plan).ThenInclude(p => p.CertificateLevel)
+            .Include(x => x.StudyCohort)
             .Where(x => !x.IsDeleted && x.LearnerId == actor.Id)
             .OrderByDescending(x => x.Id)
             .Select(x => new
@@ -260,7 +258,7 @@ public sealed class CohortEnrollmentEntitlementService(IUnitOfWork uow, IClaimSe
                 x.Id,
                 x.StudyCohortId,
                 CohortName = x.StudyCohort.Name,
-                Level = x.StudyCohort.Plan.CertificateLevel.Code,
+                Level = x.StudyCohort.Level,
                 StartsAt = x.StudyCohort.StartsAt,
                 x.PlanId,
                 x.EntitlementReference,

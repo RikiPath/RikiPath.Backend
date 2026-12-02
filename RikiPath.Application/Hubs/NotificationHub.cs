@@ -4,11 +4,13 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.Common;
 using RikiPath.Application.Helpers;
+using RikiPath.Application.IServices;
+using RikiPath.Domain.Enums;
 
 namespace RikiPath.Application.Hubs;
 
 [Authorize]
-public class NotificationHub(IUnitOfWork? unitOfWork = null) : Hub
+public class NotificationHub(IUnitOfWork? unitOfWork = null, ISidebarCounterService? sidebarCounters = null) : Hub
 {
     public override async Task OnConnectedAsync()
     {
@@ -38,6 +40,19 @@ public class NotificationHub(IUnitOfWork? unitOfWork = null) : Hub
         {
             await PushCountsToCallerAsync(userId.Value);
         }
+    }
+
+    public async Task RequestSidebarCounters()
+    {
+        var userId = TryGetUserId();
+        var rawRole = Context.User?.FindFirst(ClaimTypes.Role)?.Value;
+        if (userId is not int id || !Enum.TryParse<Role>(rawRole, true, out var role) || sidebarCounters is null)
+            return;
+
+        var result = await sidebarCounters.GetForUserAsync(id, role, Context.ConnectionAborted);
+        if (result.IsSuccess && result.Result is not null)
+            await Clients.Caller.SendAsync("SidebarCountersChanged",
+                new { Reason = "sync", Snapshot = result.Result }, Context.ConnectionAborted);
     }
 
     private async Task PushCountsToCallerAsync(int userId)

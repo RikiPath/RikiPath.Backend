@@ -23,9 +23,14 @@ public sealed class AdminDashboardService(IUnitOfWork unitOfWork, IClaimService 
         var pendingContent = await unitOfWork.ContentApprovalRequests.Query()
             .CountAsync(x => !x.IsDeleted && x.Status == ContentApprovalStatus.PendingReview, cancellationToken);
         var pendingMentorSchedules = await unitOfWork.MentorAvailabilities.Query()
-            .CountAsync(x => !x.IsDeleted && !x.IsApproved && x.RejectedAt == null && x.TeachingProposalId == null && x.StartTime > now, cancellationToken);
-        var pendingTeachingProposals = await unitOfWork.MentorTeachingProposals.Query()
-            .CountAsync(x => x.Status == MentorTeachingProposalStatus.PendingReview, cancellationToken);
+            .CountAsync(x => !x.IsDeleted && !x.IsApproved && x.RejectedAt == null && x.TeachingProposalId == null && x.StartTime > now
+                && !unitOfWork.StudyCohorts.Query().Any(c => c.Sessions.Any(s => s.AvailabilityId == x.Id)), cancellationToken);
+        var pendingTeachingProposals = 0;
+        var pendingCohortMentorInvitations = await unitOfWork.StudyCohortMentorInvitations.Query()
+            .CountAsync(x => x.Status == StudyCohortMentorInvitation.Pending, cancellationToken);
+        var cohortMentorChangeRequests = await unitOfWork.StudyCohortMentorInvitations.Query()
+            .CountAsync(x => x.Status == StudyCohortMentorInvitation.ChangeRequested
+                || (x.Status == StudyCohortMentorInvitation.Declined && x.Cohort.Status == "Draft"), cancellationToken);
         var pendingVerifications = await unitOfWork.MentorProfiles.Query()
             .CountAsync(x => !x.IsDeleted && x.VerificationStatus == MentorVerificationStatus.Pending
                 && !x.Mentor.IsDeleted, cancellationToken);
@@ -169,6 +174,8 @@ public sealed class AdminDashboardService(IUnitOfWork unitOfWork, IClaimService 
             PendingContent = pendingContent,
             PendingMentorSchedules = pendingMentorSchedules,
             PendingTeachingProposals = pendingTeachingProposals,
+            PendingCohortMentorInvitations = pendingCohortMentorInvitations,
+            CohortMentorChangeRequests = cohortMentorChangeRequests,
             PendingVerifications = pendingVerifications,
             PendingSlotCancelRequests = pendingSlotCancelRequests,
             PendingSlotChangeRequests = pendingSlotChangeRequests,

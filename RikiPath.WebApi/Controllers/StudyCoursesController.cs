@@ -98,7 +98,29 @@ public sealed class StudyCoursesController(
     [HttpGet("my-entitlements"), Authorize(Roles = "Learner")]
     public async Task<IActionResult> MyEntitlements(CancellationToken ct) => Result(await entitlements.MyEntitlementsAsync(ct));
     [HttpPost("cohorts"), Authorize(Roles = "Admin")]
-    public async Task<IActionResult> CreateCohort(SaveStudyCohort r, CancellationToken ct) => Result(await service.SaveCohortAsync(null, r, ct));
+    public async Task<IActionResult> CreateCohort(CreateAdminCohortRequest r, CancellationToken ct)
+        => Result(await service.CreateAdminCohortAsync(r, ct));
+    [HttpPost("cohorts/mentor-candidates"), Authorize(Roles = "Admin")]
+    public async Task<IActionResult> CohortMentorCandidates(AdminCohortMentorCandidatesRequest r, CancellationToken ct)
+        => Result(await service.AdminCohortMentorCandidatesAsync(r, ct));
+    [HttpGet("cohort-mentor-invitations"), Authorize(Roles = "Admin,Mentor")]
+    public async Task<IActionResult> CohortMentorInvitations([FromQuery] int? cohortId, CancellationToken ct)
+        => Result(await service.CohortMentorInvitationsAsync(cohortId, ct));
+    [HttpPost("cohorts/{cohortId:int}/mentor-invitations"), Authorize(Roles = "Admin")]
+    public async Task<IActionResult> InviteCohortMentor(int cohortId, InviteCohortMentorRequest r, CancellationToken ct)
+        => Result(await service.InviteCohortMentorAsync(cohortId, r, ct));
+    [HttpPost("cohort-mentor-invitations/{invitationId:int}/accept"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> AcceptCohortMentorInvitation(int invitationId, CancellationToken ct)
+        => Result(await service.AcceptCohortMentorInvitationAsync(invitationId, ct));
+    [HttpPost("cohort-mentor-invitations/{invitationId:int}/decline"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> DeclineCohortMentorInvitation(int invitationId, DeclineCohortInvitationRequest r, CancellationToken ct)
+        => Result(await service.DeclineCohortMentorInvitationAsync(invitationId, r, ct));
+    [HttpPost("cohort-mentor-invitations/{invitationId:int}/cancel"), Authorize(Roles = "Admin")]
+    public async Task<IActionResult> CancelCohortMentorInvitation(int invitationId, CancellationToken ct)
+        => Result(await service.CancelCohortMentorInvitationAsync(invitationId, ct));
+    [HttpPost("cohorts/{cohortId:int}/mentor-change-requests"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> RequestCohortMentorChange(int cohortId, RequestCohortMentorChangeRequest r, CancellationToken ct)
+        => Result(await service.RequestCohortMentorChangeAsync(cohortId, r, ct));
     /// <summary>
     /// Admin xem trước xung đột lịch dạy của Mentor (trùng giờ, thời gian nghỉ, giới hạn ngày/tuần) cho các khung giờ đã chọn.
     /// Chỉ mang tính tham khảo; khi lưu/công bố lớp hệ thống vẫn kiểm tra lại trong giao dịch.
@@ -235,11 +257,11 @@ public sealed class StudyCoursesController(
         return ProposalAttachmentStreamHelper.StreamPrivateVerificationResult(
             this, file, $"minh-chung-chuyen-lop-{requestId}", download);
     }
-    /// <summary>Xem trước tác động khi thay cố vấn chính cho các buổi còn lại của lớp.</summary>
+    /// <summary>Xem trước điều kiện thay mentor cho các buổi còn lại của lớp.</summary>
     [HttpGet("cohorts/{cohortId:int}/mentor-replacement/preview"), Authorize(Roles = "Admin")]
     public async Task<IActionResult> PreviewMentorReplacement(int cohortId, [FromQuery] int mentorId, [FromQuery] int? fromSessionNumber, CancellationToken ct)
         => Result(await service.PreviewMentorReplacementAsync(cohortId, mentorId, fromSessionNumber, ct));
-    /// <summary>Admin xác nhận thay cố vấn chính; buổi đã diễn ra giữ cố vấn thực dạy.</summary>
+    /// <summary>Admin gửi lời mời mentor mới; mentor xác nhận trước khi thay các buổi còn lại.</summary>
     [HttpPost("cohorts/{cohortId:int}/mentor-replacement"), Authorize(Roles = "Admin")]
     public async Task<IActionResult> ReplaceCohortMentor(int cohortId, ReplaceCohortMentorRequest r, CancellationToken ct)
         => Result(await service.ReplaceCohortMentorAsync(cohortId, r, ct));
