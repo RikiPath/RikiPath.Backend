@@ -108,7 +108,7 @@ namespace RikiPath.Infrastructure.Repositories
 
         public async Task<(int Total, int Completed)> GetCompletionStatsAsync(int userId)
         {
-            var total = await _context.Lessons.CountAsync();
+            var total = await _context.Lessons.CountAsync(l => !l.IsDeleted && l.Status == ContentStatus.Published);
             var completed = await _context.LessonProgresses
                 .CountAsync(x => x.UserId == userId && x.IsCompleted);
 

@@ -12,6 +12,5 @@ namespace RikiPath.Domain.Enums
         QuestionBank,
         PracticeSet,
         Passage,
-        SrsCardTemplate,
     }
 }

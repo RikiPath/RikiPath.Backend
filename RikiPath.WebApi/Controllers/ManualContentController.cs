@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using RikiPath.Application;
+using RikiPath.Application.Responses.Content;
 using RikiPath.Application.Services;
 using RikiPath.Domain.Enums;
 
@@ -34,6 +35,16 @@ public sealed class ManualContentController(ManualContentService service, IUnitO
     public async Task<IActionResult> Lessons(int levelId, CancellationToken ct) => Ok(
         await uow.Lessons.Query().Where(x => !x.IsDeleted && x.CertificateLevelId == levelId)
             .OrderBy(x => x.Title).Select(x => new { x.Id, x.Title }).ToListAsync(ct));
+
+    [HttpPost("unified/{type}/search")]
+    public async Task<IActionResult> SearchUnified(
+        ImportEntityType type,
+        [FromBody] UnifiedAuthorContentSearchRequest? filter,
+        CancellationToken ct)
+    {
+        var result = await service.SearchUnifiedAsync(type, filter ?? new(), ct);
+        return StatusCode(result.StatusCode, result);
+    }
 
     [HttpGet("items/{type}")]
     public async Task<IActionResult> List(ImportEntityType type, [FromQuery] ContentApprovalStatus? status, CancellationToken ct)
@@ -83,9 +94,15 @@ public sealed class ManualContentController(ManualContentService service, IUnitO
 
     [HttpPost("items/{type}")]
     [HttpPut("items/{type}/{id:int}")]
-    public async Task<IActionResult> Save(ImportEntityType type, int? id, [FromBody] JsonElement input, CancellationToken ct)
+    public async Task<IActionResult> Save(
+        ImportEntityType type,
+        int? id,
+        [FromBody] JsonElement input,
+        [FromQuery] bool submitForReview = false,
+        [FromQuery] int? targetEntityId = null,
+        CancellationToken ct = default)
     {
-        var result = await service.SaveAsync(type, id, input, ct);
+        var result = await service.SaveAsync(type, id, input, ct, submitForReview, targetEntityId);
         return StatusCode(result.StatusCode, result);
     }
 

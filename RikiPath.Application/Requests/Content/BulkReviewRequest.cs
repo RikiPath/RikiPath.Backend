@@ -9,6 +9,7 @@
     {
         public int RequestId { get; set; }
         public bool Approve { get; set; }
+        public bool RequestChanges { get; set; }
         public string? ReviewNote { get; set; }   // riêng cho request này
     }
 }

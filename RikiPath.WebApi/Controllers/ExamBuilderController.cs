@@ -43,6 +43,13 @@ public sealed class ExamBuilderController(
         return StatusCode(res.StatusCode, res);
     }
 
+    [HttpPost("submit")]
+    public async Task<IActionResult> SaveAndSubmit([FromBody] ExamBuilderDto request, CancellationToken ct)
+    {
+        var res = await examBuilderService.SaveAndSubmitAsync(request, claimService.GetUserClaim().Id, ct);
+        return StatusCode(res.StatusCode, res);
+    }
+
     [HttpPost("{examId:int}/new-version")]
     public async Task<IActionResult> CreateNewVersion(int examId, CancellationToken ct)
     {

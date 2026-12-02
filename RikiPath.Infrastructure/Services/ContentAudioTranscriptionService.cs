@@ -24,9 +24,8 @@ public sealed class ContentAudioTranscriptionService(
         Stream audio, string fileName, int authorId, CancellationToken ct)
     {
         if (authorId <= 0) throw new ArgumentException("Không xác định được người tải audio.");
-        var extension = Path.GetExtension(fileName);
-        if (!ListeningAudioFilePolicy.IsSupportedExtension(extension))
-            throw new ArgumentException("Vui lòng chọn file MP3 hoặc WAV.");
+        if (!Path.GetExtension(fileName).Equals(".mp3", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Vui lòng chọn file MP3.");
 
         await using var buffered = new MemoryStream();
         var buffer = new byte[81920];
@@ -34,15 +33,14 @@ public sealed class ContentAudioTranscriptionService(
         while ((count = await audio.ReadAsync(buffer, ct)) > 0)
         {
             if (buffered.Length + count > ListeningAudioFilePolicy.MaxBytes)
-                throw new ArgumentException("File âm thanh không được vượt quá 500 MB.");
+                throw new ArgumentException("File MP3 không được vượt quá 500 MB.");
             await buffered.WriteAsync(buffer.AsMemory(0, count), ct);
         }
         buffered.Position = 0;
-        if (!await ListeningAudioFilePolicy.HasSupportedAudioHeaderAsync(buffered, fileName, ct))
-            throw new ArgumentException("File nghe không có định dạng MP3 hoặc WAV hợp lệ.");
+        if (!await ListeningAudioFilePolicy.HasMp3HeaderAsync(buffered, ct))
+            throw new ArgumentException("File nghe không có định dạng MP3 hợp lệ.");
         buffered.Position = 0;
-        var contentType = ListeningAudioFilePolicy.GetContentType(extension);
-        var uploaded = await files.UploadAsync(buffered, fileName, contentType, "jlpt-listening", ct);
+        var uploaded = await files.UploadAsync(buffered, fileName, "audio/mpeg", "jlpt-listening", ct);
         try
         {
             var transcription = await QueueAsync(uploaded.Url, authorId, ct)
@@ -285,7 +283,7 @@ public sealed class ContentAudioTranscriptionService(
                     .SetProperty(x => x.ErrorCode, code)
                     .SetProperty(x => x.ErrorMessage, code == "AUDIO_TRANSCRIPTION_ACCESS_DENIED"
                         ? "AWS chưa cấp đủ quyền đọc audio hoặc nhận dạng tiếng Nhật."
-                        : "Chưa nhận dạng được audio. Kiểm tra file âm thanh (MP3/WAV) và cấu hình AWS rồi thử lại.")
+                        : "Chưa nhận dạng được audio. Kiểm tra file MP3 và cấu hình AWS rồi thử lại.")
                     .SetProperty(x => x.NextAttemptAtUtc, now)
                     .SetProperty(x => x.UpdatedAtUtc, now).SetProperty(x => x.LeaseId, (Guid?)null)
                     .SetProperty(x => x.LeaseExpiresAtUtc, (DateTime?)null), ct);
@@ -314,7 +312,7 @@ public sealed class ContentAudioTranscriptionService(
             uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.AbsoluteUri.Length > 2048 ||
             !uri.AbsolutePath.StartsWith("/storage/v1/object/public/" +
                 Uri.EscapeDataString(settings.Supabase.Bucket) + "/", StringComparison.Ordinal) ||
-            !ListeningAudioFilePolicy.IsSupportedExtension(Path.GetExtension(uri.AbsolutePath)))
+            !uri.AbsolutePath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
             return null;
         return uri.AbsoluteUri;
     }

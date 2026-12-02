@@ -94,7 +94,7 @@ public sealed class AwsAudioFileStorageService(AppSettings appSettings) : IAwsAu
         // A filename in Excel is resolved against the selected directory, never guessed as an S3 object.
         if (!Uri.TryCreate(reference, UriKind.Absolute, out var uri) || uri.Scheme is not ("s3" or "https" or "http") ||
             !TryGetObjectKey(reference, out var key) || IsPrivateKey(key) ||
-            (!key.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) && !key.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))) return false;
+            !key.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) return false;
         var prefix = Settings.ContentPrefix.Trim('/') + "/";
         if (key.StartsWith(prefix, StringComparison.Ordinal))
         {

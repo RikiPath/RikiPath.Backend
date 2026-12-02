@@ -150,14 +150,20 @@ public class SrsCardTemplateService(
             KanjiId = data.KanjiId,
             GrammarPatternId = data.GrammarPatternId,
             NormalizedContentKey = data.NormalizedKey,
-            Status = ContentStatus.Draft,
+            Status = request.SubmitForReview ? ContentStatus.PendingReview : ContentStatus.Draft,
             Version = 1,
             SubmittedByUserId = authorId,
+            SubmittedAtUtc = request.SubmitForReview ? utcNow : null,
             CreatedDate = utcNow,
         };
 
         await unitOfWork.SrsCardTemplates.AddAsync(entity, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (request.SubmitForReview && sidebarNotifier is not null)
+        {
+            await sidebarNotifier.NotifyAdminsAsync("srs_template_submitted", cancellationToken);
+            await sidebarNotifier.NotifyUsersAsync([authorId], "srs_template_submitted", cancellationToken);
+        }
 
         var loaded = await unitOfWork.SrsCardTemplates.GetDetailedByIdAsync(entity.Id, cancellationToken) ?? entity;
         return ApiResponse<SrsCardTemplateResponse>.Created(Map(loaded));
@@ -176,7 +182,7 @@ public class SrsCardTemplateService(
         if (!isAdmin && entity.SubmittedByUserId != authorId)
             return ApiResponse<SrsCardTemplateResponse>.Fail("Bạn không có quyền chỉnh sửa thẻ mẫu này.", HttpStatusCode.Forbidden);
         if (!isAdmin && entity.Status is ContentStatus.Published or ContentStatus.PendingReview)
-            return ApiResponse<SrsCardTemplateResponse>.Fail("Chỉ có thể chỉnh sửa thẻ ở trạng thái Draft, Rejected hoặc Unpublished.", HttpStatusCode.Conflict);
+            return ApiResponse<SrsCardTemplateResponse>.Fail("Chỉ có thể chỉnh sửa thẻ chưa duyệt hoặc cần chỉnh sửa.", HttpStatusCode.Conflict);
 
         var validation = await ResolveAndValidateTemplateFieldsAsync(request, cancellationToken);
         if (!validation.IsSuccess)
@@ -211,13 +217,25 @@ public class SrsCardTemplateService(
         entity.GrammarPatternId = data.GrammarPatternId;
         entity.NormalizedContentKey = data.NormalizedKey;
         if (!isAdmin)
-            entity.Status = ContentStatus.Draft;
+        {
+            entity.Status = request.SubmitForReview ? ContentStatus.PendingReview : ContentStatus.Draft;
+            if (request.SubmitForReview)
+            {
+                entity.SubmittedAtUtc = DateTime.UtcNow;
+                entity.ReviewNote = null;
+            }
+        }
         else if (entity.Status == ContentStatus.Published)
             entity.Version++;
         entity.ModifiedDate = DateTime.UtcNow;
 
         unitOfWork.SrsCardTemplates.Update(entity);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!isAdmin && request.SubmitForReview && sidebarNotifier is not null)
+        {
+            await sidebarNotifier.NotifyAdminsAsync("srs_template_submitted", cancellationToken);
+            await sidebarNotifier.NotifyUsersAsync([authorId], "srs_template_submitted", cancellationToken);
+        }
 
         return ApiResponse<SrsCardTemplateResponse>.Success(Map(entity));
     }
@@ -262,8 +280,8 @@ public class SrsCardTemplateService(
             return ApiResponse<bool>.NotFound("Không tìm thấy thẻ mẫu SRS.");
         if (!isAdmin && entity.SubmittedByUserId != authorId)
             return ApiResponse<bool>.Fail("Không có quyền xóa thẻ mẫu này.", HttpStatusCode.Forbidden);
-        if (!isAdmin && entity.Status is not (ContentStatus.Draft or ContentStatus.Rejected))
-            return ApiResponse<bool>.Fail("Chỉ có thể xóa thẻ ở trạng thái Draft hoặc Rejected.", HttpStatusCode.Conflict);
+        if (!isAdmin && entity.Status is not (ContentStatus.Draft or ContentStatus.Rejected or ContentStatus.ChangesRequested))
+            return ApiResponse<bool>.Fail("Chỉ có thể xóa thẻ chưa duyệt hoặc cần chỉnh sửa.", HttpStatusCode.Conflict);
 
         entity.IsDeleted = true;
         entity.ModifiedDate = DateTime.UtcNow;
@@ -279,7 +297,7 @@ public class SrsCardTemplateService(
         CancellationToken cancellationToken = default)
     {
         if (!request.Approve && string.IsNullOrWhiteSpace(request.ReviewNote))
-            return ApiResponse<SrsCardTemplateResponse>.Fail("Vui lòng nhập lý do từ chối thẻ mẫu.", HttpStatusCode.BadRequest);
+            return ApiResponse<SrsCardTemplateResponse>.Fail("Vui lòng nhập phản hồi hoặc lý do cần chỉnh sửa.", HttpStatusCode.BadRequest);
 
         SrsCardTemplate? updated = null;
         ApiResponse<SrsCardTemplateResponse>? error = null;
@@ -301,7 +319,9 @@ public class SrsCardTemplateService(
 
             var utcNow = DateTime.UtcNow;
             var beforeJson = JsonSerializer.Serialize(new { entity.Status, entity.Version });
-            entity.Status = request.Approve ? ContentStatus.Published : ContentStatus.Rejected;
+            entity.Status = request.Approve
+                ? ContentStatus.Published
+                : (request.RequestChanges ? ContentStatus.ChangesRequested : ContentStatus.Rejected);
             entity.ReviewedByAdminId = adminId;
             entity.ReviewedAtUtc = utcNow;
             entity.ReviewNote = string.IsNullOrWhiteSpace(request.ReviewNote) ? null : request.ReviewNote.Trim();
@@ -318,7 +338,7 @@ public class SrsCardTemplateService(
                 ActorUserId = adminId,
                 EntityType = nameof(SrsCardTemplate),
                 EntityId = entity.Id,
-                Action = request.Approve ? "Approve" : "Reject",
+                Action = request.Approve ? "Approve" : (request.RequestChanges ? "RequestChanges" : "Reject"),
                 BeforeJson = beforeJson,
                 AfterJson = JsonSerializer.Serialize(new { entity.Status, entity.Version }),
                 Reason = entity.ReviewNote,
