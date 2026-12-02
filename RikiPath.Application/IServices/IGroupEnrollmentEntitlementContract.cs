@@ -16,7 +16,6 @@ public interface IGroupEnrollmentEntitlementContract
 {
     GroupEnrollmentEntitlementDecision EvaluateGroupEnrollment(
         StudyCohort cohort,
-        StudyCoursePlan plan,
         int learnerId,
         string? entitlementReference);
 }

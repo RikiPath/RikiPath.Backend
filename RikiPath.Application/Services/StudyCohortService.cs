@@ -81,8 +81,7 @@ public sealed partial class StudyCourseService
             await enrollmentDeadlines.ProcessAllPastCutoffCohortsAsync(ct);
         }
         var mentorFilter = filter?.MentorId;
-        IQueryable<StudyCohort> query = uow.StudyCohorts.Query().Include(x => x.Plan).ThenInclude(x => x.CertificateLevel).ThenInclude(x => x.CertificateType)
-            .Include(x => x.GroupPolicy)
+        IQueryable<StudyCohort> query = uow.StudyCohorts.Query().Include(x => x.GroupPolicy)
             .Include(x => x.Mentor).Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
             .Include(x => x.Enrollments).ThenInclude(e => e.Sessions)
             .AsSplitQuery();
@@ -91,7 +90,7 @@ public sealed partial class StudyCourseService
             query = query.Include(x => x.Enrollments).ThenInclude(e => e.Learner);
         }
         query = query.Where(x => Actor.Role == Role.Admin || (Actor.Role == Role.Mentor && x.MentorId == Actor.Id)
-            || (Actor.Role != Role.Mentor && x.Status == "Published" && x.StartsAt > now && x.Plan.IsPublished));
+            || (Actor.Role != Role.Mentor && x.Status == "Published" && x.StartsAt > now));
         if (mentorFilter.HasValue) query = query.Where(x => x.MentorId == mentorFilter.Value);
         var rows = await query.OrderBy(x => x.StartsAt).ToListAsync(ct);
         var busyMentorIds = await uow.StudyCohorts.Query().AsNoTracking()
@@ -105,7 +104,6 @@ public sealed partial class StudyCourseService
             rows = rows.Where(x =>
             {
                 if (!string.Equals(x.Status, "Published", StringComparison.OrdinalIgnoreCase)
-                    || !x.Plan.IsPublished
                     || x.StartsAt <= now
                     || EnrollmentCutoffUtc(x, policy) <= now)
                 {
@@ -196,7 +194,7 @@ public sealed partial class StudyCourseService
             var enrolledCount = confirmedEnrolledCount + pendingHoldCount;
             var seatsAvailable = Math.Max(0, effectiveCapacity - enrolledCount);
             var isMentorView = Actor.Role == Role.Mentor;
-            var effectivePrice = x.TotalTuitionSnapshot is decimal snap && snap > 0 ? snap : x.Plan.Price;
+            var effectivePrice = x.TotalTuitionSnapshot ?? 0m;
             var cohortPolicy = x.GroupPolicy
                 ?? x.Sessions.Select(s => s.Availability.GroupPolicy).FirstOrDefault(p => p is not null)
                 ?? policy;
@@ -229,7 +227,7 @@ public sealed partial class StudyCourseService
             var decision = !requiresEntitlement
                 ? new GroupEnrollmentEntitlementDecision(true, RequiresCheckout: true)
                 : (groupEntitlementContract ?? new GroupEnrollmentEntitlementContract())
-                    .EvaluateGroupEnrollment(x, x.Plan, Actor.Id, null);
+                    .EvaluateGroupEnrollment(x, Actor.Id, null);
             var myEnrollment = Actor.Role == Role.Learner
                 ? x.Enrollments.FirstOrDefault(c => c.LearnerId == Actor.Id && ReservesSeat(c, now))
                 : null;
@@ -280,7 +278,6 @@ public sealed partial class StudyCourseService
             return new
             {
                 x.Id,
-                x.PlanId,
                 x.Name,
                 x.MentorId,
                 MentorName = $"{x.Mentor.FirstName} {x.Mentor.LastName}".Trim(),
@@ -297,11 +294,7 @@ public sealed partial class StudyCourseService
                 CourseObjective = hasProposalMeta ? proposalMeta.CourseObjective : null,
                 CourseDurationWeeks = x.CourseDurationWeeks > 0
                     ? x.CourseDurationWeeks
-                    : (hasProposalMeta && proposalMeta.CourseDurationWeeks > 0
-                        ? proposalMeta.CourseDurationWeeks
-                        : (x.Plan.SessionsPerWeek > 0 && x.Plan.TotalSessions is int planTotal && planTotal > 0
-                            ? Math.Max(1, (int)Math.Ceiling((double)planTotal / x.Plan.SessionsPerWeek))
-                            : 1)),
+                    : (hasProposalMeta && proposalMeta.CourseDurationWeeks > 0 ? proposalMeta.CourseDurationWeeks : 1),
                 CancellationReason = x.CancellationReason,
                 CancelledAtUtc = x.CancelledAtUtc,
                 Attachments = parsedAttachments
@@ -316,12 +309,12 @@ public sealed partial class StudyCourseService
                     }).ToList(),
                 x.Status,
                 x.Revision,
-                Level = x.Plan.CertificateLevel.Code,
-                CertificateName = x.Plan.CertificateLevel.CertificateType != null ? x.Plan.CertificateLevel.CertificateType.Name : null,
-                x.Plan.TotalSessions,
-                x.Plan.SessionMinutes,
-                x.Plan.SessionsPerWeek,
-                TotalTeachingHours = TotalTeachingHoursOf(x.Plan.TotalSessions, x.Plan.SessionMinutes),
+                x.Level,
+                CertificateName = "JLPT",
+                TotalSessions = x.Sessions.Count,
+                SessionMinutes = x.Sessions.Count == 0 ? 0 : (int)(x.Sessions[0].Availability.EndTime - x.Sessions[0].Availability.StartTime).TotalMinutes,
+                SessionsPerWeek = SchedulePatternOf(x).Select(s => s.Weekday).Distinct().Count(),
+                TotalTeachingHours = Math.Round(x.Sessions.Sum(s => (s.Availability.EndTime - s.Availability.StartTime).TotalMinutes) / 60d, 1),
                 SchedulePattern = SchedulePatternOf(x),
                 EnrollmentClosesAtUtc = enrollmentClosesAtUtc,
                 EnrollmentOpensAtUtc = x.EnrollmentOpensAtUtc,
@@ -519,17 +512,17 @@ public sealed partial class StudyCourseService
     public Task<ApiResponse<object>> SaveCohortAsync(int? id, SaveStudyCohort r, CancellationToken ct) => Run(() =>
     {
         Admin();
-        // Lớp học nhóm chỉ được tạo & công bố tự động khi phê duyệt đề xuất mở lớp; mọi điều chỉnh sau duyệt đi qua luồng chuyên biệt.
+        // Creation goes through the Admin invitation flow; published schedules use dedicated change workflows.
         if (!id.HasValue)
         {
             Rule(false, "LEGACY_MANUAL_COHORT_DISABLED",
-                "Lớp học nhóm được tạo và mở tuyển sinh tự động khi phê duyệt đề xuất mở lớp; không hỗ trợ tạo lớp thủ công.",
+                "Hãy dùng trang Tạo lịch & lớp học để tạo lớp và mời Giáo viên.",
                 HttpStatusCode.Conflict);
         }
         else
         {
             Rule(false, "COHORT_SCHEDULE_LOCKED_BY_PROPOSAL",
-                "Không thể chỉnh sửa trực tiếp gói học, giáo viên, sĩ số, lịch đã duyệt hoặc trạng thái mở lớp. Vui lòng gửi yêu cầu hỗ trợ nếu cần điều chỉnh lớp.",
+                "Không thể chỉnh sửa trực tiếp lớp đã tạo. Vui lòng sử dụng quy trình dời lịch, đổi giáo viên hoặc hủy lớp chuyên biệt.",
                 HttpStatusCode.Conflict);
         }
 
@@ -561,8 +554,8 @@ public sealed partial class StudyCourseService
     {
         if (f.MentorId.HasValue && x.MentorId != f.MentorId.Value) return false;
         if (!string.IsNullOrWhiteSpace(f.Level)
-            && !string.Equals(x.Plan.CertificateLevel?.Code, f.Level.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
-        if (f.SessionsPerWeek.HasValue && x.Plan.SessionsPerWeek != f.SessionsPerWeek.Value) return false;
+            && !string.Equals(x.Level, f.Level.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        if (f.SessionsPerWeek.HasValue && SchedulePatternOf(x).Select(s => s.Weekday).Distinct().Count() != f.SessionsPerWeek.Value) return false;
         if (f.Weekday.HasValue || f.FromTime.HasValue || f.ToTime.HasValue)
         {
             // Có ít nhất một buổi (giờ Việt Nam) đúng thứ được lọc và bắt đầu trong khung giờ [fromTime, toTime].

@@ -373,6 +373,10 @@ namespace RikiPath.Application.Services
 
                         await hubContext.Clients.Group(userGroup).SendAsync("UnreadCountChanged", unreadCount, cancellationToken);
 
+                        var actionableList = await GetResolvedActionableResponsesAsync(userId, onlyUnread: false, cancellationToken);
+
+                        await hubContext.Clients.Group(userGroup).SendAsync("ActionableCountChanged", actionableList.Count, cancellationToken);
+
                     }
 
                     catch

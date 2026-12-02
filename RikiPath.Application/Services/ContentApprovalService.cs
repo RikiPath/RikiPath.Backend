@@ -757,6 +757,9 @@ namespace RikiPath.Application.Services
                     result.SuccessCount++;
                     foreach (var related in cascaded)
                         approvedWithLesson.TryAdd(related.Id, related);
+                    // Mỗi mục đã commit riêng. Giữ entity của các Lesson trước trong
+                    // ChangeTracker làm SaveChanges của mục sau ngày càng nặng.
+                    unitOfWork.ClearTrackedEntities();
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {

@@ -11,7 +11,7 @@
       4. "__EFMigrationsHistory" divergence (pending canonical migrations, missing-source IDs,
          audited cross-branch IDs vs unexpected unknown IDs).
       5. Live database readiness checks (btree_gist, MentorReviews, Group Learning base tables,
-         active cohort duplicate conflicts, invalid credit/compensation FKs).
+         invitation revision column, active cohort duplicate conflicts, invalid credit/compensation FKs).
 
     NEVER executes DDL, DML, CREATE EXTENSION, or `dotnet ef database update`.
 #>
@@ -240,6 +240,24 @@ SELECT
         if (-not $feedbackParity) { Write-Warning 'Audited AddLearnerFeedback history ID does not match expected schema/RLS.' }
     }
 
+    $invitationRevisionReady = $true
+    if ('20261201081546_AddAdminCohortMentorInvitations' -in $applied) {
+        $invitationRevisionReady = (Invoke-ReadOnlySql @'
+SELECT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'StudyCohortMentorInvitations'
+      AND column_name = 'CohortRevisionAtInvite'
+      AND data_type = 'integer'
+      AND is_nullable = 'NO'
+)::text
+'@ | Select-Object -First 1) -eq 'true'
+        Write-Host ("  Invitation revision ready : {0}" -f $invitationRevisionReady)
+        if (-not $invitationRevisionReady) {
+            Write-Warning 'AddAdminCohortMentorInvitations is marked applied, but its required revision column is missing or incompatible.'
+        }
+    }
+
     $checks = Invoke-ReadOnlySql @'
 SELECT
     (SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'btree_gist'))::text,
@@ -278,7 +296,7 @@ SELECT
     $presentCount = [int]($presentTables | Select-Object -First 1)
     Write-Host ("  Reconciled tables present : {0}/{1}" -f $presentCount, $reconciledTables.Count)
 
-    if ($unexpectedExtra.Count -gt 0 -or $pending.Count -gt 0 -or -not $feedbackParity -or
+    if ($unexpectedExtra.Count -gt 0 -or $pending.Count -gt 0 -or -not $feedbackParity -or -not $invitationRevisionReady -or
         $partsOut[0] -ne 'true' -or $partsOut[1] -ne 'true' -or $partsOut[2] -ne 'true' -or
         $partsOut[3] -ne 'true' -or [int]$partsOut[4] -gt 0 -or
         [int]$partsOut[5] -gt 0 -or [int]$partsOut[6] -gt 0 -or

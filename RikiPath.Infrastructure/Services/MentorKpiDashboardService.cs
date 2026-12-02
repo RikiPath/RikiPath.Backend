@@ -238,7 +238,6 @@ public sealed class MentorKpiDashboardService(AppDbContext context, IClaimServic
 
         var cohortIds = sessions.Select(s => s.CohortId).Concat(homework.Select(h => h.CohortId!.Value)).Distinct().ToList();
         var cohorts = await context.StudyCohorts.AsNoTracking()
-            .Include(c => c.Plan).ThenInclude(p => p.CertificateLevel)
             .Where(c => cohortIds.Contains(c.Id) && c.Status != "Cancelled")
             .ToDictionaryAsync(c => c.Id, ct);
         sessions = sessions.Where(s => cohorts.ContainsKey(s.CohortId)).ToList();
@@ -265,7 +264,7 @@ public sealed class MentorKpiDashboardService(AppDbContext context, IClaimServic
             .ToListAsync(ct);
         var reviewCohortIds = reviews.Where(r => r.CohortId.HasValue && !cohorts.ContainsKey(r.CohortId.Value)).Select(r => r.CohortId!.Value).Distinct().ToList();
         if (reviewCohortIds.Count > 0)
-            foreach (var c in await context.StudyCohorts.AsNoTracking().Include(c => c.Plan).ThenInclude(p => p.CertificateLevel)
+            foreach (var c in await context.StudyCohorts.AsNoTracking()
                          .Where(c => reviewCohortIds.Contains(c.Id)).ToListAsync(ct))
                 cohorts[c.Id] = c;
 
@@ -614,7 +613,7 @@ public sealed class MentorKpiDashboardService(AppDbContext context, IClaimServic
     private static DateTime Utc(DateTime value) => value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value, DateTimeKind.Utc);
     private static string Month(DateOnly m) => $"{m.Year:D4}-{m.Month:D2}";
     private static DateOnly WeekStart(DateOnly day) => day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
-    private static string? LevelOf(StudyCohort c) => c.Plan?.CertificateLevel?.Code?.Trim().ToUpperInvariant();
+    private static string? LevelOf(StudyCohort c) => string.IsNullOrWhiteSpace(c.Level) ? null : c.Level.Trim().ToUpperInvariant();
     private static int LevelOrder(string? code) => code is { Length: > 1 } && int.TryParse(code[1..], out var n) ? -n : 0;
     private static string? NormalizeLevel(string? level) => string.IsNullOrWhiteSpace(level) ? null : level.Trim().ToUpperInvariant();
 }

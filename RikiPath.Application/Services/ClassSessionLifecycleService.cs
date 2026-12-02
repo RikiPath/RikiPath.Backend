@@ -11,6 +11,7 @@ namespace RikiPath.Application.Services;
 
 public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService claims,
     ICohortEnrollmentDeadlineService deadlines,
+    ICohortSessionLearningMaterialsService learningMaterials,
     ISidebarCounterNotifier? counters = null) : IClassSessionLifecycleService
 {
     private sealed class LifecycleConflict(string message) : Exception(message);
@@ -202,6 +203,8 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                         result = new { session.Id, session.Status };
                         return;
                     }
+                    if (!await learningMaterials.HasPreparedAsync(cohortId, sessionId, token))
+                        throw new LifecycleConflict("Giáo viên cần chọn bài học trước khi bắt đầu buổi học.");
                     if (session.Status != "InProgress")
                     {
                         // Legacy data (class closed before auto-open existed): open through the shared rule, never out of order.

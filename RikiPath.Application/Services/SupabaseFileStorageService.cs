@@ -313,6 +313,51 @@ namespace RikiPath.Application.Services
             return $"{_supabaseUrl}/storage/v1{signedPath}";
         }
 
+        private static string CohortPreparationPath(int cohortId)
+            => $"cohort-preparation/{cohortId}/materials.zip";
+
+        public async Task<string> UploadCohortPreparationZipAsync(int cohortId, Stream contentStream,
+            CancellationToken cancellationToken)
+        {
+            EnsureConfigured();
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
+            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
+            var objectPath = CohortPreparationPath(cohortId);
+            using var content = new StreamContent(contentStream);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                $"/storage/v1/object/{Uri.EscapeDataString(bucket)}/{objectPath}") { Content = content };
+            request.Headers.TryAddWithoutValidation("x-upsert", "true");
+            using var response = await httpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException($"Không thể tải ZIP tài liệu lớp lên Supabase (HTTP {(int)response.StatusCode}).");
+            return $"{_supabaseUrl}/storage/v1/object/authenticated/{Uri.EscapeDataString(bucket)}/{objectPath}";
+        }
+
+        public async Task<string?> GetCohortPreparationZipDownloadUrlAsync(int cohortId,
+            CancellationToken cancellationToken)
+        {
+            EnsureConfigured();
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
+            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
+            var objectPath = CohortPreparationPath(cohortId);
+            using var info = new HttpRequestMessage(HttpMethod.Head,
+                $"/storage/v1/object/info/{Uri.EscapeDataString(bucket)}/{objectPath}");
+            using var response = await httpClient.SendAsync(info, cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException($"Không thể kiểm tra ZIP tài liệu lớp trên Supabase (HTTP {(int)response.StatusCode}).");
+            return await SignObjectAsync(bucket, objectPath, cancellationToken);
+        }
+
+        public async Task<string> SignCohortPreparationZipAsync(int cohortId, CancellationToken cancellationToken)
+        {
+            EnsureConfigured();
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
+            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
+            return await SignObjectAsync(bucket, CohortPreparationPath(cohortId), cancellationToken);
+        }
+
         public async Task VerifyPrivateVerificationAsync(string storedUrl, CancellationToken cancellationToken)
         {
             _ = await SignPrivateVerificationUrlAsync(storedUrl, cancellationToken);

@@ -19,6 +19,7 @@ namespace RikiPath.Infrastructure
         public IGenericRepository<CourseScheduleRequest> CourseScheduleRequests { get; }
         public IGenericRepository<CohortTransferRequest> CohortTransferRequests { get; }
         public IGenericRepository<StudyCohortMentorAssignment> StudyCohortMentorAssignments { get; }
+        public IGenericRepository<StudyCohortMentorInvitation> StudyCohortMentorInvitations { get; }
         public IGenericRepository<CohortScheduleRequest> CohortScheduleRequests { get; }
         public IGenericRepository<CohortMentorReview> CohortMentorReviews { get; }
         public IGenericRepository<CohortComplaint> CohortComplaints { get; }
@@ -129,6 +130,7 @@ namespace RikiPath.Infrastructure
             CourseScheduleRequests = new GenericRepository<CourseScheduleRequest>(_context);
             CohortTransferRequests = new GenericRepository<CohortTransferRequest>(_context);
             StudyCohortMentorAssignments = new GenericRepository<StudyCohortMentorAssignment>(_context);
+            StudyCohortMentorInvitations = new GenericRepository<StudyCohortMentorInvitation>(_context);
             CohortScheduleRequests = new GenericRepository<CohortScheduleRequest>(_context);
             CohortMentorReviews = new GenericRepository<CohortMentorReview>(_context);
             CohortComplaints = new GenericRepository<CohortComplaint>(_context);
@@ -222,6 +224,8 @@ namespace RikiPath.Infrastructure
         {
             return await _context.SaveChangesAsync(cancellationToken);
         }
+
+        public void ClearTrackedEntities() => _context.ChangeTracker.Clear();
 
         public async Task ExecuteInTransactionAsync(
             Func<CancellationToken, Task> operation,
