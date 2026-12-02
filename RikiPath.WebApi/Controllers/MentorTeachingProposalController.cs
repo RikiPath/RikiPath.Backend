@@ -51,51 +51,55 @@ public sealed class MentorTeachingProposalController(
     }
 
     [HttpPost("drafts")]
-    public async Task<IActionResult> CreateDraft([FromBody] SaveTeachingProposalDraftRequest request, CancellationToken ct)
-        => ToActionResult(await service.CreateDraftAsync(request, ct));
+    public IActionResult CreateDraft([FromBody] SaveTeachingProposalDraftRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpPut("{id:int}/draft")]
-    public async Task<IActionResult> UpdateDraft(int id, [FromBody] SaveTeachingProposalDraftRequest request, CancellationToken ct)
-        => ToActionResult(await service.UpdateDraftAsync(id, request, ct));
+    public IActionResult UpdateDraft(int id, [FromBody] SaveTeachingProposalDraftRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpDelete("{id:int}/draft")]
-    public async Task<IActionResult> DeleteDraft(int id, CancellationToken ct)
-        => ToActionResult(await service.DeleteDraftAsync(id, ct));
+    public IActionResult DeleteDraft(int id, CancellationToken ct)
+        => Closed();
 
     [HttpPost("validate")]
-    public async Task<IActionResult> Validate([FromBody] ValidateTeachingProposalRequest request, CancellationToken ct)
-        => ToActionResult(await service.ValidateDraftAsync(request, ct));
+    public IActionResult Validate([FromBody] ValidateTeachingProposalRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpPost("{id:int}/submit")]
     [EnableRateLimiting("mentor-availability-submit")]
-    public async Task<IActionResult> Submit(int id, [FromBody] SubmitTeachingProposalRequest request, CancellationToken ct)
-        => ToActionResult(await service.SubmitProposalAsync(id, request, ct));
+    public IActionResult Submit(int id, [FromBody] SubmitTeachingProposalRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpPost("{id:int}/resubmit")]
     [EnableRateLimiting("mentor-availability-submit")]
-    public async Task<IActionResult> Resubmit(int id, [FromBody] ResubmitTeachingProposalRequest request, CancellationToken ct)
-        => ToActionResult(await service.ResubmitProposalAsync(id, request, ct));
+    public IActionResult Resubmit(int id, [FromBody] ResubmitTeachingProposalRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpPost("{id:int}/withdraw")]
-    public async Task<IActionResult> Withdraw(int id, [FromBody] WithdrawTeachingProposalRequest? request, CancellationToken ct)
-        => ToActionResult(await service.WithdrawProposalAsync(id, request, ct));
+    public IActionResult Withdraw(int id, [FromBody] WithdrawTeachingProposalRequest? request, CancellationToken ct)
+        => Closed();
 
     [HttpPost("{id:int}/open-enrollment/preview")]
-    public async Task<IActionResult> PreviewOpenEnrollment(int id, [FromBody] OpenEnrollmentPreviewRequest? request, CancellationToken ct)
-        => ToActionResult(await service.PreviewOpenEnrollmentAsync(id, request, ct));
+    public IActionResult PreviewOpenEnrollment(int id, [FromBody] OpenEnrollmentPreviewRequest? request, CancellationToken ct)
+        => Closed();
 
     [HttpPost("{id:int}/open-enrollment")]
     [EnableRateLimiting("mentor-availability-submit")]
-    public async Task<IActionResult> ConfirmOpenEnrollment(int id, [FromBody] ConfirmOpenEnrollmentRequest request, CancellationToken ct)
-        => ToActionResult(await service.ConfirmOpenEnrollmentAsync(id, request, ct));
+    public IActionResult ConfirmOpenEnrollment(int id, [FromBody] ConfirmOpenEnrollmentRequest request, CancellationToken ct)
+        => Closed();
 
     [HttpDelete("{id:int}/history")]
     public async Task<IActionResult> HideRejectedHistory(int id, CancellationToken ct)
         => ToActionResult(await service.HideRejectedProposalAsync(id, ct));
 
     [HttpPost("{id:int}/clone-draft")]
-    public async Task<IActionResult> CloneToDraft(int id, CancellationToken ct)
-        => ToActionResult(await service.ReopenForRevisionAsync(id, ct));
+    public IActionResult CloneToDraft(int id, CancellationToken ct)
+        => Closed();
+
+    private IActionResult Closed()
+        => Conflict(ApiResponse<object>.Fail("Lịch và lớp nhóm hiện do Admin tạo và mời mentor nhận dạy.",
+            System.Net.HttpStatusCode.Conflict, "MENTOR_SELF_SCHEDULING_CLOSED"));
 
     private IActionResult ToActionResult<T>(ApiResponse<T> response)
         => StatusCode(response.StatusCode, response);

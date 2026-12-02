@@ -6,6 +6,7 @@ namespace RikiPath.Infrastructure
 {
     public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
     {
+        public DbSet<AiRuntimeConfiguration> AiRuntimeConfigurations { get; set; }
 
         public DbSet<StudyCourse> StudyCourses { get; set; }
         public DbSet<StudyCoursePlan> StudyCoursePlans { get; set; }
@@ -15,6 +16,7 @@ namespace RikiPath.Infrastructure
         public DbSet<CohortTransferRequest> CohortTransferRequests { get; set; }
         public DbSet<CohortTransferRequestEvent> CohortTransferRequestEvents { get; set; }
         public DbSet<StudyCohortMentorAssignment> StudyCohortMentorAssignments { get; set; }
+        public DbSet<StudyCohortMentorInvitation> StudyCohortMentorInvitations { get; set; }
         public DbSet<CohortScheduleRequest> CohortScheduleRequests { get; set; }
         public DbSet<CohortScheduleRequestEvent> CohortScheduleRequestEvents { get; set; }
         public DbSet<CohortMentorReview> CohortMentorReviews { get; set; }
@@ -248,6 +250,7 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new UserDeviceTokenConfig());
 
             modelBuilder.ApplyConfiguration(new MentorCalendarConnectionConfig());
+            modelBuilder.ApplyConfiguration(new AiRuntimeConfigurationConfig());
             modelBuilder.ApplyConfiguration(new StudyCohortConfig());
             modelBuilder.ApplyConfiguration(new CohortEnrollmentEntitlementConfig());
             modelBuilder.ApplyConfiguration(new StudyCohortSessionConfig());
@@ -256,6 +259,7 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new CohortTransferRequestConfig());
             modelBuilder.ApplyConfiguration(new CohortTransferRequestEventConfig());
             modelBuilder.ApplyConfiguration(new StudyCohortMentorAssignmentConfig());
+            modelBuilder.ApplyConfiguration(new StudyCohortMentorInvitationConfig());
             modelBuilder.ApplyConfiguration(new CohortScheduleRequestConfig());
             modelBuilder.ApplyConfiguration(new CohortScheduleRequestEventConfig());
             modelBuilder.ApplyConfiguration(new CohortMentorReviewConfig());

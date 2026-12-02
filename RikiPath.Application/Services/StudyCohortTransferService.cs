@@ -73,7 +73,6 @@ public sealed partial class StudyCourseService
         => (FirstSessionStartUtc(sourceCohort) ?? sourceCohort.StartsAt) <= now;
 
     private IQueryable<StudyCohort> CohortForTransfer =>uow.StudyCohorts.Query()
-        .Include(x => x.Plan).ThenInclude(x => x.CertificateLevel)
         .Include(x => x.Mentor)
         .Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
         .Include(x => x.Enrollments).AsSplitQuery();
@@ -116,21 +115,18 @@ public sealed partial class StudyCourseService
             "Lớp đích đã bắt đầu; chưa hỗ trợ chuyển vào lớp đang học.");
         Check("TRANSFER_TARGET_CUTOFF", EnrollmentCutoffUtc(target) > now,
             "Lớp đích đã qua hạn khóa đăng ký theo chính sách.");
-        Check("TRANSFER_LEVEL_MISMATCH", target.Plan.CertificateLevelId == source.CertificateLevelId,
+        Check("TRANSFER_LEVEL_MISMATCH", string.Equals(target.Level, sourceCohort.Level, StringComparison.OrdinalIgnoreCase),
             "Lớp đích khác cấp độ JLPT của khóa đã mua.");
-        Check("TRANSFER_CURRICULUM_MISMATCH", target.Plan.SessionType == "Group"
-                && target.Plan.TotalSessions == source.TotalSessions && target.Plan.SessionMinutes == source.SessionMinutes
-                && target.Sessions.Count == target.Plan.TotalSessions,
+        Check("TRANSFER_CURRICULUM_MISMATCH", target.Sessions.Count == source.TotalSessions
+                && target.Sessions.All(s => (s.Availability.EndTime - s.Availability.StartTime).TotalMinutes == source.SessionMinutes),
             "Lớp đích khác chương trình (số buổi/thời lượng) của khóa đã mua.");
         var sourcePlanPrice = await uow.StudyCoursePlans.Query().Where(p => p.Id == source.PlanId)
             .Select(p => (decimal?)p.Price).SingleOrDefaultAsync(ct);
         var effectiveSourceTuition = sourceCohort.TotalTuitionSnapshot is decimal srcSnap && srcSnap > 0
             ? srcSnap
             : (source.Amount > 0 ? source.Amount : (sourcePlanPrice ?? 0m));
-        var effectiveTargetTuition = target.TotalTuitionSnapshot is decimal dstSnap && dstSnap > 0
-            ? dstSnap
-            : target.Plan.Price;
-        Check("TRANSFER_PAYMENT_POLICY_REQUIRED", target.PlanId == source.PlanId || effectiveTargetTuition == effectiveSourceTuition,
+        var effectiveTargetTuition = target.TotalTuitionSnapshot ?? 0m;
+        Check("TRANSFER_PAYMENT_POLICY_REQUIRED", effectiveTargetTuition == effectiveSourceTuition,
             "Lớp đích có học phí khác; chưa có chính sách thu thêm/hoàn tiền nên không thể chuyển.");
         Check("TRANSFER_TARGET_SCHEDULE_PENDING", target.Sessions.All(s => s.Availability.IsApproved && !s.Availability.IsDeleted
                 && s.Availability.RejectedAt == null && s.Availability.ChangeRequestedAt == null),
@@ -151,7 +147,7 @@ public sealed partial class StudyCourseService
     private static object TransferCohortSummary(StudyCohort c, DateTime now) => new
     {
         c.Id, c.Name, c.Status, c.MentorId, MentorName = $"{c.Mentor?.FirstName} {c.Mentor?.LastName}".Trim(),
-        Level = c.Plan?.CertificateLevel?.Code, c.PlanId, c.StartsAt, c.EndsAt,
+        c.Level, c.StartsAt, c.EndsAt,
         Capacity = c.CapacitySnapshot ?? c.Capacity,
         EnrolledCount = c.Enrollments.Count(x => ReservesSeat(x, now)),
         SeatsAvailable = Math.Max(0, (c.CapacitySnapshot ?? c.Capacity) - c.Enrollments.Count(x => ReservesSeat(x, now))),
@@ -215,12 +211,13 @@ public sealed partial class StudyCourseService
             if (targetCohortId.HasValue)
             {
                 var sourceCohortId = locked.CohortId!.Value;
-                var target = await uow.StudyCohorts.Query().Include(x => x.Plan).Include(x => x.Sessions).ThenInclude(x => x.Availability)
+                var target = await uow.StudyCohorts.Query().Include(x => x.Sessions).ThenInclude(x => x.Availability)
                     .SingleOrDefaultAsync(x => x.Id == targetCohortId.Value, token);
                 Rule(target is not null, "TRANSFER_TARGET_NOT_FOUND", "Không tìm thấy lớp đích.", HttpStatusCode.NotFound);
                 Rule(target!.Id != sourceCohortId, "TRANSFER_TARGET_SAME_COHORT", "Lớp đích phải khác lớp hiện tại.");
                 Rule(target.Status == "Published", "TRANSFER_TARGET_NOT_PUBLISHED", "Lớp đích chưa mở đăng ký.");
-                Rule(target.Plan.CertificateLevelId == locked.CertificateLevelId, "TRANSFER_LEVEL_MISMATCH", "Lớp đích khác cấp độ JLPT của khóa đã mua.");
+                Rule(await uow.CertificateLevels.Query().AnyAsync(level => level.Id == locked.CertificateLevelId && level.Code == target.Level, token),
+                    "TRANSFER_LEVEL_MISMATCH", "Lớp đích khác cấp độ JLPT của khóa đã mua.");
                 Rule((FirstSessionStartUtc(target) ?? target.StartsAt) > DateTime.UtcNow, "TRANSFER_TARGET_STARTED",
                     "Lớp đích đã bắt đầu; chưa hỗ trợ chuyển vào lớp đang học.");
             }
@@ -284,7 +281,7 @@ public sealed partial class StudyCourseService
         var assignments = await uow.HomeworkAssignments.Query().AsNoTracking().Include(h => h.Submission)
             .Where(h => !h.IsDeleted && h.StudyCourseId == source.Id).ToListAsync(ct);
         var candidates = await CohortForTransfer.AsNoTracking()
-            .Where(x => x.Id != sourceCohort.Id && x.Status == "Published" && x.Plan.CertificateLevelId == source.CertificateLevelId)
+            .Where(x => x.Id != sourceCohort.Id && x.Status == "Published" && x.Level == sourceCohort.Level)
             .ToListAsync(ct);
         var targetId = request!.TargetCohortId ?? request.RequestedTargetCohortId;
         var evaluation = request.Status == CohortTransferRequest.Pending
@@ -383,11 +380,13 @@ public sealed partial class StudyCourseService
             var destination = new StudyCourse
             {
                 CohortId = target.Id, MentorId = target.MentorId, StartsAt = target.StartsAt, EndsAt = target.EndsAt,
-                SessionType = "Group", TargetExamDate = target.Plan.TargetExamDate, LearnerId = source.LearnerId,
-                PurchaseKey = Guid.NewGuid(), PlanId = target.PlanId, Name = target.Plan.Name,
-                CertificateLevelId = target.Plan.CertificateLevelId, PlanRevision = target.Plan.Revision,
-                DurationMonths = target.Plan.DurationMonths, SessionsPerWeek = target.Plan.SessionsPerWeek,
-                TotalSessions = target.Plan.TotalSessions!.Value, SessionMinutes = target.Plan.SessionMinutes!.Value,
+                SessionType = "Group", LearnerId = source.LearnerId,
+                PurchaseKey = Guid.NewGuid(), Name = target.Name,
+                CertificateLevelId = source.CertificateLevelId,
+                DurationMonths = Math.Max(1, (int)Math.Ceiling(target.CourseDurationWeeks / 4d)),
+                SessionsPerWeek = target.Sessions.Select(s => s.Availability.StartTime.DayOfWeek).Distinct().Count(),
+                TotalSessions = target.Sessions.Count,
+                SessionMinutes = (int)(target.Sessions[0].Availability.EndTime - target.Sessions[0].Availability.StartTime).TotalMinutes,
                 // Giữ nguyên điều kiện quyền lợi đã đóng băng khi mua ở ghi danh nguồn.
                 RetakeClaimDays = source.RetakeClaimDays, MinimumHomeworkPercent = source.MinimumHomeworkPercent,
                 MaximumAbsencePercent = source.MaximumAbsencePercent,

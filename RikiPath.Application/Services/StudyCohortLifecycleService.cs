@@ -140,7 +140,7 @@ public sealed partial class StudyCourseService
             {
                 CourseId = includeCourseIds ? b.CourseId : (int?)null, b.Kind, b.PaymentStatus, b.Status, b.PaymentExpiresAt
             }).ToList(),
-            SessionCount = c.Sessions.Count, c.Plan?.SessionsPerWeek,
+            SessionCount = c.Sessions.Count, SessionsPerWeek = c.Sessions.Select(s => s.Availability.StartTime.DayOfWeek).Distinct().Count(),
             CurrentStartsAt = c.StartsAt, CurrentEndsAt = c.EndsAt,
             ProposedStartsAt = e.Shifted.Count == 0 ? (DateTime?)null : c.StartsAt.AddDays(7 * e.Weeks!.Value),
             ProposedEndsAt = e.Shifted.Count == 0 ? (DateTime?)null : c.EndsAt.AddDays(7 * e.Weeks!.Value),
@@ -209,6 +209,8 @@ public sealed partial class StudyCourseService
         int? weeks = kind == CohortScheduleRequest.KindShiftWeeks ? r.ShiftWeeks ?? 1 : null;
         Rule(weeks is null || weeks is >= 1 and <= MaxCohortShiftWeeks, "COHORT_SHIFT_WEEKS_INVALID",
             $"Số tuần dời phải từ 1 đến {MaxCohortShiftWeeks}.");
+        Rule(kind != CohortScheduleRequest.KindShiftWeeks || Actor.Role == Role.Admin,
+            "MENTOR_SCHEDULE_CHANGE_REQUIRES_REPLACEMENT", "Mentor đổi lịch lớp cần gửi yêu cầu đổi người dạy để Admin phân công mentor thay thế.");
         var reason = r.Reason?.Trim() ?? "";
         Rule(reason.Length is >= 10 and <= 1000, "COHORT_SCHEDULE_REQUEST_REASON_REQUIRED", "Nhập lý do từ 10 đến 1000 ký tự.");
         Rule(r.IdempotencyKey != Guid.Empty, "COHORT_SCHEDULE_IDEMPOTENCY_KEY_REQUIRED", "Thiếu mã chống gửi trùng.");

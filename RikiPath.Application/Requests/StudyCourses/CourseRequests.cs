@@ -3,7 +3,7 @@ namespace RikiPath.Application.Requests.StudyCourses;
 public sealed record SaveCoursePlan(string Name, int CertificateLevelId, int DurationMonths, int SessionsPerWeek,
     int? SessionMinutes, int? TotalSessions, int? RetakeClaimDays, decimal Price, bool IsPublished, int Revision = 1,
     string SessionType = "Individual", int Capacity = 1, DateTime? TargetExamDate = null);
-public sealed record PurchaseCourse(int PlanId, Guid IdempotencyKey, int? CohortId = null, string? EntitlementReference = null);
+public sealed record PurchaseCourse(int? PlanId, Guid IdempotencyKey, int? CohortId = null, string? EntitlementReference = null);
 public sealed record EnrollCohortRequest(Guid IdempotencyKey, string? EntitlementReference = null);
 public sealed record CancelCohortEnrollmentRequest(string? Reason = null);
 public sealed record ActivateCourse(int MentorId, DateTime StartsAt);
@@ -23,6 +23,15 @@ public sealed record GrantCohortEntitlementRequest(int LearnerId, string SourceT
 public sealed record RevokeCohortEntitlementRequest(string Reason);
 public sealed record SaveStudyCohort(int PlanId, string Name, int MentorId, int Capacity,
     List<int> AvailabilityIds, bool Publish, int Revision = 1, int? SourceProposalId = null);
+public sealed record AdminCohortSessionTime(DateTime StartsAtUtc, DateTime EndsAtUtc);
+public sealed record CreateAdminCohortRequest(string Name, string Level, int MentorId, int Capacity, decimal Price,
+    int CourseDurationWeeks, IReadOnlyList<AdminCohortSessionTime> Sessions, Guid IdempotencyKey,
+    DateTime? EnrollmentClosesAtUtc = null);
+public sealed record AdminCohortMentorCandidatesRequest(string Level, IReadOnlyList<AdminCohortSessionTime> Sessions);
+public sealed record InviteCohortMentorRequest(int MentorId, string Reason, Guid IdempotencyKey,
+    int ExpectedCohortRevision, int? FromSessionNumber = null);
+public sealed record DeclineCohortInvitationRequest(string Reason);
+public sealed record RequestCohortMentorChangeRequest(string Reason);
 // Xem trước xung đột lịch dạy khi Admin chọn khung giờ cho lớp (chỉ tham khảo; lưu lớp vẫn kiểm tra lại).
 public sealed record CohortSchedulePreviewRequest(int MentorId, List<int> AvailabilityIds, int? CohortId = null);
 // Bộ lọc tìm lớp nhóm: Mentor, cấp độ JLPT, tần suất học (số buổi/tuần hoặc intensity cũ), thứ (0=Chủ nhật..6, giờ Việt Nam)

@@ -121,7 +121,6 @@ public sealed class MentorLearnerSkillProfileService(
         if (cohortId.HasValue)
         {
             cohort = await uow.StudyCohorts.Query().AsNoTracking()
-                .Include(x => x.Plan).ThenInclude(p => p.CertificateLevel)
                 .Include(x => x.GroupPolicy)
                 .Include(x => x.Enrollments)
                 .Include(x => x.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
@@ -214,8 +213,11 @@ public sealed class MentorLearnerSkillProfileService(
         }
 
         // 2. Cohort lifecycle & baseline cutoff (baseline preserved once class starts).
-        int? targetLevelId = cohort?.Plan?.CertificateLevelId ?? learnerEnrollment?.CertificateLevelId;
-        string? targetLevelCode = cohort?.Plan?.CertificateLevel?.Code ?? learnerEnrollment?.CertificateLevel?.Code;
+        int? targetLevelId = cohort is null
+            ? learnerEnrollment?.CertificateLevelId
+            : await uow.CertificateLevels.Query().AsNoTracking().Where(level => level.Code == cohort.Level)
+                .Select(level => (int?)level.Id).FirstOrDefaultAsync(cancellationToken);
+        string? targetLevelCode = cohort?.Level ?? learnerEnrollment?.CertificateLevel?.Code;
         var hasClassStarted = false;
         var baselineCutoffUtc = nowUtc;
         var totalScheduledSessionsCount = 0;

@@ -30,7 +30,6 @@ public sealed class GroupEnrollmentEntitlementContract : IGroupEnrollmentEntitle
 
     public GroupEnrollmentEntitlementDecision EvaluateGroupEnrollment(
         StudyCohort cohort,
-        StudyCoursePlan plan,
         int learnerId,
         string? entitlementReference)
     {
@@ -56,7 +55,6 @@ public sealed class GroupEnrollmentEntitlementContract : IGroupEnrollmentEntitle
                 && x.LearnerId == learnerId
                 && x.Status == "Active"
                 && (x.ExpiresAtUtc == null || x.ExpiresAtUtc > now)
-                && (x.PlanId == null || x.PlanId == plan.Id)
                 && x.SourceType != "ConsultationCredit"
                 && x.SourceType != "Credit1on1"
                 && x.SourceType != "OneOnOneCredit")
