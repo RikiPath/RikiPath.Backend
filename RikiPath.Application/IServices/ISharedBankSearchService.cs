@@ -26,5 +26,10 @@ namespace RikiPath.Application.IServices
             QuestionBankSearchFilter filter, CancellationToken cancellationToken);
 
         Task<ApiResponse<QuestionBankCardResponse>> GetQuestionDetailAsync(int id, CancellationToken cancellationToken);
+
+        Task<ApiResponse<PagedResult<LessonCardResponse>>> SearchLessonsAsync(
+            LessonSearchFilter filter, CancellationToken cancellationToken);
+
+        Task<ApiResponse<LessonCardResponse>> GetLessonDetailAsync(int id, CancellationToken cancellationToken);
     }
 }

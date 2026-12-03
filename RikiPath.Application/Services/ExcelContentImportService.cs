@@ -155,11 +155,21 @@ namespace RikiPath.Application.Services
             ConfirmImportRequest request, int actorUserId, CancellationToken cancellationToken)
         {
             var batchId = request.BatchId ?? Guid.NewGuid();
-            var response = ApiResponse<ImportConfirmResponse>.Fail("Không thể lưu bản nháp.");
+            var response = ApiResponse<ImportConfirmResponse>.Fail("Không thể lưu nội dung.");
             try
             {
                 await unitOfWork.ExecuteContentAuthorWriteAsync(actorUserId, async token =>
                     response = await SaveDraftsAsync(request, actorUserId, batchId, token), cancellationToken);
+                if (response.IsSuccess && request.SubmitForReview && response.Result is not null)
+                {
+                    var submitResult = await manualContent.SubmitBatchAsync(response.Result.BatchId, cancellationToken);
+                    if (!submitResult.IsSuccess)
+                    {
+                        return ApiResponse<ImportConfirmResponse>.Fail(
+                            submitResult.ErrorMessage ?? "Đã lưu dữ liệu nhưng chưa gửi duyệt được. Vui lòng kiểm tra trong Lịch sử nhập liệu.",
+                            (System.Net.HttpStatusCode)submitResult.StatusCode);
+                    }
+                }
                 return response;
             }
             catch (OperationCanceledException) { throw; }

@@ -1,10 +1,13 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.Handlers;
+using RikiPath.Application.Helpers;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.Content;
+using RikiPath.Application.Services.ContentAuthoring;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 
@@ -18,6 +21,556 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
 {
     private const string ManualSource = "Nhập tay";
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
+    public async Task<ApiResponse<UnifiedAuthorContentSearchResponse>> SearchUnifiedAsync(
+        ImportEntityType type,
+        UnifiedAuthorContentSearchRequest filter,
+        CancellationToken ct)
+    {
+        if (type is not (ImportEntityType.Vocabulary or ImportEntityType.Kanji or ImportEntityType.Grammar or ImportEntityType.Lesson))
+            return ApiResponse<UnifiedAuthorContentSearchResponse>.Fail("Loại học liệu không hỗ trợ danh sách hợp nhất.");
+
+        var userId = claims.GetUserClaim().Id;
+        var page = Math.Max(1, filter.Page);
+        var pageSize = Math.Clamp(filter.PageSize, 1, 100);
+
+        var levels = await uow.CertificateLevels.Query().AsNoTracking()
+            .Where(x => !x.IsDeleted)
+            .Select(x => new { x.Id, x.Code })
+            .ToDictionaryAsync(x => x.Id, x => x.Code, ct);
+
+        var skills = await uow.LanguageSkills.Query().AsNoTracking()
+            .Where(x => !x.IsDeleted)
+            .Select(x => new { x.Id, x.Name })
+            .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+
+        var myRequests = await uow.ContentApprovalRequests.Query().AsNoTracking()
+            .Where(r => !r.IsDeleted && r.SubmittedByUserId == userId && r.EntityType == type
+                && r.Status != ContentApprovalStatus.Unpublished)
+            .OrderByDescending(r => r.ModifiedDate ?? r.CreatedDate ?? r.SubmittedAt)
+            .ThenByDescending(r => r.Id)
+            .ToListAsync(ct);
+
+        var ownedEntityIds = (await uow.ContentBankItems.Query().AsNoTracking()
+            .Where(b => !b.IsDeleted && b.OwnerUserId == userId && b.EntityType == type && b.TargetEntityId.HasValue)
+            .Select(b => b.TargetEntityId!.Value)
+            .ToListAsync(ct)).ToHashSet();
+
+        foreach (var req in myRequests)
+        {
+            if (req.Status == ContentApprovalStatus.Approved && req.TargetEntityId is > 0)
+                ownedEntityIds.Add(req.TargetEntityId.Value);
+        }
+
+        var legacyApprovedKeys = myRequests
+            .Where(r => r.Status == ContentApprovalStatus.Approved && !r.TargetEntityId.HasValue && !string.IsNullOrWhiteSpace(r.RowKey))
+            .Select(r => r.RowKey.Trim())
+            .ToHashSet(StringComparer.Ordinal);
+
+        var proposalByEntityId = new Dictionary<int, ContentApprovalRequest>();
+        var unlinkedActiveRequests = new List<ContentApprovalRequest>();
+
+        var rows = new List<(UnifiedAuthorContentItem Item, IReadOnlyCollection<int> LevelIds)>();
+
+        async Task PopulateEntitiesAsync()
+        {
+            var liveEntityIds = new HashSet<int>();
+
+            if (type == ImportEntityType.Vocabulary)
+            {
+                var entities = await uow.Vocabularies.Query().AsNoTracking()
+                    .Where(v => !v.IsDeleted && v.Status == ContentStatus.Published)
+                    .Select(v => new
+                    {
+                        v.Id,
+                        v.Word,
+                        v.Reading,
+                        v.Meaning,
+                        v.ExampleSentence,
+                        v.ExampleSentenceMeaning,
+                        v.AudioUrl,
+                        UpdatedAt = v.ModifiedDate ?? v.CreatedDate,
+                        Levels = v.ContentLevelMappings!
+                            .Where(m => !m.IsDeleted && m.CertificateLevel != null && !m.CertificateLevel.IsDeleted)
+                            .OrderBy(m => m.CertificateLevel.SortOrder)
+                            .ThenBy(m => m.CertificateLevelId)
+                            .Select(m => new { m.CertificateLevelId, m.CertificateLevel.Code })
+                            .ToList(),
+                    })
+                    .ToListAsync(ct);
+
+                foreach (var e in entities) liveEntityIds.Add(e.Id);
+                PartitionRequests(myRequests, liveEntityIds, proposalByEntityId, unlinkedActiveRequests);
+
+                foreach (var e in entities)
+                {
+                    var key = $"{e.Word.Trim()} / {e.Reading.Trim()}";
+                    var isMine = ownedEntityIds.Contains(e.Id) || legacyApprovedKeys.Contains(key);
+                    proposalByEntityId.TryGetValue(e.Id, out var proposal);
+                    var levelIds = e.Levels.Select(l => l.CertificateLevelId).ToArray();
+                    var dto = new UnifiedAuthorContentItem
+                    {
+                        CanonicalId = $"entity:{e.Id}",
+                        SourceKind = "Entity",
+                        EntityId = e.Id,
+                        Status = "Approved",
+                        IsMine = isMine,
+                        CertificateLevelId = levelIds.FirstOrDefault(),
+                        JlptLevelName = string.Join(", ", e.Levels.Select(l => l.Code)),
+                        Word = e.Word,
+                        Reading = e.Reading,
+                        Meaning = e.Meaning,
+                        ExampleSentence = e.ExampleSentence,
+                        ExampleSentenceMeaning = e.ExampleSentenceMeaning,
+                        AudioUrl = e.AudioUrl,
+                        UpdatedAt = e.UpdatedAt,
+                    };
+                    AttachProposal(dto, proposal);
+                    rows.Add((dto, levelIds));
+                }
+            }
+            else if (type == ImportEntityType.Kanji)
+            {
+                var entities = await uow.Kanjis.Query().AsNoTracking()
+                    .Where(k => !k.IsDeleted && k.Status == ContentStatus.Published)
+                    .Select(k => new
+                    {
+                        k.Id,
+                        k.Character,
+                        k.Meaning,
+                        k.SinoVietnamese,
+                        k.OnYomi,
+                        k.KunYomi,
+                        k.StrokeCount,
+                        k.StrokeOrderImageUrl,
+                        k.AudioUrl,
+                        UpdatedAt = k.ModifiedDate ?? k.CreatedDate,
+                        Levels = k.ContentLevelMappings!
+                            .Where(m => !m.IsDeleted && m.CertificateLevel != null && !m.CertificateLevel.IsDeleted)
+                            .OrderBy(m => m.CertificateLevel.SortOrder)
+                            .ThenBy(m => m.CertificateLevelId)
+                            .Select(m => new { m.CertificateLevelId, m.CertificateLevel.Code })
+                            .ToList(),
+                    })
+                    .ToListAsync(ct);
+
+                foreach (var e in entities) liveEntityIds.Add(e.Id);
+                PartitionRequests(myRequests, liveEntityIds, proposalByEntityId, unlinkedActiveRequests);
+
+                foreach (var e in entities)
+                {
+                    var key = e.Character.Trim();
+                    var isMine = ownedEntityIds.Contains(e.Id) || legacyApprovedKeys.Contains(key);
+                    proposalByEntityId.TryGetValue(e.Id, out var proposal);
+                    var levelIds = e.Levels.Select(l => l.CertificateLevelId).ToArray();
+                    var dto = new UnifiedAuthorContentItem
+                    {
+                        CanonicalId = $"entity:{e.Id}",
+                        SourceKind = "Entity",
+                        EntityId = e.Id,
+                        Status = "Approved",
+                        IsMine = isMine,
+                        CertificateLevelId = levelIds.FirstOrDefault(),
+                        JlptLevelName = string.Join(", ", e.Levels.Select(l => l.Code)),
+                        Character = e.Character,
+                        Meaning = e.Meaning,
+                        SinoVietnamese = e.SinoVietnamese,
+                        OnYomi = e.OnYomi,
+                        KunYomi = e.KunYomi,
+                        StrokeCount = e.StrokeCount,
+                        StrokeOrderUrl = e.StrokeOrderImageUrl,
+                        AudioUrl = e.AudioUrl,
+                        UpdatedAt = e.UpdatedAt,
+                    };
+                    AttachProposal(dto, proposal);
+                    rows.Add((dto, levelIds));
+                }
+            }
+            else if (type == ImportEntityType.Grammar)
+            {
+                var entities = await uow.GrammarPatterns.Query().AsNoTracking()
+                    .Where(g => !g.IsDeleted && g.Status == ContentStatus.Published)
+                    .Select(g => new
+                    {
+                        g.Id,
+                        g.Title,
+                        g.Structure,
+                        g.UsageNotes,
+                        g.ExampleSentence,
+                        g.ExampleSentenceMeaning,
+                        UpdatedAt = g.ModifiedDate ?? g.CreatedDate,
+                        Levels = g.ContentLevelMappings!
+                            .Where(m => !m.IsDeleted && m.CertificateLevel != null && !m.CertificateLevel.IsDeleted)
+                            .OrderBy(m => m.CertificateLevel.SortOrder)
+                            .ThenBy(m => m.CertificateLevelId)
+                            .Select(m => new { m.CertificateLevelId, m.CertificateLevel.Code })
+                            .ToList(),
+                    })
+                    .ToListAsync(ct);
+
+                foreach (var e in entities) liveEntityIds.Add(e.Id);
+                PartitionRequests(myRequests, liveEntityIds, proposalByEntityId, unlinkedActiveRequests);
+
+                foreach (var e in entities)
+                {
+                    var key = e.Title.Trim();
+                    var isMine = ownedEntityIds.Contains(e.Id) || legacyApprovedKeys.Contains(key);
+                    proposalByEntityId.TryGetValue(e.Id, out var proposal);
+                    var levelIds = e.Levels.Select(l => l.CertificateLevelId).ToArray();
+                    var dto = new UnifiedAuthorContentItem
+                    {
+                        CanonicalId = $"entity:{e.Id}",
+                        SourceKind = "Entity",
+                        EntityId = e.Id,
+                        Status = "Approved",
+                        IsMine = isMine,
+                        CertificateLevelId = levelIds.FirstOrDefault(),
+                        JlptLevelName = string.Join(", ", e.Levels.Select(l => l.Code)),
+                        Title = e.Title,
+                        Structure = e.Structure,
+                        Explanation = e.UsageNotes,
+                        ExampleSentence = e.ExampleSentence,
+                        ExampleSentenceMeaning = e.ExampleSentenceMeaning,
+                        UpdatedAt = e.UpdatedAt,
+                    };
+                    AttachProposal(dto, proposal);
+                    rows.Add((dto, levelIds));
+                }
+            }
+            else
+            {
+                var entities = await uow.Lessons.Query().AsNoTracking()
+                    .Where(l => !l.IsDeleted && l.Status == ContentStatus.Published)
+                    .Select(l => new
+                    {
+                        l.Id,
+                        l.Title,
+                        l.Description,
+                        l.AudioUrl,
+                        l.SortOrder,
+                        l.EstimatedMinutes,
+                        l.CertificateLevelId,
+                        LevelCode = l.CertificateLevel.Code,
+                        l.LanguageSkillId,
+                        SkillName = l.LanguageSkill.Name,
+                        TopicTitle = l.Topic != null && !l.Topic.IsDeleted ? l.Topic.Title : null,
+                        UpdatedAt = l.ModifiedDate ?? l.CreatedDate,
+                        VocabCount = l.LessonVocabularies != null ? l.LessonVocabularies.Count : 0,
+                        KanjiCount = l.LessonKanjis != null ? l.LessonKanjis.Count : 0,
+                        GrammarCount = l.LessonGrammars != null ? l.LessonGrammars.Count : 0,
+                    })
+                    .ToListAsync(ct);
+
+                foreach (var e in entities) liveEntityIds.Add(e.Id);
+                PartitionRequests(myRequests, liveEntityIds, proposalByEntityId, unlinkedActiveRequests);
+
+                foreach (var e in entities)
+                {
+                    var key = $"{e.Title.Trim()} / {e.LevelCode.Trim()}";
+                    var isMine = ownedEntityIds.Contains(e.Id) || legacyApprovedKeys.Contains(key);
+                    proposalByEntityId.TryGetValue(e.Id, out var proposal);
+                    var dto = new UnifiedAuthorContentItem
+                    {
+                        CanonicalId = $"entity:{e.Id}",
+                        SourceKind = "Entity",
+                        EntityId = e.Id,
+                        Status = "Approved",
+                        IsMine = isMine,
+                        CertificateLevelId = e.CertificateLevelId,
+                        JlptLevelName = e.LevelCode,
+                        LanguageSkillId = e.LanguageSkillId,
+                        SkillName = e.SkillName,
+                        Title = e.Title,
+                        Description = e.Description,
+                        AudioUrl = e.AudioUrl,
+                        TopicTitle = e.TopicTitle,
+                        SortOrder = e.SortOrder,
+                        EstimatedMinutes = e.EstimatedMinutes,
+                        VocabularyCount = e.VocabCount,
+                        KanjiCount = e.KanjiCount,
+                        GrammarCount = e.GrammarCount,
+                        UpdatedAt = e.UpdatedAt,
+                    };
+                    AttachProposal(dto, proposal);
+                    rows.Add((dto, [e.CertificateLevelId]));
+                }
+            }
+        }
+
+        await PopulateEntitiesAsync();
+
+        foreach (var req in unlinkedActiveRequests)
+        {
+            var reqItem = BuildRequestRow(type, req, levels, skills);
+            var levelIds = reqItem.CertificateLevelId is > 0 ? [reqItem.CertificateLevelId.Value] : Array.Empty<int>();
+            rows.Add((reqItem, levelIds));
+        }
+
+        var hasLegacyDrafts = rows.Any(r =>
+            r.Item.Status == "Draft" || r.Item.PendingProposalStatus == "Draft");
+        var unfilteredTotal = rows.Count;
+
+        IEnumerable<(UnifiedAuthorContentItem Item, IReadOnlyCollection<int> LevelIds)> filtered = rows;
+
+        if (string.Equals(filter.Scope, "mine", StringComparison.OrdinalIgnoreCase))
+        {
+            filtered = filtered.Where(r => r.Item.IsMine || r.Item.SourceKind == "Request" || r.Item.HasPendingProposal);
+        }
+
+        var normalizedStatusFilter = NormalizeUnifiedStatusFilter(filter.Status);
+        if (!string.IsNullOrEmpty(normalizedStatusFilter))
+        {
+            filtered = normalizedStatusFilter switch
+            {
+                "Approved" => filtered.Where(r => r.Item.Status == "Approved"),
+                "PendingReview" => filtered.Where(r => r.Item.Status == "PendingReview" || r.Item.PendingProposalStatus == "PendingReview"),
+                "ChangesRequested" => filtered.Where(r => r.Item.Status == "ChangesRequested" || r.Item.PendingProposalStatus == "ChangesRequested"),
+                "Draft" => filtered.Where(r => r.Item.Status == "Draft" || r.Item.PendingProposalStatus == "Draft"),
+                _ => filtered,
+            };
+        }
+
+        if (filter.JlptLevelId is > 0)
+        {
+            var lvlId = filter.JlptLevelId.Value;
+            filtered = filtered.Where(r => r.LevelIds.Contains(lvlId));
+        }
+
+        if (filter.SkillId is > 0)
+        {
+            var skillId = filter.SkillId.Value;
+            filtered = filtered.Where(r => r.Item.LanguageSkillId == skillId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Keyword))
+        {
+            var term = filter.Keyword.Trim();
+            filtered = filtered.Where(r => MatchesKeyword(r.Item, term));
+        }
+
+        var sortKey = (filter.SortBy ?? (type == ImportEntityType.Lesson ? "order" : "recent")).Trim().ToLowerInvariant();
+        var sorted = sortKey switch
+        {
+            "name" => filtered
+                .OrderBy(r => PrimarySortText(type, r.Item), StringComparer.Create(CultureInfo.GetCultureInfo("vi-VN"), true))
+                .ThenBy(r => r.Item.EntityId ?? r.Item.ApprovalRequestId ?? 0),
+            "oldest" => filtered
+                .OrderBy(r => r.Item.UpdatedAt ?? DateTime.MinValue)
+                .ThenBy(r => r.Item.EntityId ?? r.Item.ApprovalRequestId ?? 0),
+            "order" when type == ImportEntityType.Lesson => filtered
+                .OrderBy(r => r.Item.CertificateLevelId ?? int.MaxValue)
+                .ThenBy(r => r.Item.SortOrder ?? int.MaxValue)
+                .ThenBy(r => r.Item.Title ?? string.Empty, StringComparer.Create(CultureInfo.GetCultureInfo("vi-VN"), true)),
+            _ => filtered
+                .OrderByDescending(r => r.Item.HasPendingProposal || r.Item.SourceKind == "Request" ? 1 : 0)
+                .ThenByDescending(r => r.Item.UpdatedAt ?? DateTime.MinValue)
+                .ThenByDescending(r => r.Item.ApprovalRequestId ?? r.Item.EntityId ?? 0),
+        };
+
+        var materialized = sorted.Select(r => r.Item).ToList();
+        var total = materialized.Count;
+        var paged = materialized.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+
+        return ApiResponse<UnifiedAuthorContentSearchResponse>.Success(new UnifiedAuthorContentSearchResponse
+        {
+            Page = page,
+            PageSize = pageSize,
+            TotalCount = total,
+            UnfilteredTotalCount = unfilteredTotal,
+            HasLegacyDrafts = hasLegacyDrafts,
+            Items = paged,
+        });
+    }
+
+    private static void PartitionRequests(
+        List<ContentApprovalRequest> myRequests,
+        HashSet<int> liveEntityIds,
+        Dictionary<int, ContentApprovalRequest> proposalByEntityId,
+        List<ContentApprovalRequest> unlinkedActiveRequests)
+    {
+        foreach (var req in myRequests)
+        {
+            if (req.Status == ContentApprovalStatus.Approved) continue;
+            if (req.TargetEntityId is int targetId && liveEntityIds.Contains(targetId))
+            {
+                proposalByEntityId.TryAdd(targetId, req);
+            }
+            else
+            {
+                unlinkedActiveRequests.Add(req);
+            }
+        }
+    }
+
+    private static void AttachProposal(UnifiedAuthorContentItem dto, ContentApprovalRequest? proposal)
+    {
+        if (proposal is null) return;
+        dto.HasPendingProposal = true;
+        dto.PendingProposalId = proposal.Id;
+        dto.PendingProposalStatus = NormalizeAuthorStatus(proposal.Status);
+        dto.ReviewNote = proposal.ReviewNote;
+        dto.ReviewedByName = proposal.ReviewedByName;
+        dto.ReviewedAt = proposal.ReviewedAt;
+        dto.HasReviewFeedback = !string.IsNullOrWhiteSpace(proposal.ReviewNote);
+        var proposalAt = proposal.ModifiedDate ?? proposal.CreatedDate ?? proposal.SubmittedAt;
+        if (!dto.UpdatedAt.HasValue || proposalAt > dto.UpdatedAt.Value)
+            dto.UpdatedAt = proposalAt;
+    }
+
+    private static UnifiedAuthorContentItem BuildRequestRow(
+        ImportEntityType type,
+        ContentApprovalRequest req,
+        IReadOnlyDictionary<int, string> levels,
+        IReadOnlyDictionary<int, string> skills)
+    {
+        var item = new UnifiedAuthorContentItem
+        {
+            CanonicalId = $"request:{req.Id}",
+            SourceKind = "Request",
+            EntityId = req.TargetEntityId,
+            ApprovalRequestId = req.Id,
+            Status = NormalizeAuthorStatus(req.Status),
+            IsMine = true,
+            ReviewNote = req.ReviewNote,
+            ReviewedByName = req.ReviewedByName,
+            ReviewedAt = req.ReviewedAt,
+            HasReviewFeedback = !string.IsNullOrWhiteSpace(req.ReviewNote),
+            UpdatedAt = req.ModifiedDate ?? req.CreatedDate ?? req.SubmittedAt,
+        };
+
+        try
+        {
+            if (type == ImportEntityType.Vocabulary)
+            {
+                var p = JsonSerializer.Deserialize<VocabularyImportPayloadResponse>(req.PayloadJson, Json);
+                if (p is not null)
+                {
+                    item.CertificateLevelId = p.CertificateLevelId;
+                    item.JlptLevelName = ResolveLevelCode(p.CertificateLevelId, p.CertificateLevelCode, levels);
+                    item.Word = p.Word;
+                    item.Reading = p.Reading;
+                    item.Meaning = p.Meaning;
+                    item.ExampleSentence = p.ExampleSentence;
+                    item.ExampleSentenceMeaning = p.ExampleSentenceMeaning;
+                    item.AudioUrl = p.AudioUrl;
+                }
+            }
+            else if (type == ImportEntityType.Kanji)
+            {
+                var p = JsonSerializer.Deserialize<KanjiImportPayloadResponse>(req.PayloadJson, Json);
+                if (p is not null)
+                {
+                    item.CertificateLevelId = p.CertificateLevelId;
+                    item.JlptLevelName = ResolveLevelCode(p.CertificateLevelId, p.CertificateLevelCode, levels);
+                    item.Character = p.Character;
+                    item.Meaning = p.Meaning;
+                    item.SinoVietnamese = p.SinoVietnamese;
+                    item.OnYomi = p.OnYomi;
+                    item.KunYomi = p.KunYomi;
+                    item.StrokeCount = p.StrokeCount > 0 ? p.StrokeCount : null;
+                    item.StrokeOrderUrl = p.StrokeOrderImageUrl;
+                    item.AudioUrl = p.AudioUrl;
+                }
+            }
+            else if (type == ImportEntityType.Grammar)
+            {
+                var p = JsonSerializer.Deserialize<GrammarImportPayloadResponse>(req.PayloadJson, Json);
+                if (p is not null)
+                {
+                    item.CertificateLevelId = p.CertificateLevelId;
+                    item.JlptLevelName = ResolveLevelCode(p.CertificateLevelId, p.CertificateLevelCode, levels);
+                    item.Title = p.Title;
+                    item.Structure = p.Structure;
+                    item.Explanation = p.UsageNotes;
+                    item.ExampleSentence = p.ExampleSentence;
+                    item.ExampleSentenceMeaning = p.ExampleSentenceMeaning;
+                }
+            }
+            else if (type == ImportEntityType.Lesson)
+            {
+                var p = JsonSerializer.Deserialize<LessonImportPayloadResponse>(req.PayloadJson, Json);
+                if (p is not null)
+                {
+                    item.CertificateLevelId = p.CertificateLevelId;
+                    item.JlptLevelName = ResolveLevelCode(p.CertificateLevelId, p.CertificateLevelCode, levels);
+                    item.LanguageSkillId = p.LanguageSkillId;
+                    item.SkillName = skills.GetValueOrDefault(p.LanguageSkillId);
+                    item.Title = p.Title;
+                    item.Description = p.Description;
+                    item.AudioUrl = p.AudioUrl;
+                    item.TopicTitle = p.TopicTitle;
+                    item.SortOrder = p.SortOrder;
+                    item.EstimatedMinutes = p.EstimatedMinutes;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            item.Title ??= req.RowKey;
+            item.Word ??= req.RowKey;
+        }
+
+        return item;
+    }
+
+    private static string ResolveLevelCode(int levelId, string? fallback, IReadOnlyDictionary<int, string> levels)
+    {
+        if (levelId > 0 && levels.TryGetValue(levelId, out var code)) return code;
+        return fallback ?? string.Empty;
+    }
+
+    private static string NormalizeAuthorStatus(ContentApprovalStatus status) => status switch
+    {
+        ContentApprovalStatus.Approved => "Approved",
+        ContentApprovalStatus.PendingReview => "PendingReview",
+        ContentApprovalStatus.ChangesRequested => "ChangesRequested",
+        ContentApprovalStatus.Rejected => "ChangesRequested",
+        ContentApprovalStatus.Draft => "Draft",
+        _ => status.ToString(),
+    };
+
+    private static string NormalizeUnifiedStatusFilter(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var s = raw.Trim();
+        if (s.Equals("ALL", StringComparison.OrdinalIgnoreCase)) return string.Empty;
+        if (s.Equals("Rejected", StringComparison.OrdinalIgnoreCase) || s.Equals("ChangesRequested", StringComparison.OrdinalIgnoreCase))
+            return "ChangesRequested";
+        if (s.Equals("Published", StringComparison.OrdinalIgnoreCase) || s.Equals("Approved", StringComparison.OrdinalIgnoreCase))
+            return "Approved";
+        if (s.Equals("PendingReview", StringComparison.OrdinalIgnoreCase)) return "PendingReview";
+        if (s.Equals("Draft", StringComparison.OrdinalIgnoreCase)) return "Draft";
+        return s;
+    }
+
+    private static bool MatchesKeyword(UnifiedAuthorContentItem item, string term)
+    {
+        return Contains(item.Word, term)
+            || Contains(item.Reading, term)
+            || Contains(item.Meaning, term)
+            || Contains(item.Character, term)
+            || Contains(item.SinoVietnamese, term)
+            || Contains(item.OnYomi, term)
+            || Contains(item.KunYomi, term)
+            || Contains(item.Structure, term)
+            || Contains(item.Title, term)
+            || Contains(item.Explanation, term)
+            || Contains(item.Description, term)
+            || Contains(item.TopicTitle, term)
+            || Contains(item.ExampleSentence, term)
+            || Contains(item.ExampleSentenceMeaning, term);
+
+        static bool Contains(string? source, string value) =>
+            !string.IsNullOrWhiteSpace(source) && source.Contains(value, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string PrimarySortText(ImportEntityType type, UnifiedAuthorContentItem item) => type switch
+    {
+        ImportEntityType.Vocabulary => item.Word ?? item.Meaning ?? string.Empty,
+        ImportEntityType.Kanji => item.Character ?? item.Meaning ?? string.Empty,
+        ImportEntityType.Grammar => item.Structure ?? item.Title ?? string.Empty,
+        _ => item.Title ?? string.Empty,
+    };
 
     public async Task<IReadOnlyList<ContentBankEntry>> ListContentBankAsync(ImportEntityType? type,
         ContentApprovalStatus? status, int page, int pageSize, CancellationToken ct)
@@ -89,7 +642,8 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                 group.Count(item => item.Status == ContentApprovalStatus.Draft),
                 group.Count(item => item.Status == ContentApprovalStatus.PendingReview),
                 group.Count(item => item.Status == ContentApprovalStatus.Approved),
-                group.Count(item => item.Status == ContentApprovalStatus.Rejected)))
+                group.Count(item => item.Status == ContentApprovalStatus.Rejected ||
+                                    item.Status == ContentApprovalStatus.ChangesRequested)))
             .ToListAsync(ct);
     }
 
@@ -120,19 +674,40 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         return ApiResponse<JsonElement>.Success(JsonSerializer.SerializeToElement(lesson));
     }
 
-    public async Task<ApiResponse<int>> SaveAsync(ImportEntityType type, int? id, JsonElement input, CancellationToken ct)
+    public async Task<ApiResponse<int>> SaveAsync(
+        ImportEntityType type,
+        int? id,
+        JsonElement input,
+        CancellationToken ct,
+        bool submitForReview = false,
+        int? targetEntityId = null)
     {
         var userId = claims.GetUserClaim().Id;
-        var response = ApiResponse<int>.Fail("Không thể lưu bản nháp.");
+        var response = ApiResponse<int>.Fail("Không thể lưu nội dung.");
         await uow.ExecuteContentAuthorWriteAsync(userId, async token =>
-            response = await SaveDraftAsync(type, id, input, userId, token), ct);
-        if (sidebarNotifier is not null && response.IsSuccess)
-            await sidebarNotifier.NotifyUsersAsync([userId], "manual_content_draft_saved", ct);
+            response = await SaveDraftAsync(type, id, input, userId, submitForReview, targetEntityId, token), ct);
+        if (response.IsSuccess)
+        {
+            if (submitForReview)
+            {
+                if (notifier is not null)
+                    await notifier.NotifyAdminsOnRequestCreatedAsync(1, ManualSource, ct);
+                if (sidebarNotifier is not null)
+                {
+                    await sidebarNotifier.NotifyAdminsAsync("manual_content_submitted", ct);
+                    await sidebarNotifier.NotifyUsersAsync([userId], "manual_content_submitted", ct);
+                }
+            }
+            else if (sidebarNotifier is not null)
+            {
+                await sidebarNotifier.NotifyUsersAsync([userId], "manual_content_draft_saved", ct);
+            }
+        }
         return response;
     }
 
     private async Task<ApiResponse<int>> SaveDraftAsync(ImportEntityType type, int? id, JsonElement input,
-        int userId, CancellationToken ct)
+        int userId, bool submitForReview, int? requestedTargetEntityId, CancellationToken ct)
     {
         try
         {
@@ -148,6 +723,20 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             if (rowKey.Length > 500)
                 return ApiResponse<int>.Fail("Tên hoặc khóa nội dung quá dài.");
             var targetId = source?.TargetEntityId is > 0 ? source.TargetEntityId : null;
+            if (targetId is null && source is null && requestedTargetEntityId is > 0)
+            {
+                var targetExists = type switch
+                {
+                    ImportEntityType.Vocabulary => await uow.Vocabularies.Query().AnyAsync(x => !x.IsDeleted && x.Id == requestedTargetEntityId.Value, ct),
+                    ImportEntityType.Kanji => await uow.Kanjis.Query().AnyAsync(x => !x.IsDeleted && x.Id == requestedTargetEntityId.Value, ct),
+                    ImportEntityType.Grammar => await uow.GrammarPatterns.Query().AnyAsync(x => !x.IsDeleted && x.Id == requestedTargetEntityId.Value, ct),
+                    ImportEntityType.Lesson => await uow.Lessons.Query().AnyAsync(x => !x.IsDeleted && x.Id == requestedTargetEntityId.Value, ct),
+                    _ => false,
+                };
+                if (!targetExists)
+                    return ApiResponse<int>.NotFound("Không tìm thấy học liệu gốc để đề xuất chỉnh sửa.");
+                targetId = requestedTargetEntityId;
+            }
             if (source?.Status == ContentApprovalStatus.Approved && targetId is null)
             {
                 targetId = await ResolveTargetAsync(type, JsonSerializer.Deserialize<JsonElement>(source.PayloadJson), ct);
@@ -166,9 +755,13 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             if (open.Any(item => type != ImportEntityType.PracticeExercise ||
                 (targetId.HasValue && item.TargetEntityId == targetId) ||
                 ReadListInfo(item.PayloadJson)?.CertificateLevelId == ((PracticeExerciseImportPayloadResponse)payload).CertificateLevelId))
-                return ApiResponse<int>.Fail("Nội dung này đã có bản nháp hoặc yêu cầu đang chờ duyệt.", HttpStatusCode.Conflict);
+                return ApiResponse<int>.Fail("Nội dung này đã có yêu cầu đang chờ duyệt hoặc chưa gửi.", HttpStatusCode.Conflict);
+
+            if (submitForReview && payload is PracticeExerciseImportPayloadResponse exercise)
+                await ValidatePracticeExerciseLinksAsync(exercise, userId, null, null, ct);
 
             var now = DateTime.UtcNow;
+            var priorStatus = source?.Status;
             var item = source;
             if (item is null || item.Status == ContentApprovalStatus.Approved)
             {
@@ -189,16 +782,33 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                 // The import workflow resolves lesson links by the original title and level.
                 return ApiResponse<int>.Fail("Hãy giữ tên và cấp độ của bài học trong bản nháp Excel để giữ liên kết với nội dung đi kèm.");
             }
+            else
+            {
+                ReviewHistoryHelper.EnsurePreviousDecisionRecorded(item);
+            }
 
             item.RowKey = rowKey;
             item.PayloadJson = JsonSerializer.Serialize(payload);
             item.DiffSummaryJson = payload is LessonImportPayloadResponse { TopicTitle: not null } lesson && targetId.HasValue
                 ? await DescribeTopicChangeAsync(targetId.Value, lesson.TopicTitle, ct) : null;
-            item.Status = ContentApprovalStatus.Draft;
+            item.Status = submitForReview ? ContentApprovalStatus.PendingReview : ContentApprovalStatus.Draft;
             item.ModifiedDate = now;
+            if (submitForReview) item.SubmittedAt = now;
             item.ReviewedAt = null;
             item.ReviewedByName = null;
             item.ReviewNote = null;
+            if (submitForReview)
+            {
+                var actor = await uow.UserAccounts.Query().AsNoTracking()
+                    .Where(u => u.Id == userId)
+                    .Select(u => new { u.FirstName, u.LastName })
+                    .FirstOrDefaultAsync(ct);
+                var actorName = actor is null ? $"User #{userId}" : UserNameHelper.FormatFullName(actor.FirstName, actor.LastName);
+                var action = priorStatus is (ContentApprovalStatus.Rejected or ContentApprovalStatus.ChangesRequested)
+                    ? "Resubmitted"
+                    : "Submitted";
+                ReviewHistoryHelper.Append(item, action, priorStatus, ContentApprovalStatus.PendingReview, userId, actorName, now);
+            }
             var naturalKey = ContentBankKey.From(type, rowKey, item.PayloadJson);
             if (previousNaturalKey is not null && previousNaturalKey != naturalKey)
             {
@@ -216,7 +826,7 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             }
             bankItem.PayloadJson = item.PayloadJson;
             bankItem.TargetEntityId = item.TargetEntityId;
-            bankItem.Status = ContentApprovalStatus.Draft;
+            bankItem.Status = item.Status;
             bankItem.LatestBatchId = item.BatchId;
             if (audioTranscriptions is not null)
                 await audioTranscriptions.QueuePayloadAsync(JsonSerializer.SerializeToElement(payload), userId, ct);
@@ -237,15 +847,15 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
     public async Task<ApiResponse<bool>> DeleteDraftAsync(int id, CancellationToken ct)
     {
         var userId = claims.GetUserClaim().Id;
-        var result = ApiResponse<bool>.NotFound("Không tìm thấy bản nháp.");
+        var result = ApiResponse<bool>.NotFound("Không tìm thấy nội dung.");
         await uow.ExecuteContentAuthorWriteAsync(userId, async token =>
         {
             var item = await FindMineAsync(id, token);
             if (item is null) return;
-            if (item.Status is not (ContentApprovalStatus.Draft or ContentApprovalStatus.Rejected))
+            if (item.Status is not (ContentApprovalStatus.Draft or ContentApprovalStatus.Rejected or ContentApprovalStatus.ChangesRequested))
             {
                 result = ApiResponse<bool>.Fail(
-                    "Chỉ có thể xóa bản nháp hoặc nội dung bị từ chối.",
+                    "Chỉ có thể xóa nội dung chưa gửi duyệt hoặc cần chỉnh sửa.",
                     HttpStatusCode.Conflict);
                 return;
             }
@@ -348,34 +958,7 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                         throw new ArgumentException("Học liệu gốc đã thay đổi. Hãy kiểm tra lại bản nháp trước khi gửi.");
                 }
                 if (payload is PracticeExerciseImportPayloadResponse exercise)
-                {
-                    var scope = Domain.Enums.PracticeExerciseScopes.Normalize(exercise.Scope);
-                    if (scope == Domain.Enums.PracticeExerciseScopes.LessonQuickCheck)
-                    {
-                        if (!lessonKeys.Contains((exercise.LessonTitle, exercise.CertificateLevelId)) &&
-                            !await uow.Lessons.Query().AnyAsync(lesson => !lesson.IsDeleted &&
-                                lesson.Title == exercise.LessonTitle && lesson.CertificateLevelId == exercise.CertificateLevelId, ct))
-                        {
-                            throw new ArgumentException($"Hãy gửi bài học '{exercise.LessonTitle}' cùng lô hoặc trước bài luyện tập.");
-                        }
-                    }
-                    else if (scope == Domain.Enums.PracticeExerciseScopes.GroupQuiz)
-                    {
-                        var tt = exercise.TopicTitle?.Trim();
-                        var topicExistsInBatch = !string.IsNullOrWhiteSpace(tt) && topicKeys.Contains((tt, (int?)exercise.CertificateLevelId));
-                        var topicExistsInDb = !topicExistsInBatch && !string.IsNullOrWhiteSpace(tt) &&
-                            await uow.Topics.Query().AnyAsync(t => !t.IsDeleted && t.Title == tt
-                                && (!t.CertificateLevelId.HasValue || t.CertificateLevelId == exercise.CertificateLevelId), ct);
-                        var topicIdExists = !topicExistsInBatch && !topicExistsInDb && exercise.TopicId.HasValue &&
-                            await uow.Topics.Query().AnyAsync(t => !t.IsDeleted && t.Id == exercise.TopicId.Value, ct);
-                        if (!topicExistsInBatch && !topicExistsInDb && !topicIdExists)
-                            throw new ArgumentException($"Hãy gửi bài học thuộc chặng '{exercise.TopicTitle}' cùng lô hoặc trước GroupQuiz.");
-                    }
-                    else if (scope == Domain.Enums.PracticeExerciseScopes.StageAssessment && exercise.CertificateLevelId <= 0)
-                    {
-                        throw new ArgumentException("StageAssessment cần cấp độ JLPT hợp lệ.");
-                    }
-                }
+                    await ValidatePracticeExerciseLinksAsync(exercise, drafts[0].SubmittedByUserId, lessonKeys, topicKeys, ct);
             }
             catch (Exception ex) when (ex is JsonException or ArgumentException)
             {
@@ -412,6 +995,56 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             ? ApiResponse<int>.Success(updatedCount)
             : ApiResponse<int>.Fail("Một số bản nháp vừa được thao tác bởi yêu cầu khác. Vui lòng tải lại lô import.",
                 HttpStatusCode.Conflict);
+    }
+
+    private async Task ValidatePracticeExerciseLinksAsync(
+        PracticeExerciseImportPayloadResponse exercise,
+        int userId,
+        HashSet<(string? Title, int? CertificateLevelId)>? batchLessonKeys,
+        HashSet<(string TopicTitle, int? CertificateLevelId)>? batchTopicKeys,
+        CancellationToken ct)
+    {
+        var scope = Domain.Enums.PracticeExerciseScopes.Normalize(exercise.Scope);
+        if (scope == Domain.Enums.PracticeExerciseScopes.LessonQuickCheck)
+        {
+            var lessonKnown = batchLessonKeys?.Contains((exercise.LessonTitle, exercise.CertificateLevelId)) == true;
+            if (!lessonKnown)
+            {
+                lessonKnown = await uow.Lessons.Query().AnyAsync(lesson => !lesson.IsDeleted &&
+                    lesson.Title == exercise.LessonTitle && lesson.CertificateLevelId == exercise.CertificateLevelId, ct);
+            }
+            if (!lessonKnown)
+            {
+                var pendingPayloads = await uow.ContentApprovalRequests.Query().AsNoTracking()
+                    .Where(item => !item.IsDeleted && item.SubmittedByUserId == userId &&
+                        item.EntityType == ImportEntityType.Lesson &&
+                        item.Status == ContentApprovalStatus.PendingReview)
+                    .Select(item => item.PayloadJson)
+                    .ToListAsync(ct);
+                lessonKnown = pendingPayloads
+                    .Select(ReadListInfo)
+                    .Any(info => info?.Title == exercise.LessonTitle && info?.CertificateLevelId == exercise.CertificateLevelId);
+            }
+            if (!lessonKnown)
+                throw new ArgumentException($"Hãy gửi bài học '{exercise.LessonTitle}' trước hoặc cùng bài luyện tập.");
+        }
+        else if (scope == Domain.Enums.PracticeExerciseScopes.GroupQuiz)
+        {
+            var tt = exercise.TopicTitle?.Trim();
+            var topicExistsInBatch = !string.IsNullOrWhiteSpace(tt) &&
+                batchTopicKeys?.Contains((tt, (int?)exercise.CertificateLevelId)) == true;
+            var topicExistsInDb = !topicExistsInBatch && !string.IsNullOrWhiteSpace(tt) &&
+                await uow.Topics.Query().AnyAsync(t => !t.IsDeleted && t.Title == tt
+                    && (!t.CertificateLevelId.HasValue || t.CertificateLevelId == exercise.CertificateLevelId), ct);
+            var topicIdExists = !topicExistsInBatch && !topicExistsInDb && exercise.TopicId.HasValue &&
+                await uow.Topics.Query().AnyAsync(t => !t.IsDeleted && t.Id == exercise.TopicId.Value, ct);
+            if (!topicExistsInBatch && !topicExistsInDb && !topicIdExists)
+                throw new ArgumentException($"Hãy gửi bài học thuộc chặng '{exercise.TopicTitle}' trước hoặc cùng bài luyện tập.");
+        }
+        else if (scope == Domain.Enums.PracticeExerciseScopes.StageAssessment && exercise.CertificateLevelId <= 0)
+        {
+            throw new ArgumentException("Bài đánh giá chặng cần cấp độ JLPT hợp lệ.");
+        }
     }
 
     private static bool IsExcelImportDraft(ContentApprovalRequest item) =>

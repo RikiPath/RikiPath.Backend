@@ -22,6 +22,10 @@ namespace RikiPath.Application.Requests.SharedBanks
     {
     }
 
+    public class LessonSearchFilter : PagedFilterBase
+    {
+    }
+
     public class QuestionBankSearchFilter : PagedFilterBase
     {
         public string? QuestionType { get; set; }

@@ -149,5 +149,18 @@ namespace RikiPath.Api.Controllers
             var result = await moderationV2.UnpublishAsync(request, claimService.GetUserClaim().Id, cancellationToken);
             return StatusCode(result.StatusCode, result);
         }
+
+        [HttpPost("v2/republish")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> RepublishV2(
+            [FromBody] UnpublishContentRequest request,
+            CancellationToken cancellationToken)
+        {
+            var user = claimService.GetUserClaim();
+            var adminEmail = User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value;
+            var adminName = string.IsNullOrWhiteSpace(adminEmail) ? (User.Identity?.Name ?? $"Admin #{user.Id}") : adminEmail;
+            var result = await moderationV2.RepublishAsync(request, user.Id, adminName, cancellationToken);
+            return StatusCode(result.StatusCode, result);
+        }
     }
 }

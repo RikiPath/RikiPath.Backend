@@ -95,7 +95,7 @@ namespace RikiPath.Infrastructure.Repositories
                     .FirstOrDefaultAsync(x => x.Id == attemptId, cancellationToken);
             }
 
-            if (attempt is null || attempt.AttemptKind != AttemptKind.Placement)
+            if (attempt is null || attempt.AttemptKind is not (AttemptKind.Placement or AttemptKind.CourseAssessment))
             {
                 return null;
             }

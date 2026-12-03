@@ -73,4 +73,22 @@ namespace RikiPath.Application.Responses.SharedBanks
         public string? SourceType { get; set; }
         public IReadOnlyList<QuestionBankOptionResponse> Options { get; set; } = [];
     }
+
+    public class LessonCardResponse
+    {
+        public int Id { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string? Description { get; set; }
+        public int SortOrder { get; set; }
+        public int EstimatedMinutes { get; set; }
+        public int CertificateLevelId { get; set; }
+        public string JlptLevelName { get; set; } = string.Empty;
+        public int LanguageSkillId { get; set; }
+        public string SkillName { get; set; } = string.Empty;
+        public string? TopicTitle { get; set; }
+        public string? LearningObjectives { get; set; }
+        public int VocabularyCount { get; set; }
+        public int KanjiCount { get; set; }
+        public int GrammarCount { get; set; }
+    }
 }

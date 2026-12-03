@@ -32,7 +32,9 @@ public sealed record HomeworkItem(int Id, int LearnerId, string LearnerName, str
     HomeworkAiDraftView? AiDraft = null, HomeworkPublishedGradeView? PublishedGrade = null, int? BookingId = null,
     string? AssignmentType = null, string? JlptLevel = null, IReadOnlyList<HomeworkAuthoredQuestion>? Questions = null,
     int? StudyCourseId = null, string? CohortName = null, IReadOnlyList<HomeworkFileView>? Attachments = null,
-    string? AnswerGuide = null, string? LearnerAvatarUrl = null);
+    string? AnswerGuide = null, string? LearnerAvatarUrl = null,
+    /// <summary>Class completed: learning records are read-only for every role (capability for the UI).</summary>
+    bool ClassCompleted = false);
 
 public sealed record HomeworkPeriodReport(DateOnly From, DateOnly To, int AssignedCount, int SubmittedCount,
     double? HomeworkPercent, int SessionCount, int AttendedCount, double? AttendancePercent, int UntrackedSessionCount);

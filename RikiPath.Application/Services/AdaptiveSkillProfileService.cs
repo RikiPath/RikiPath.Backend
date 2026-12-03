@@ -97,7 +97,7 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
                 && r.MockTestAttempt.IsCompleted
                 && r.MockTestAttempt.SubmittedAt != null
                 && !r.MockTestAttempt.IsPlacementAssessment
-                && r.MockTestAttempt.AttemptKind != AttemptKind.Placement
+                && r.MockTestAttempt.AttemptKind == AttemptKind.MockTest
                 && r.TotalCount > 0)
             .Select(r => new
             {

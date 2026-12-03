@@ -7,6 +7,7 @@ using RikiPath.Application.Requests.ContentAuthoring;
 using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.Content;
 using RikiPath.Application.Responses.ContentAuthoring;
+using RikiPath.Application.Services.ContentAuthoring;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 using System.Net;
@@ -30,7 +31,8 @@ namespace RikiPath.Application.Services
         IUnitOfWork unitOfWork,
         IAiContentAuthoringClient aiClient,
         IClaimService claimService,
-        ILogger<ContentAuthoringService> logger) : IContentAuthoringService
+        ILogger<ContentAuthoringService> logger,
+        ISidebarCounterNotifier? sidebarNotifier = null) : IContentAuthoringService
     {
         private const int MaxItemsAllowed = 30;
         private const int MaxAiAttempts = 2;
@@ -681,6 +683,8 @@ namespace RikiPath.Application.Services
                 var batchId = Guid.NewGuid();
                 var now = DateTime.UtcNow;
 
+                var submitNow = request.SubmitForReview;
+                var rowStatus = submitNow ? ContentApprovalStatus.PendingReview : ContentApprovalStatus.Draft;
                 var rows = new List<ContentApprovalRequest>();
                 var sortOrder = 1;
                 foreach (var item in request.Items)
@@ -697,24 +701,26 @@ namespace RikiPath.Application.Services
                         certificateLevelId = ctx.Level.Id,
                     };
 
-                    rows.Add(new ContentApprovalRequest
+                    var row = new ContentApprovalRequest
                     {
                         BatchId = batchId,
-                        // TODO: xác nhận lại đúng tên giá trị enum ImportEntityType cho Kanji nếu khác.
                         EntityType = ImportEntityType.Kanji,
-                        // TODO: xác nhận lại đúng tên giá trị enum ImportRowAction (New/Modified).
                         Action = item.IsDuplicate ? ImportRowAction.Modified : ImportRowAction.New,
                         TargetEntityId = item.ExistingKanjiId,
                         RowKey = item.Character,
                         PayloadJson = JsonSerializer.Serialize(payload),
                         SourceRowNumber = sortOrder++,
                         SourceFileName = "AI Content Assistant",
-                        // TODO: xác nhận lại đúng tên giá trị enum ContentApprovalStatus mặc định
-                        // khi content author vừa gửi (Draft hay PendingReview...).
-                        Status = ContentApprovalStatus.Draft,
+                        Status = rowStatus,
                         SubmittedByUserId = userId,
                         SubmittedAt = now,
-                    });
+                        SourceType = "AI",
+                    };
+                    if (submitNow)
+                    {
+                        ReviewHistoryHelper.Append(row, "Submitted", ContentApprovalStatus.Draft, ContentApprovalStatus.PendingReview, userId, $"User #{userId}", now);
+                    }
+                    rows.Add(row);
                 }
 
                 var stagedBanks = new Dictionary<string, ContentBankItem>(StringComparer.Ordinal);
@@ -742,12 +748,17 @@ namespace RikiPath.Application.Services
                     }
                     stagedBanks[naturalKey] = bank;
                     bank.PayloadJson = row.PayloadJson;
-                    bank.Status = ContentApprovalStatus.Draft;
+                    bank.Status = rowStatus;
                     bank.TargetEntityId = row.TargetEntityId;
                     bank.LatestBatchId = batchId;
                 }
                 await unitOfWork.ContentApprovalRequests.AddRangeAsync(rows, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
+                if (submitNow && sidebarNotifier is not null)
+                {
+                    await sidebarNotifier.NotifyAdminsAsync("ai_kanji_submitted", cancellationToken);
+                    await sidebarNotifier.NotifyUsersAsync([userId], "ai_kanji_submitted", cancellationToken);
+                }
 
                 return ApiResponse<SubmitKanjiApprovalResponse>.Success(new SubmitKanjiApprovalResponse
                 {
@@ -874,7 +885,7 @@ namespace RikiPath.Application.Services
                 IsExisting: i.IsDuplicate,
                 TargetId: i.ExistingVocabularyId)).ToList();
 
-            return await SubmitForApprovalAsync(ImportEntityType.Vocabulary, drafts, cancellationToken);
+            return await SubmitForApprovalAsync(ImportEntityType.Vocabulary, drafts, cancellationToken, request.SubmitForReview);
         }
 
         private static string BuildListUserPrompt(
@@ -1068,7 +1079,7 @@ namespace RikiPath.Application.Services
                     HttpStatusCode.InternalServerError);
             }
 
-            return await SubmitForApprovalAsync(GrammarEntityType.Value, drafts, cancellationToken);
+            return await SubmitForApprovalAsync(GrammarEntityType.Value, drafts, cancellationToken, request.SubmitForReview);
         }
 
         private sealed record GrammarAiRawItem(
@@ -1315,7 +1326,7 @@ namespace RikiPath.Application.Services
                 };
 
                 return await SubmitForApprovalAsync(ImportEntityType.Lesson,
-                    new List<ApprovalDraft> { new(request.Title.Trim(), payload, false, null) }, cancellationToken);
+                    new List<ApprovalDraft> { new(request.Title.Trim(), payload, false, null) }, cancellationToken, request.SubmitForReview);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -1490,7 +1501,7 @@ namespace RikiPath.Application.Services
                     request.Questions);
 
                 return await SubmitForApprovalAsync(ImportEntityType.PracticeExercise,
-                    new List<ApprovalDraft> { new(request.Title.Trim(), canonicalPractice, false, null) }, cancellationToken);
+                    new List<ApprovalDraft> { new(request.Title.Trim(), canonicalPractice, false, null) }, cancellationToken, request.SubmitForReview);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -1652,7 +1663,7 @@ namespace RikiPath.Application.Services
                     mappedSections);
 
                 return await SubmitForApprovalAsync(ImportEntityType.MockTest,
-                    new List<ApprovalDraft> { new(request.Title.Trim(), canonicalMock, false, null) }, cancellationToken);
+                    new List<ApprovalDraft> { new(request.Title.Trim(), canonicalMock, false, null) }, cancellationToken, request.SubmitForReview);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -1990,19 +2001,23 @@ namespace RikiPath.Application.Services
 
         /// <summary>Ghi các bản nháp vào ContentApprovalRequest (cùng 1 BatchId) để admin duyệt — giống luồng Confirm Kanji.</summary>
         private async Task<ApiResponse<SubmitContentApprovalResponse>> SubmitForApprovalAsync(
-            ImportEntityType entityType, List<ApprovalDraft> drafts, CancellationToken cancellationToken)
+            ImportEntityType entityType,
+            List<ApprovalDraft> drafts,
+            CancellationToken cancellationToken,
+            bool submitForReview = false)
         {
             try
             {
                 var userId = claimService.GetUserClaim().Id;
                 var batchId = Guid.NewGuid();
                 var now = DateTime.UtcNow;
+                var rowStatus = submitForReview ? ContentApprovalStatus.PendingReview : ContentApprovalStatus.Draft;
 
                 var rows = new List<ContentApprovalRequest>();
                 var sortOrder = 1;
                 foreach (var draft in drafts)
                 {
-                    rows.Add(new ContentApprovalRequest
+                    var row = new ContentApprovalRequest
                     {
                         BatchId = batchId,
                         EntityType = entityType,
@@ -2012,17 +2027,25 @@ namespace RikiPath.Application.Services
                         PayloadJson = JsonSerializer.Serialize(draft.Payload, JsonOpts),
                         SourceRowNumber = sortOrder++,
                         SourceFileName = "AI Content Assistant",
-                        Status = ContentApprovalStatus.Draft,
+                        Status = rowStatus,
                         SubmittedByUserId = userId,
                         SubmittedAt = now,
                         SourceType = "AI",
-                    });
+                    };
+                    if (submitForReview)
+                    {
+                        ReviewHistoryHelper.Append(row, "Submitted", ContentApprovalStatus.Draft, ContentApprovalStatus.PendingReview, userId, $"User #{userId}", now);
+                    }
+                    rows.Add(row);
                 }
 
-                // TODO: nếu IContentApprovalRequestRepository không có AddRangeAsync, đổi thành
-                // foreach (var row in rows) await unitOfWork.ContentApprovalRequests.AddAsync(row, cancellationToken);
                 await unitOfWork.ContentApprovalRequests.AddRangeAsync(rows, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
+                if (submitForReview && sidebarNotifier is not null)
+                {
+                    await sidebarNotifier.NotifyAdminsAsync("ai_content_submitted", cancellationToken);
+                    await sidebarNotifier.NotifyUsersAsync([userId], "ai_content_submitted", cancellationToken);
+                }
 
                 return ApiResponse<SubmitContentApprovalResponse>.Success(new SubmitContentApprovalResponse
                 {

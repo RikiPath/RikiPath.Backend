@@ -6,6 +6,8 @@ using RikiPath.Application.Helpers;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.MentorMeetings;
+using RikiPath.Application.Responses.PlacementTests;
+using RikiPath.Domain;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 
@@ -14,7 +16,8 @@ namespace RikiPath.Application.Services;
 public sealed class MentorLearnerSkillProfileService(
     IUnitOfWork uow,
     IClaimService claims,
-    IMentorGroupPolicyService? groupPolicies = null) : IMentorLearnerSkillProfileService
+    IMentorGroupPolicyService? groupPolicies = null,
+    IPracticeTestService? assessmentEngine = null) : IMentorLearnerSkillProfileService
 {
     private static readonly JsonSerializerOptions FeedbackJsonOptions = new(JsonSerializerDefaults.Web);
     private sealed record FeedbackEnvelope(string? Feedback);
@@ -97,6 +100,21 @@ public sealed class MentorLearnerSkillProfileService(
             // Keep plaintext feedback readable if not serialized JSON.
         }
         return gradingFeedbackJson.TrimStart().StartsWith("{", StringComparison.Ordinal) ? null : gradingFeedbackJson.Trim();
+    }
+
+    public async Task<ApiResponse<MentorLearnerSkillProfileResponse>> GetLearnerCourseCompetencyAsync(
+        int enrollmentId, CancellationToken cancellationToken = default)
+    {
+        var actor = claims.GetUserClaim();
+        if (actor.Role != Role.Learner)
+            return ApiResponse<MentorLearnerSkillProfileResponse>.Fail("Chỉ học viên mới xem được hồ sơ năng lực của mình.", HttpStatusCode.Forbidden);
+        var course = await uow.StudyCourses.Query().AsNoTracking()
+            .Where(c => c.Id == enrollmentId && c.LearnerId == actor.Id)
+            .Select(c => new { c.Id, c.CohortId })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (course is null)
+            return ApiResponse<MentorLearnerSkillProfileResponse>.NotFound("Không tìm thấy lớp học của bạn.");
+        return await GetSkillProfileAsync(actor.Id, course.CohortId, cancellationToken);
     }
 
     public async Task<ApiResponse<MentorLearnerSkillProfileResponse>> GetSkillProfileAsync(
@@ -266,9 +284,10 @@ public sealed class MentorLearnerSkillProfileService(
                 : nowUtc;
 
             totalScheduledSessionsCount = Math.Max(validSessions.Count, learnerEnrollment?.TotalSessions ?? 0);
-            var endedCohortSessionsCount = hasClassStarted
-                ? validSessions.Count(s => BusinessDateHelper.EnsureUtc(s.Availability.EndTime) <= nowUtc)
-                : 0;
+            // Completed sessions come from the persisted session lifecycle, never from the clock alone.
+            var endedCohortSessionsCount = string.Equals(cohort.Status, "Completed", StringComparison.OrdinalIgnoreCase)
+                ? validSessions.Count
+                : validSessions.Count(s => string.Equals(s.Status, "Completed", StringComparison.OrdinalIgnoreCase));
             completedSessionsCount = totalScheduledSessionsCount > 0
                 ? Math.Min(totalScheduledSessionsCount, Math.Max(endedCohortSessionsCount, deliveredSessionNumbers))
                 : Math.Max(endedCohortSessionsCount, deliveredSessionNumbers);
@@ -313,6 +332,18 @@ public sealed class MentorLearnerSkillProfileService(
             .Where(a => a.IsCompleted && a.TotalScore.HasValue)
             .Where(a => !hasClassStarted || BusinessDateHelper.EnsureUtc(a.SubmittedAt ?? a.StartedAt) < baselineCutoffUtc)
             .ToList();
+
+        // Class-bound assessments (pinned pre-course baseline and end-of-course attempts) for this learner.
+        var courseAssessmentAttempts = cohortId.HasValue
+            ? await uow.MockTestAttempts.Query().AsNoTracking()
+                .Where(a => a.UserId == learnerId && !a.IsDeleted && a.AttemptKind == AttemptKind.CourseAssessment)
+                .ToListAsync(cancellationToken)
+            : [];
+        var pinnedBaseline = cohortId.HasValue
+            ? CourseCompetencyPolicy.PinnedBaseline(courseAssessmentAttempts, cohortId.Value, enrollmentId, hasClassStarted ? baselineCutoffUtc : null)
+            : null;
+        if (pinnedBaseline is not null)
+            preStartPlacements = [pinnedBaseline];
 
         var baselineCompatibility = PracticeTestService.EvaluatePlacementCompatibility(
             preStartPlacements, targetLevelId, targetLevelCode);
@@ -558,7 +589,7 @@ public sealed class MentorLearnerSkillProfileService(
                 && !r.MockTestAttempt.IsDeleted
                 && r.MockTestAttempt.UserId == learnerId
                 && r.MockTestAttempt.IsCompleted
-                && r.MockTestAttempt.AttemptKind != AttemptKind.Placement
+                && r.MockTestAttempt.AttemptKind == AttemptKind.MockTest
                 && !r.MockTestAttempt.IsPlacementAssessment)
             .Select(r => new
             {
@@ -696,33 +727,10 @@ public sealed class MentorLearnerSkillProfileService(
             : cohortAssignmentsQuery.Where(h => !h.CohortId.HasValue && (h.StudyCourseId == enrollmentId || h.StudyCourseId == null));
 
         var hwRows = await cohortAssignmentsQuery
-            .Include(h => h.HomeworkAssignmentLessons).ThenInclude(l => l.Lesson).ThenInclude(ls => ls.LanguageSkill)
-            .Include(h => h.Exercises).ThenInclude(e => e.PracticeExercise).ThenInclude(pe => pe.LanguageSkill)
             .Include(h => h.Submission).ThenInclude(s => s!.GradingResult)
             .AsSplitQuery()
             .OrderByDescending(h => h.PublishedFeedbackAtUtc ?? h.CreatedDate)
             .ToListAsync(cancellationToken);
-
-        var hwAssignmentIds = hwRows.Select(h => h.Id).ToArray();
-        var hwPracticeAttempts = hwAssignmentIds.Length == 0
-            ? []
-            : await uow.PracticeExerciseAttempts.Query().AsNoTracking()
-                .Where(a => !a.IsDeleted
-                    && a.UserId == learnerId
-                    && a.HomeworkAssignmentId.HasValue
-                    && hwAssignmentIds.Contains(a.HomeworkAssignmentId.Value)
-                    && a.IsCompleted
-                    && a.ScorePercent.HasValue)
-                .Select(a => new
-                {
-                    AssignmentId = a.HomeworkAssignmentId!.Value,
-                    SkillId = (int?)a.PracticeExercise.LanguageSkillId,
-                    SkillCode = a.PracticeExercise.LanguageSkill.Code,
-                    SkillName = a.PracticeExercise.LanguageSkill.Name,
-                    Score = a.ScorePercent!.Value,
-                    At = a.SubmittedAt ?? a.StartedAt
-                })
-                .ToListAsync(cancellationToken);
 
         var assignedCount = courseHw.Count + hwRows.Count;
         var submittedCount = courseHw.Count(h => h.SubmittedAt.HasValue)
@@ -760,144 +768,150 @@ public sealed class MentorLearnerSkillProfileService(
             ? Math.Round(attendancePresentCount * 100d / attendanceMarkedCount, 1)
             : null;
 
-        var inClassBuckets = new Dictionary<string, List<SkillSample>>(StringComparer.OrdinalIgnoreCase);
         var inClassAssessments = new List<InClassAssessmentEventResponse>();
-        var inClassTrendPoints = new List<CompetencyTrendPointResponse>();
-        var assignmentTitleById = hwRows.ToDictionary(h => h.Id, h => h.Title);
+        var homeworkTimeline = new List<HomeworkScorePointResponse>();
 
         if (hasClassStarted)
         {
-            foreach (var ha in hwPracticeAttempts)
-            {
-                var atUtc = BusinessDateHelper.EnsureUtc(ha.At);
-                var key = NormalizeSkillKey(ha.SkillId, ha.SkillCode, ha.SkillName);
-                var labelVi = SkillLabelVi(key, ha.SkillName);
-                if (!skillDescriptors.ContainsKey(key))
-                    skillDescriptors[key] = new SkillDescriptor(key, labelVi);
-                if (!inClassBuckets.TryGetValue(key, out var list))
-                    inClassBuckets[key] = list = [];
-                list.Add(new SkillSample(ha.Score, atUtc, "CohortHomeworkExercise"));
-
-                inClassTrendPoints.Add(new CompetencyTrendPointResponse(
-                    atUtc,
-                    assignmentTitleById.GetValueOrDefault(ha.AssignmentId) ?? "Bài tập luyện tập tại lớp",
-                    "CohortHomeworkExercise",
-                    "InClassHomeworkExercise",
-                    key,
-                    labelVi,
-                    Math.Round(ha.Score, 1)));
-            }
-
             foreach (var h in hwRows)
             {
-                var skillKeysForAssignment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var l in h.HomeworkAssignmentLessons)
-                {
-                    if (l.Lesson?.LanguageSkill is not null)
-                    {
-                        var key = NormalizeSkillKey(l.Lesson.LanguageSkillId, l.Lesson.LanguageSkill.Code, l.Lesson.LanguageSkill.Name);
-                        skillKeysForAssignment[key] = SkillLabelVi(key, l.Lesson.LanguageSkill.Name);
-                    }
-                }
-                foreach (var e in h.Exercises)
-                {
-                    if (e.PracticeExercise?.LanguageSkill is not null)
-                    {
-                        var key = NormalizeSkillKey(e.PracticeExercise.LanguageSkillId, e.PracticeExercise.LanguageSkill.Code, e.PracticeExercise.LanguageSkill.Name);
-                        skillKeysForAssignment[key] = SkillLabelVi(key, e.PracticeExercise.LanguageSkill.Name);
-                    }
-                }
-
                 var sub = h.Submission != null && !h.Submission.IsDeleted ? h.Submission : null;
-                var validGrade = sub?.GradingResult != null && !sub.GradingResult.IsDeleted ? sub.GradingResult : null;
-                var exerciseScores = hwPracticeAttempts.Where(a => a.AssignmentId == h.Id).ToList();
-                double? eventScore = h.MentorScore
-                    ?? (validGrade is not null ? Math.Round(Math.Clamp(validGrade.OverallScore, 0, 100), 1) : (double?)null)
-                    ?? (exerciseScores.Count > 0 ? Math.Round(exerciseScores.Average(x => x.Score), 1) : (double?)null);
-
-                var gradedAt = h.PublishedFeedbackAtUtc ?? validGrade?.GradedAt;
-                var mentorNote = TryExtractMentorFeedbackText(h.MentorFeedback, validGrade?.FeedbackJson);
-
-                // Attribute assignment-level mentor score strictly to assignment skills when no individual exercise score already logged for that skill.
-                if (eventScore.HasValue && gradedAt.HasValue && exerciseScores.Count == 0)
-                {
-                    var gradedAtUtc = BusinessDateHelper.EnsureUtc(gradedAt.Value);
-                    var roundedEventScore = Math.Round(eventScore.Value, 1);
-                    if (skillKeysForAssignment.Count > 0)
-                    {
-                        foreach (var sk in skillKeysForAssignment)
-                        {
-                            if (!skillDescriptors.ContainsKey(sk.Key))
-                                skillDescriptors[sk.Key] = new SkillDescriptor(sk.Key, sk.Value);
-                            if (!inClassBuckets.TryGetValue(sk.Key, out var list))
-                                inClassBuckets[sk.Key] = list = [];
-                            list.Add(new SkillSample(roundedEventScore, gradedAtUtc, "CohortHomework"));
-
-                            inClassTrendPoints.Add(new CompetencyTrendPointResponse(
-                                gradedAtUtc,
-                                h.Title,
-                                "CohortHomework",
-                                "InClassCohortHomework",
-                                sk.Key,
-                                sk.Value,
-                                roundedEventScore));
-                        }
-                    }
-                    else
-                    {
-                        inClassTrendPoints.Add(new CompetencyTrendPointResponse(
-                            gradedAtUtc,
-                            h.Title,
-                            "CohortHomework",
-                            "InClassCohortHomework",
-                            null,
-                            null,
-                            roundedEventScore));
-                    }
-                }
+                var isPublished = h.PublishedFeedbackAtUtc.HasValue;
+                // Only grades the Mentor has published count; AI drafts and unpublished scores are never shown or averaged.
+                double? publishedScore = isPublished && h.MentorScore.HasValue
+                    ? Math.Round(Math.Clamp(h.MentorScore.Value, 0d, 100d), 1)
+                    : null;
+                DateTime? dueUtc = h.DueAt.HasValue ? BusinessDateHelper.EnsureUtc(h.DueAt.Value) : null;
+                DateTime? publishedUtc = isPublished ? BusinessDateHelper.EnsureUtc(h.PublishedFeedbackAtUtc!.Value) : null;
+                var status = isPublished
+                    ? "Graded"
+                    : sub is not null
+                        ? "Submitted"
+                        : dueUtc.HasValue && dueUtc.Value <= nowUtc ? "Overdue" : "NotSubmitted";
+                var mentorNote = isPublished
+                    ? TryExtractMentorFeedbackText(h.MentorFeedback, sub?.GradingResult is { IsDeleted: false } grade ? grade.FeedbackJson : null)
+                    : null;
 
                 inClassAssessments.Add(new InClassAssessmentEventResponse(
                     h.Id,
                     h.Title,
                     h.AssignmentScope == "CohortIndividual" ? "Bài giao riêng" : "Bài tập lớp",
-                    h.DueAt.HasValue ? BusinessDateHelper.EnsureUtc(h.DueAt.Value) : null,
+                    dueUtc,
                     sub is not null ? BusinessDateHelper.EnsureUtc(sub.SubmittedAt) : null,
-                    gradedAt.HasValue ? BusinessDateHelper.EnsureUtc(gradedAt.Value) : null,
-                    eventScore,
-                    h.Passed,
-                    skillKeysForAssignment.Values.Distinct().ToList(),
-                    h.PublishedFeedbackAtUtc.HasValue ? mentorNote : null));
+                    publishedUtc,
+                    publishedScore,
+                    isPublished ? h.Passed : null,
+                    [],
+                    mentorNote,
+                    status,
+                    publishedScore.HasValue ? Math.Round(publishedScore.Value / 10d, 2) : null));
+
+                if (publishedScore.HasValue && publishedUtc.HasValue)
+                    homeworkTimeline.Add(new HomeworkScorePointResponse(h.Id, h.Title, Math.Round(publishedScore.Value / 10d, 2), publishedUtc.Value));
+            }
+
+            foreach (var ch in courseHw)
+            {
+                var dueUtc = BusinessDateHelper.EnsureUtc(ch.DueAt);
+                var status = ch.ReviewedAt.HasValue ? "Graded"
+                    : ch.SubmittedAt.HasValue ? "Submitted"
+                    : dueUtc <= nowUtc ? "Overdue" : "NotSubmitted";
+                inClassAssessments.Add(new InClassAssessmentEventResponse(
+                    -ch.Id,
+                    ch.Title,
+                    "Bài tập khóa học",
+                    dueUtc,
+                    ch.SubmittedAt.HasValue ? BusinessDateHelper.EnsureUtc(ch.SubmittedAt.Value) : null,
+                    ch.ReviewedAt.HasValue ? BusinessDateHelper.EnsureUtc(ch.ReviewedAt.Value) : null,
+                    null,
+                    ch.ReviewedAt.HasValue ? ch.Passed : null,
+                    [],
+                    ch.ReviewedAt.HasValue && !string.IsNullOrWhiteSpace(ch.Feedback) ? ch.Feedback.Trim() : null,
+                    status,
+                    null));
             }
         }
 
-        var inClassSkills = inClassBuckets
-            .Select(kv => new InClassSkillItemResponse(
-                kv.Key,
-                SkillLabelVi(kv.Key, skillDescriptors.GetValueOrDefault(kv.Key)?.Label),
-                Math.Round(kv.Value.Average(s => s.Score), 1),
-                kv.Value.Count,
-                kv.Value.Max(s => s.At),
-                kv.Value.Select(s => s.Source).Distinct().ToList()))
-            .OrderBy(x => SkillSortOrder(x.SkillCode))
-            .ThenBy(x => x.SkillLabel)
-            .ToList();
+        var gradedScores = inClassAssessments.Where(a => a.ScorePercent.HasValue).Select(a => a.ScorePercent!.Value).ToList();
+        var gradedHomeworkCount = gradedScores.Count;
+        double? averageGradedHomeworkScorePercent = gradedHomeworkCount > 0 ? Math.Round(gradedScores.Average(), 1) : null;
+        double? averageHomeworkScore10 = gradedHomeworkCount > 0 ? Math.Round(gradedScores.Average() / 10d, 2) : null;
 
-        var scoredAssessments = inClassAssessments.Where(a => a.ScorePercent.HasValue).ToList();
-        var gradedHomeworkCount = scoredAssessments.Count;
-        double? averageGradedHomeworkScorePercent = gradedHomeworkCount > 0
-            ? Math.Round(scoredAssessments.Average(a => a.ScorePercent!.Value), 1)
-            : null;
-        var scoredAssessmentCount = inClassBuckets.Values.Sum(v => v.Count);
-        var inClassStrengths = inClassSkills.Where(s => s.AverageScorePercent >= 80d).Select(s => s.SkillLabel).ToList();
-        var inClassFocusAreas = inClassSkills.Where(s => s.AverageScorePercent < 60d).Select(s => s.SkillLabel).ToList();
-        var orderedInClassTrend = inClassTrendPoints.OrderBy(p => p.DateUtc).ToList();
+        // In-class quizzes: own statistics (0–100%), never mixed into homework or the end-of-course comparison.
+        InClassQuizSummaryResponse? quizSummary = null;
+        if (cohortId.HasValue)
+        {
+            var quizAssignments = await uow.ClassQuizAssignments.Query().AsNoTracking()
+                .Include(a => a.Quiz)
+                .Where(a => a.LearnerId == learnerId && a.Quiz.CohortId == cohortId.Value
+                    && !a.Quiz.IsDeleted && a.Quiz.Status == "Published")
+                .ToListAsync(cancellationToken);
+            var pendingAttempts = quizAssignments.Where(a => a.AttemptId.HasValue && a.CompletedAtUtc == null)
+                .Select(a => a.AttemptId!.Value).ToList();
+            if (pendingAttempts.Count > 0 && assessmentEngine is not null)
+            {
+                await assessmentEngine.FinalizeExpiredClassQuizAttemptsAsync(pendingAttempts, cancellationToken);
+                quizAssignments = await uow.ClassQuizAssignments.Query().AsNoTracking()
+                    .Include(a => a.Quiz)
+                    .Where(a => quizAssignments.Select(x => x.Id).Contains(a.Id))
+                    .ToListAsync(cancellationToken);
+            }
+            var quizAttemptIds = quizAssignments.Where(a => a.AttemptId.HasValue).Select(a => a.AttemptId!.Value).ToList();
+            var quizAttempts = quizAttemptIds.Count == 0
+                ? []
+                : await uow.MockTestAttempts.Query().AsNoTracking()
+                    .Where(a => quizAttemptIds.Contains(a.Id) && a.IsCompleted && !a.IsDeleted)
+                    .ToDictionaryAsync(a => a.Id, cancellationToken);
+            var results = new List<InClassQuizResultResponse>();
+            foreach (var a in quizAssignments.Where(a => a.CompletedAtUtc.HasValue && a.AttemptId.HasValue))
+            {
+                if (!quizAttempts.TryGetValue(a.AttemptId!.Value, out var att)
+                    || !PracticeTestService.TryDeserializeSnapshot(att.QuestionSnapshotJson, out var snap)) continue;
+                var skills = CourseCompetencyPolicy.ScopedSkills(snap, null)
+                    .OrderBy(kv => SkillSortOrder(kv.Key))
+                    .Select(kv => new QuizSkillPointResponse(kv.Key, kv.Value.Correct, kv.Value.Total, CourseCompetencyPolicy.Percent(kv.Value.Correct, kv.Value.Total)))
+                    .ToList();
+                var qc = skills.Sum(s => s.CorrectCount);
+                var qt = skills.Sum(s => s.TotalCount);
+                if (qt == 0) continue;
+                results.Add(new InClassQuizResultResponse(
+                    a.QuizId, a.Id, a.Quiz.Title, BusinessDateHelper.EnsureUtc(a.CompletedAtUtc!.Value),
+                    CourseCompetencyPolicy.Percent(qc, qt), qc, qt, a.Quiz.StructureKey, skills));
+            }
+            results = results.OrderBy(r => r.CompletedAtUtc).ThenBy(r => r.QuizId).ToList();
 
-        var inClassHasData = hasClassStarted && (assignedCount > 0 || inClassSkills.Count > 0 || attendanceMarkedCount > 0);
+            // Progress is only measured inside one group of comparable quizzes (same level = same class, same structure).
+            var comparableKey = results.Count > 0 ? results[^1].StructureKey : null;
+            var group = results.Where(r => r.StructureKey == comparableKey).ToList();
+            var changes = new List<QuizSkillChangeResponse>();
+            foreach (var code in group.SelectMany(r => r.Skills).Select(s => s.SkillCode).Distinct().OrderBy(SkillSortOrder))
+            {
+                var withSkill = group.Where(r => r.Skills.Any(s => s.SkillCode == code)).ToList();
+                var first = withSkill[0];
+                var last = withSkill[^1];
+                var fs = first.Skills.First(s => s.SkillCode == code).ScorePercent;
+                var ls = last.Skills.First(s => s.SkillCode == code).ScorePercent;
+                changes.Add(new QuizSkillChangeResponse(code, fs, ls,
+                    withSkill.Count >= 2 ? Math.Round(ls - fs, 1) : null, first.QuizId, last.QuizId));
+            }
+            quizSummary = new InClassQuizSummaryResponse(
+                quizAssignments.Count,
+                results.Count,
+                // Average of each quiz's exact correct ratio (not of already-rounded percentages).
+                results.Count > 0 ? Math.Round(results.Average(r => r.CorrectCount * 100d / r.TotalCount), 1, MidpointRounding.AwayFromZero) : null,
+                results,
+                changes,
+                group.Count >= 2,
+                comparableKey);
+        }
+
+        var inClassHasData = hasClassStarted && (assignedCount > 0 || attendanceMarkedCount > 0 || completedSessionsCount > 0
+            || (quizSummary?.AssignedCount ?? 0) > 0);
         var inClassCompetency = new InClassCompetencyResponse(
             hasClassStarted,
             inClassHasData,
             hwStats,
-            inClassSkills,
+            [],
             inClassAssessments,
             attendancePresentCount,
             attendanceMarkedCount,
@@ -906,294 +920,193 @@ public sealed class MentorLearnerSkillProfileService(
             totalScheduledSessionsCount,
             gradedHomeworkCount,
             averageGradedHomeworkScorePercent,
-            scoredAssessmentCount,
-            inClassStrengths,
-            inClassFocusAreas,
-            orderedInClassTrend);
+            0,
+            [],
+            [],
+            [],
+            averageHomeworkScore10,
+            homeworkTimeline.OrderBy(p => p.GradedAtUtc).ThenBy(p => p.AssignmentId).ToList(),
+            quizSummary);
 
-        // 6. C — Compatible Scale-Matched Comparison (only same JLPT level & official JLPT section scale).
-        CompetencyComparisonResponse comparison;
-        if (!hasClassStarted)
+        // 6. C — End-of-course assessment (official milestone) and pre/post comparison on one shared scale.
+        CourseFinalAssessmentSummaryResponse? finalSummary = null;
+        CourseCompetencyPolicy.FinalAttemptState? finalState = null;
+        if (cohort is not null && learnerEnrollment is not null)
         {
-            comparison = new CompetencyComparisonResponse(
-                false, "Lớp học chưa bắt đầu; so sánh tiến bộ sẽ khả dụng khi có dữ liệu đánh giá cùng cấp độ trong quá trình học.",
-                targetLevelCode, null, baselinePlacement?.AssessedAtUtc, null, baselinePlacement?.OverallScorePercent, null, null, [], [], []);
+            var forEnrollment = CourseCompetencyPolicy.FinalAttemptsFor(courseAssessmentAttempts, cohort.Id, enrollmentId);
+            finalState = CourseCompetencyPolicy.ResolveFinalState(
+                string.Equals(cohort.Status, "Completed", StringComparison.OrdinalIgnoreCase),
+                CourseCompetencyPolicy.IsEligibleEnrollment(learnerEnrollment),
+                forEnrollment,
+                nowUtc);
+
+            var finalSkills = new List<FinalSkillResultResponse>();
+            double? finalOverall = null;
+            int? finalCorrect = null;
+            int? finalTotal = null;
+            if (finalState.OfficialSnapshot is { } officialSnapshot)
+            {
+                foreach (var kv in CourseCompetencyPolicy.ScopedSkills(officialSnapshot, null)
+                    .OrderBy(kv => SkillSortOrder(kv.Key)))
+                {
+                    finalSkills.Add(new FinalSkillResultResponse(
+                        kv.Key, SkillLabelVi(kv.Key), CourseCompetencyPolicy.Percent(kv.Value.Correct, kv.Value.Total),
+                        kv.Value.Correct, kv.Value.Total));
+                }
+                finalCorrect = finalSkills.Sum(s => s.CorrectCount);
+                finalTotal = finalSkills.Sum(s => s.TotalCount);
+                finalOverall = finalTotal > 0 ? CourseCompetencyPolicy.Percent(finalCorrect.Value, finalTotal.Value) : null;
+            }
+
+            finalSummary = new CourseFinalAssessmentSummaryResponse(
+                finalState.Availability,
+                targetLevelCode,
+                CourseCompetencyPolicy.FinalAttemptLimit,
+                finalState.AttemptsUsed,
+                finalState.Active?.Id,
+                finalState.PendingSubmission?.Id,
+                finalState.Official?.Id,
+                finalState.Official?.SubmittedAt is { } finalAt ? BusinessDateHelper.EnsureUtc(finalAt) : null,
+                finalOverall,
+                finalCorrect,
+                finalTotal,
+                finalOverall.HasValue ? finalOverall.Value >= CourseCompetencyPolicy.FinalPassThresholdPercent : null,
+                CourseCompetencyPolicy.FinalPassThresholdPercent,
+                finalSkills);
         }
-        else if (baselinePlacement is null || baselineCompatibility.Status != "COMPATIBLE")
+
+        CompetencyComparisonResponse NotComparable(string code, string reason) => new(
+            false, reason, targetLevelCode, null,
+            baselinePlacement?.AssessedAtUtc, finalSummary?.CompletedAtUtc,
+            baselinePlacement?.OverallScorePercent, finalSummary?.OverallScorePercent, null,
+            [], [], [], ReasonCode: code);
+
+        CompetencyComparisonResponse comparison;
+        if (cohort is null || finalState is null)
         {
-            comparison = new CompetencyComparisonResponse(
-                false,
-                baselinePlacement is null
-                    ? "Học viên chưa có bài đánh giá năng lực đầu vào tương thích để đối chiếu."
-                    : baselineCompatibility.Reason ?? "Bài đánh giá đầu vào chưa khớp cấp độ mục tiêu của lớp để so sánh trực tiếp.",
-                targetLevelCode, null, baselinePlacement?.AssessedAtUtc, null, baselinePlacement?.OverallScorePercent, null, null, [], [], []);
+            comparison = NotComparable("NO_CLASS_SCOPE", "Mức tiến bộ chỉ được so sánh trong phạm vi một lớp học.");
+        }
+        else if (baselinePlacement is null || chosenPlacementAttempt is null)
+        {
+            comparison = NotComparable("NO_BASELINE", "Chưa có kết quả đánh giá đầu vào trước khi lớp bắt đầu.");
+        }
+        else if (finalState.Official is null || finalState.OfficialSnapshot is null)
+        {
+            comparison = finalState.Availability == CourseFinalAvailability.NotOpen
+                ? NotComparable("CLASS_NOT_COMPLETED", "Bài đánh giá cuối khóa mở sau khi lớp học hoàn thành.")
+                : NotComparable("FINAL_NOT_COMPLETED", "Chưa có kết quả đánh giá cuối khóa.");
+        }
+        else if (!PracticeTestService.TryDeserializeSnapshot(chosenPlacementAttempt.QuestionSnapshotJson, out var baselineSnapshot)
+            || baselineSnapshot.Questions.Count == 0)
+        {
+            comparison = NotComparable("BASELINE_DETAIL_UNAVAILABLE", "Kết quả đầu vào không có dữ liệu chi tiết theo câu hỏi để so sánh.");
         }
         else
         {
-            var postStartPlacements = allPlacements
-                .Where(a => a.IsCompleted && a.TotalScore.HasValue && BusinessDateHelper.EnsureUtc(a.SubmittedAt ?? a.StartedAt) >= baselineCutoffUtc)
-                .ToList();
-            var postCompat = PracticeTestService.EvaluatePlacementCompatibility(postStartPlacements, targetLevelId, targetLevelCode);
+            // Compare only the JLPT levels both assessments tested (e.g. the N5 part of an N5–N4 baseline vs an N5 final).
+            var sharedLevels = CourseCompetencyPolicy.TestedLevels(baselineSnapshot);
+            sharedLevels.IntersectWith(CourseCompetencyPolicy.TestedLevels(finalState.OfficialSnapshot));
+            var baseScoped = CourseCompetencyPolicy.ScopedSkills(baselineSnapshot, sharedLevels);
+            var finalScoped = CourseCompetencyPolicy.ScopedSkills(finalState.OfficialSnapshot, sharedLevels);
+            var minimum = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel;
 
-            var currentByJlptSkill = new Dictionary<string, (double ScorePercent, string Label)>(StringComparer.OrdinalIgnoreCase);
-            DateTime? currentAssessedAtUtc = null;
-            double? currentOverallPercent = null;
-            string? assessmentScale = null;
-
-            if (postCompat.CompatibleAttempt is not null && postCompat.CompatibleResult is not null && !string.IsNullOrWhiteSpace(targetLevelCode))
+            var rows = new List<SkillComparisonItemResponse>();
+            var gaps = new List<SkillComparisonGapResponse>();
+            foreach (var skill in Enum.GetValues<JlptStudySkill>())
             {
-                var postAudio = PracticeTestService.TryGetSkillEvidenceFromSnapshot(postCompat.CompatibleAttempt.QuestionSnapshotJson);
-                var postAssessed = JlptSkillAssessmentPolicy.Assess(postCompat.CompatibleResult, targetLevelCode, postAudio);
-                foreach (var sec in postAssessed.Where(s => s.HasData && s.ScorePercent.HasValue))
-                    currentByJlptSkill[sec.SkillCode] = (sec.ScorePercent!.Value, SkillLabelVi(sec.SkillCode, sec.SectionTitle));
-                currentAssessedAtUtc = BusinessDateHelper.EnsureUtc(postCompat.CompatibleAttempt.SubmittedAt ?? postCompat.CompatibleAttempt.StartedAt);
-                var validPostSections = postAssessed.Where(s => s.HasData && s.TotalCount > 0).ToList();
-                currentOverallPercent = postAudio is not null && validPostSections.Sum(s => s.TotalCount) > 0
-                    ? Math.Round(validPostSections.Sum(s => s.CorrectCount) * 100d / validPostSections.Sum(s => s.TotalCount), 1)
-                    : Math.Round(postCompat.CompatibleResult.TotalScore, 1);
-                assessmentScale = $"Đánh giá JLPT {targetLevelCode}";
-            }
-            else if (targetLevelId.HasValue)
-            {
-                var latestTargetMockId = nonPlacementMockSections
-                    .Where(m => m.CertificateLevelId == targetLevelId.Value
-                        && m.ExamKind == ExamKind.FullMockTest
-                        && BusinessDateHelper.EnsureUtc(m.At) >= baselineCutoffUtc)
-                    .OrderByDescending(m => m.At)
-                    .ThenByDescending(m => m.MockTestAttemptId)
-                    .Select(m => (int?)m.MockTestAttemptId)
-                    .FirstOrDefault();
-
-                if (latestTargetMockId.HasValue)
+                var code = skill.ToString().ToLowerInvariant();
+                var hasBase = baseScoped.TryGetValue(code, out var b) && b.Total >= minimum;
+                var hasFinal = finalScoped.TryGetValue(code, out var f) && f.Total >= minimum;
+                if (hasBase && hasFinal)
                 {
-                    var rowsForAttempt = nonPlacementMockSections.Where(m => m.MockTestAttemptId == latestTargetMockId.Value).ToList();
-                    foreach (var grp in rowsForAttempt
-                        .Select(r => new { Row = r, Skill = JlptSkillAssessmentPolicy.Classify(string.IsNullOrWhiteSpace(r.SkillName) ? r.SectionTitle : r.SkillName) })
-                        .Where(x => x.Skill.HasValue && x.Row.TotalCount > 0)
-                        .GroupBy(x => x.Skill!.Value))
-                    {
-                        var correct = grp.Sum(x => x.Row.CorrectCount);
-                        var total = grp.Sum(x => x.Row.TotalCount);
-                        if (total <= 0) continue;
-                        var code = grp.Key.ToString().ToLowerInvariant();
-                        currentByJlptSkill[code] = (Math.Round(correct * 100d / total, 1), SkillLabelVi(code));
-                    }
-                    var head = rowsForAttempt[0];
-                    currentAssessedAtUtc = BusinessDateHelper.EnsureUtc(head.At);
-                    var totalQ = rowsForAttempt.Sum(r => r.TotalCount);
-                    var totalC = rowsForAttempt.Sum(r => r.CorrectCount);
-                    currentOverallPercent = totalQ > 0
-                        ? Math.Round(totalC * 100d / totalQ, 1)
-                        : (head.AttemptTotalScore.HasValue ? Math.Round(head.AttemptTotalScore.Value, 1) : null);
-                    assessmentScale = $"Đề thi thử chuẩn JLPT {targetLevelCode}";
+                    var bp = CourseCompetencyPolicy.Percent(b.Correct, b.Total);
+                    var fp = CourseCompetencyPolicy.Percent(f.Correct, f.Total);
+                    var delta = Math.Round(fp - bp, 1);
+                    var st = delta >= CourseCompetencyPolicy.MeaningfulDeltaPoints ? "Improved"
+                        : delta <= -CourseCompetencyPolicy.MeaningfulDeltaPoints ? "Declined" : "Stable";
+                    rows.Add(new SkillComparisonItemResponse(code, SkillLabelVi(code), bp, fp, delta, st, b.Correct, b.Total, f.Correct, f.Total));
+                }
+                else if (baseScoped.ContainsKey(code) || finalScoped.ContainsKey(code))
+                {
+                    gaps.Add(new SkillComparisonGapResponse(
+                        code,
+                        SkillLabelVi(code),
+                        baseScoped.TryGetValue(code, out var bb) && bb.Total > 0 ? CourseCompetencyPolicy.Percent(bb.Correct, bb.Total) : null,
+                        finalScoped.TryGetValue(code, out var ff) && ff.Total > 0 ? CourseCompetencyPolicy.Percent(ff.Correct, ff.Total) : null,
+                        !hasBase && !hasFinal ? "NOT_ENOUGH_BOTH" : !hasBase ? "NOT_ENOUGH_BASELINE" : "NOT_ENOUGH_FINAL"));
                 }
             }
 
-            var comparisons = new List<SkillComparisonItemResponse>();
-            foreach (var b in baselineByJlptSkill)
+            if (sharedLevels.Count == 0 || rows.Count == 0)
             {
-                if (!currentByJlptSkill.TryGetValue(b.Key, out var cur)) continue;
-                var delta = Math.Round(cur.ScorePercent - b.Value.ScorePercent, 1);
-                var status = delta >= 2d ? "Improved" : delta <= -2d ? "Declined" : "Stable";
-                comparisons.Add(new SkillComparisonItemResponse(
-                    b.Key,
-                    SkillLabelVi(b.Key, cur.Label),
-                    Math.Round(b.Value.ScorePercent, 1),
-                    Math.Round(cur.ScorePercent, 1),
-                    delta,
-                    status));
-            }
-
-            comparisons = comparisons
-                .OrderBy(c => SkillSortOrder(c.SkillCode))
-                .ThenBy(c => c.SkillLabel)
-                .ToList();
-
-            if (comparisons.Count == 0 || !currentAssessedAtUtc.HasValue)
-            {
-                comparison = new CompetencyComparisonResponse(
-                    false,
-                    $"Chưa có bài kiểm tra hoặc thi thử JLPT {targetLevelCode} sau ngày khai giảng cùng thang đo để đối chiếu với năng lực đầu vào.",
-                    targetLevelCode, null, baselinePlacement.AssessedAtUtc, null, baselinePlacement.OverallScorePercent, null, null, [], [], []);
+                comparison = NotComparable("SCOPE_MISMATCH", "Bài đánh giá đầu vào và cuối khóa chưa có phạm vi kỹ năng tương đương để so sánh.");
             }
             else
             {
-                var unmatchedSkills = new List<SkillComparisonGapResponse>();
-                foreach (var bs in baselinePlacement.Skills)
-                {
-                    if (comparisons.Any(c => string.Equals(c.SkillCode, bs.SkillCode, StringComparison.OrdinalIgnoreCase)))
-                        continue;
-                    currentByJlptSkill.TryGetValue(bs.SkillCode, out var curSkill);
-                    var hasBase = bs.ScorePercent.HasValue && bs.Status != "Unassessed";
-                    var hasCur = currentByJlptSkill.ContainsKey(bs.SkillCode);
-                    var reason = (!hasBase && !hasCur)
-                        ? "Chưa được đánh giá ở cả hai mốc"
-                        : (!hasBase ? "Chưa có dữ liệu đầu vào" : "Chưa có dữ liệu hiện tại");
-                    unmatchedSkills.Add(new SkillComparisonGapResponse(
-                        bs.SkillCode,
-                        bs.SkillLabel,
-                        hasBase ? Math.Round(bs.ScorePercent!.Value, 1) : null,
-                        hasCur ? Math.Round(curSkill.ScorePercent, 1) : null,
-                        reason));
-                }
-
-                // Chronological trend points strictly on the same compatible target-level JLPT scale.
-                var comparisonTrendPoints = new List<CompetencyTrendPointResponse>();
-                var jlptScaleKey = !string.IsNullOrWhiteSpace(targetLevelCode) ? $"JLPT_{targetLevelCode}" : "JLPT_COMPATIBLE";
-                comparisonTrendPoints.Add(new CompetencyTrendPointResponse(
-                    baselinePlacement.AssessedAtUtc,
-                    "Đầu vào",
-                    "Placement",
-                    jlptScaleKey,
-                    null,
-                    null,
-                    baselinePlacement.OverallScorePercent,
-                    baselinePlacement.CorrectCount,
-                    baselinePlacement.TotalQuestions));
-                foreach (var bs in baselinePlacement.Skills.Where(s => s.ScorePercent.HasValue && s.Status != "Unassessed"))
-                {
-                    comparisonTrendPoints.Add(new CompetencyTrendPointResponse(
-                        baselinePlacement.AssessedAtUtc,
-                        "Đầu vào",
-                        "Placement",
-                        jlptScaleKey,
-                        bs.SkillCode,
-                        bs.SkillLabel,
-                        Math.Round(bs.ScorePercent!.Value, 1),
-                        bs.CorrectCount,
-                        bs.TotalCount));
-                }
-
-                foreach (var postAtt in postStartPlacements.OrderBy(a => a.SubmittedAt ?? a.StartedAt))
-                {
-                    var check = PracticeTestService.EvaluatePlacementCompatibility([postAtt], targetLevelId, targetLevelCode);
-                    if (check.Status != "COMPATIBLE" || check.CompatibleResult is null || string.IsNullOrWhiteSpace(targetLevelCode))
-                        continue;
-                    var postAt = BusinessDateHelper.EnsureUtc(postAtt.SubmittedAt ?? postAtt.StartedAt);
-                    var postEv = PracticeTestService.TryGetSkillEvidenceFromSnapshot(postAtt.QuestionSnapshotJson);
-                    var postSkills = JlptSkillAssessmentPolicy.Assess(check.CompatibleResult, targetLevelCode, postEv)
-                        .Where(s => s.HasData && s.TotalCount > 0 && s.ScorePercent.HasValue)
-                        .ToList();
-                    var postCorrect = postSkills.Sum(s => s.CorrectCount);
-                    var postTotal = postSkills.Sum(s => s.TotalCount);
-                    var postOverall = postEv is not null && postTotal > 0
-                        ? Math.Round(postCorrect * 100d / postTotal, 1)
-                        : Math.Round(check.CompatibleResult.TotalScore, 1);
-
-                    comparisonTrendPoints.Add(new CompetencyTrendPointResponse(
-                        postAt,
-                        $"Đánh giá {targetLevelCode}",
-                        "Placement",
-                        jlptScaleKey,
-                        null,
-                        null,
-                        postOverall,
-                        postEv is not null ? postCorrect : check.CompatibleResult.CorrectCount,
-                        postEv is not null ? postTotal : check.CompatibleResult.TotalQuestions));
-
-                    foreach (var ps in postSkills)
-                    {
-                        comparisonTrendPoints.Add(new CompetencyTrendPointResponse(
-                            postAt,
-                            $"Đánh giá {targetLevelCode}",
-                            "Placement",
-                            jlptScaleKey,
-                            ps.SkillCode,
-                            SkillLabelVi(ps.SkillCode, ps.SectionTitle),
-                            Math.Round(ps.ScorePercent!.Value, 1),
-                            ps.CorrectCount,
-                            ps.TotalCount));
-                    }
-                }
-
-                if (targetLevelId.HasValue)
-                {
-                    var mockGroups = nonPlacementMockSections
-                        .Where(m => m.CertificateLevelId == targetLevelId.Value
-                            && m.ExamKind == ExamKind.FullMockTest
-                            && BusinessDateHelper.EnsureUtc(m.At) >= baselineCutoffUtc)
-                        .GroupBy(m => m.MockTestAttemptId)
-                        .Select(g => new { AttemptId = g.Key, At = BusinessDateHelper.EnsureUtc(g.First().At), Rows = g.ToList() })
-                        .OrderBy(g => g.At);
-
-                    foreach (var mg in mockGroups)
-                    {
-                        var totalQ = mg.Rows.Sum(r => r.TotalCount);
-                        var totalC = mg.Rows.Sum(r => r.CorrectCount);
-                        if (totalQ <= 0) continue;
-
-                        comparisonTrendPoints.Add(new CompetencyTrendPointResponse(
-                            mg.At,
-                            $"Thi thử {targetLevelCode}",
-                            "MockTest",
-                            jlptScaleKey,
-                            null,
-                            null,
-                            Math.Round(totalC * 100d / totalQ, 1),
-                            totalC,
-                            totalQ));
-
-                        foreach (var sg in mg.Rows
-                            .Select(r => new { Row = r, Skill = JlptSkillAssessmentPolicy.Classify(string.IsNullOrWhiteSpace(r.SkillName) ? r.SectionTitle : r.SkillName) })
-                            .Where(x => x.Skill.HasValue && x.Row.TotalCount > 0)
-                            .GroupBy(x => x.Skill!.Value))
-                        {
-                            var sc = sg.Sum(x => x.Row.CorrectCount);
-                            var st = sg.Sum(x => x.Row.TotalCount);
-                            if (st <= 0) continue;
-                            var skCode = sg.Key.ToString().ToLowerInvariant();
-                            comparisonTrendPoints.Add(new CompetencyTrendPointResponse(
-                                mg.At,
-                                $"Thi thử {targetLevelCode}",
-                                "MockTest",
-                                jlptScaleKey,
-                                skCode,
-                                SkillLabelVi(skCode),
-                                Math.Round(sc * 100d / st, 1),
-                                sc,
-                                st));
-                        }
-                    }
-                }
-
-                double? overallDelta = currentOverallPercent.HasValue
-                    ? Math.Round(currentOverallPercent.Value - baselinePlacement.OverallScorePercent, 1)
-                    : null;
-                var improved = comparisons.Where(x => x.Status == "Improved").Select(x => x.SkillLabel).ToList();
-                var focusItems = comparisons.Where(x => x.CurrentScorePercent < 60d || x.Status == "Declined").ToList();
-                var focus = focusItems.Select(x => x.SkillLabel).ToList();
-                var topImproved = comparisons.Where(x => x.DeltaPercent > 0).OrderByDescending(x => x.DeltaPercent).FirstOrDefault();
-                var priorityFocus = focusItems.OrderBy(x => x.CurrentScorePercent).ThenBy(x => x.DeltaPercent).FirstOrDefault();
-                var currentStrengths = comparisons.Where(x => x.CurrentScorePercent >= 80d).Select(x => x.SkillLabel).ToList();
-                var nextRecommendations = baselinePlacement.Skills
-                    .Where(bs => focusItems.Any(fi => string.Equals(fi.SkillCode, bs.SkillCode, StringComparison.OrdinalIgnoreCase))
-                        && !string.IsNullOrWhiteSpace(bs.Recommendation))
-                    .Select(bs => bs.Recommendation!)
-                    .Distinct()
+                var bc = rows.Sum(r => r.BaselineCorrectCount);
+                var bt = rows.Sum(r => r.BaselineTotalCount);
+                var fc = rows.Sum(r => r.CurrentCorrectCount);
+                var ft = rows.Sum(r => r.CurrentTotalCount);
+                var baseOverall = CourseCompetencyPolicy.Percent(bc, bt);
+                var finalOverallScoped = CourseCompetencyPolicy.Percent(fc, ft);
+                var top = rows.Where(r => r.DeltaPercent > 0).OrderByDescending(r => r.DeltaPercent).ThenBy(r => SkillSortOrder(r.SkillCode)).FirstOrDefault();
+                var lowest = rows.OrderBy(r => r.CurrentScorePercent).ThenBy(r => SkillSortOrder(r.SkillCode)).First();
+                var focus = rows
+                    .Where(r => r.CurrentScorePercent < CourseCompetencyPolicy.FinalPassThresholdPercent || r.Status == "Declined")
+                    .OrderBy(r => r.CurrentScorePercent)
                     .ToList();
+                var scope = string.Join("–", sharedLevels.OrderBy(JlptCurriculum.Rank));
 
                 comparison = new CompetencyComparisonResponse(
                     true,
                     null,
                     targetLevelCode,
-                    assessmentScale,
+                    $"JLPT {scope}",
                     baselinePlacement.AssessedAtUtc,
-                    currentAssessedAtUtc,
-                    baselinePlacement.OverallScorePercent,
-                    currentOverallPercent,
-                    overallDelta,
-                    comparisons,
-                    improved,
-                    focus,
-                    comparisonTrendPoints.OrderBy(p => p.DateUtc).ToList(),
-                    unmatchedSkills,
-                    topImproved?.SkillLabel,
-                    topImproved?.DeltaPercent,
-                    priorityFocus?.SkillLabel,
-                    currentStrengths,
-                    nextRecommendations);
+                    finalSummary!.CompletedAtUtc,
+                    baseOverall,
+                    finalOverallScoped,
+                    Math.Round(finalOverallScoped - baseOverall, 1),
+                    rows,
+                    rows.Where(r => r.Status == "Improved").Select(r => r.SkillCode).ToList(),
+                    focus.Select(r => r.SkillCode).ToList(),
+                    [],
+                    gaps,
+                    top?.SkillCode,
+                    top?.DeltaPercent,
+                    focus.FirstOrDefault()?.SkillCode,
+                    rows.Where(r => r.CurrentScorePercent >= 80d).Select(r => r.SkillCode).ToList(),
+                    [],
+                    null,
+                    scope,
+                    bc,
+                    bt,
+                    fc,
+                    ft,
+                    rows.Where(r => r.Status == "Declined").Select(r => r.SkillCode).ToList(),
+                    rows.Where(r => r.Status == "Stable").Select(r => r.SkillCode).ToList(),
+                    lowest.SkillCode,
+                    lowest.CurrentScorePercent);
             }
         }
+
+        // 7. Post-course support data: raw (unrounded) submitted-homework ratio against the class policy threshold.
+        var supportThreshold = cohort?.GroupPolicy?.RemediationCompletionThresholdPercent
+            ?? (learnerEnrollment is { MinimumHomeworkPercent: > 0 } ? (decimal)learnerEnrollment.MinimumHomeworkPercent : MentorGroupPolicy.DefaultRetakeHomeworkThresholdPercent);
+        var supportComparison = CourseRetakePolicy.Comparison;
+        var meetsHomework = CourseRetakePolicy.MeetsThreshold(submittedCount, assignedCount, supportThreshold);
+        var finalPassed = finalSummary?.Passed;
+        var postCourseSupport = new PostCourseSupportResponse(
+            assignedCount,
+            submittedCount,
+            Math.Max(0, assignedCount - submittedCount),
+            assignedCount > 0 ? Math.Round(submittedCount * 100d / assignedCount, 1) : null,
+            supportThreshold,
+            supportComparison,
+            meetsHomework,
+            finalSummary?.AttemptId is not null,
+            finalPassed,
+            meetsHomework && finalPassed == false);
 
         // Legacy compatibility list preserving dynamic skill rows from DB.
         var skillMetrics = skillDescriptors.Values.Select(desc =>
@@ -1223,6 +1136,10 @@ public sealed class MentorLearnerSkillProfileService(
             comparison,
             parallelSelfStudySkills,
             learner.TargetJlptLevel,
-            learner.TargetExamDate));
+            learner.TargetExamDate,
+            finalSummary,
+            // Reinforcement-plan data is a Mentor/Admin decision aid; the Learner payload never carries it.
+            cohort is not null && !isSelfLearnerActor ? postCourseSupport : null,
+            isSelfLearnerActor ? "Learner" : isAdminActor ? "Admin" : "Mentor"));
     }
 }
