@@ -518,20 +518,11 @@ public sealed partial class HomeworkService(
                 return;
             }
 
-            var exerciseIds = assignment.Exercises.Select(item => item.PracticeExerciseId).ToArray();
-            var completed = await unit.PracticeExerciseAttempts.Query().CountAsync(attempt =>
-                attempt.HomeworkAssignmentId == assignmentId && attempt.UserId == userId &&
-                attempt.IsCompleted && !attempt.IsDeleted && exerciseIds.Contains(attempt.PracticeExerciseId), token);
-            if (completed != exerciseIds.Length)
-            {
-                response = ApiResponse<HomeworkSubmissionDetail>.Fail("Hãy làm hết các bài luyện tập trước khi nộp.",
-                    HttpStatusCode.Conflict, "HOMEWORK_EXERCISES_INCOMPLETE");
-                return;
-            }
             var existing = assignment.Submission is { IsDeleted: false } current ? current : null;
             var hasStoredScan = existing is not null && ScanReference(existing) is not null;
+            // Attached exercises may be submitted without a separate answer; the Mentor reviews the work.
             // Online answers (trắc nghiệm) and audio recordings are valid payloads on their own.
-            if (completed == 0 && string.IsNullOrEmpty(text) && string.IsNullOrEmpty(link) && scan is null && !hasStoredScan
+            if (assignment.Exercises.Count == 0 && string.IsNullOrEmpty(text) && string.IsNullOrEmpty(link) && scan is null && !hasStoredScan
                 && request.SelectedOptions is not { Length: > 0 } && audio is null && fileCount == 0)
             {
                 response = ApiResponse<HomeworkSubmissionDetail>.Fail("Hãy nhập nội dung, đường dẫn hoặc đính kèm ảnh/PDF bài làm.");

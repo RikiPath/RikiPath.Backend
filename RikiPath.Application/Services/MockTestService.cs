@@ -1135,6 +1135,7 @@ namespace RikiPath.Application.Services
                             attempt.QuestionSnapshotJson = JsonSerializer.Serialize(existingSnapshot, MockSnapshotJson);
                         }
                         attempt.ModifiedDate = now;
+                        await PersistProjectedAnswersAsync(attemptId, snapshotAnswers, transactionCancellationToken);
                         unitOfWork.MockTestAttempts.Update(attempt);
                         await unitOfWork.SaveChangesAsync(transactionCancellationToken);
                         response = ApiResponse<AttemptResultResponse>.Success(new AttemptResultResponse
@@ -1178,6 +1179,7 @@ namespace RikiPath.Application.Services
                     attempt.SubmittedAt = expired && deadline.HasValue ? deadline.Value : now;
                     attempt.IsCompleted = true;
                     attempt.TotalScore = evaluated.OverallAccuracyPercent;
+                    await PersistProjectedAnswersAsync(attemptId, snapshotAnswers, transactionCancellationToken);
                     unitOfWork.MockTestAttempts.Update(attempt);
 
                     // Answers, section results và trạng thái attempt cùng commit trong một transaction.
@@ -1408,6 +1410,7 @@ namespace RikiPath.Application.Services
                         attempt.QuestionSnapshotJson = JsonSerializer.Serialize(existingSnap, MockSnapshotJson);
                     }
                     attempt.ModifiedDate = saveUtc;
+                    await PersistProjectedAnswersAsync(attemptId, snapshots, ct);
                     unitOfWork.MockTestAttempts.Update(attempt);
                     await unitOfWork.SaveChangesAsync(ct);
                     response = ApiResponse<bool>.Success(true);
@@ -1615,6 +1618,7 @@ namespace RikiPath.Application.Services
                         existingSnap.Scoring = evaluated.Scoring;
                         attempt.QuestionSnapshotJson = JsonSerializer.Serialize(existingSnap, MockSnapshotJson);
                     }
+                    await PersistProjectedAnswersAsync(attemptId, answers, ct);
                     unitOfWork.MockTestAttempts.Update(attempt);
                     await unitOfWork.SaveChangesAsync(ct);
 
@@ -3327,6 +3331,7 @@ namespace RikiPath.Application.Services
                 if (validationError is not null)
                     return ApiResponse<PlacementAnswerAckResponse>.Fail(validationError, HttpStatusCode.BadRequest);
 
+                await PersistProjectedAnswersAsync(attemptId, snapshots, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
                 return ApiResponse<PlacementAnswerAckResponse>.Success(new PlacementAnswerAckResponse
                 {
@@ -3378,6 +3383,7 @@ namespace RikiPath.Application.Services
                     saved++;
                 }
 
+                await PersistProjectedAnswersAsync(attemptId, snapshots, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
                 return ApiResponse<PlacementAnswersSavedResponse>.Success(new PlacementAnswersSavedResponse
                 {
@@ -3457,6 +3463,7 @@ namespace RikiPath.Application.Services
                     attempt.SubmittedAt = DateTime.UtcNow;
                     attempt.IsCompleted = true;
                     attempt.TotalScore = sections.OverallScore;
+                    await PersistProjectedAnswersAsync(attemptId, snapshots, ct);
                     unitOfWork.MockTestAttempts.Update(attempt);
                     await unitOfWork.SaveChangesAsync(ct);
 
@@ -3565,6 +3572,7 @@ namespace RikiPath.Application.Services
                 .Where(answer => answer.MockTestAttemptId == attemptId)
                 .OrderBy(answer => answer.MockQuestion.MockTestSection!.SortOrder)
                 .ThenBy(answer => answer.MockQuestion.SortOrder)
+                .AsNoTracking()
                 .ToListAsync(ct);
 
             if (answers.Count == 0)
@@ -3725,6 +3733,28 @@ namespace RikiPath.Application.Services
             }
 
             return answers;
+        }
+
+        // The projected question/test/level graph above is incomplete and must never be tracked for writes.
+        // Copy only answer fields back to the real tracked rows before SaveChanges.
+        private async Task PersistProjectedAnswersAsync(
+            int attemptId, IReadOnlyCollection<MockTestAnswer> projectedAnswers, CancellationToken ct)
+        {
+            var byId = projectedAnswers.ToDictionary(answer => answer.Id);
+            var ids = byId.Keys.ToArray();
+            var storedAnswers = await unitOfWork.MockTestAnswers.Query()
+                .Where(answer => answer.MockTestAttemptId == attemptId && ids.Contains(answer.Id))
+                .ToListAsync(ct);
+            if (storedAnswers.Count != projectedAnswers.Count)
+                throw new InvalidOperationException("Danh sách câu trả lời của lượt làm bài đã thay đổi.");
+
+            foreach (var stored in storedAnswers)
+            {
+                var projected = byId[stored.Id];
+                stored.SelectedOptionId = projected.SelectedOptionId;
+                stored.ResponseJson = projected.ResponseJson;
+                stored.IsCorrect = projected.IsCorrect;
+            }
         }
 
         // Tổng thời gian = tổng TimeLimitMinutes của các đề tham gia attempt; tính từ StartedAt phía server.
