@@ -38,9 +38,12 @@ public partial class LearningPathService
             return "Cần ngày thi và bằng chứng của đủ bốn kỹ năng để so sánh thời lượng. Giữ kế hoạch trong khoảng phút đã chọn.";
         if (scenarios.Single(x => x.MinutesPerDay == minimum).CanMeetRequestedExamDate == true)
             return $"Mức {minimum} phút/ngày có thể đủ về thời gian theo ước tính; phần tăng đến {maximum} phút là tùy chọn. Kết quả thi còn phụ thuộc chất lượng ôn luyện và tiến bộ thực tế.";
+        if (suggested is { } minutes && minutes <= maximum)
+            return $"Mức {minimum} phút/ngày chưa đủ theo ước tính. Lộ trình dùng {minutes} phút/ngày trong khoảng thời gian bạn đã chọn để hướng tới ngày thi gốc. " +
+                "Cần duy trì đều mức này; tăng số phút học không bảo đảm chắc chắn đỗ.";
         return suggested.HasValue
-            ? $"Mức {minimum} phút/ngày chưa đủ theo ước tính. Nếu có thể duy trì khoảng {suggested} phút/ngày, mục tiêu có thể khả thi hơn trong quỹ thời gian còn lại. " +
-              (suggested > maximum ? "Mức này vượt khoảng thời gian đã chọn; chỉ áp dụng khi bạn đồng ý điều chỉnh. " : "Mức này nằm trong khoảng thời gian bạn đã chọn. ") +
+            ? $"Mức {minimum} phút/ngày chưa đủ theo ước tính. Muốn kịp ngày thi gốc có thể cần khoảng {suggested} phút/ngày, " +
+              $"vượt mức tối đa {maximum} phút bạn đã chọn. Lịch thay thế vẫn dùng mức đã chọn; chỉ tăng khi bạn đồng ý điều chỉnh. " +
               "Không thể khẳng định chắc chắn đỗ chỉ bằng cách tăng số phút học."
             : "Theo dữ liệu hiện tại chưa tìm được mức học tối đa 480 phút/ngày có đủ cơ sở để kết luận kịp lịch. Cần bổ sung đánh giá hoặc cân nhắc ngày thi/mục tiêu khác.";
     }
@@ -54,14 +57,11 @@ public partial class LearningPathService
         => JsonSerializer.Serialize(new
         {
             kanji = (lesson.LessonKanjis ?? []).Where(x => !x.Kanji.IsDeleted)
-                .Select(x => new { x.Kanji.Id, x.Kanji.Character, x.Kanji.Meaning, x.Kanji.SinoVietnamese,
-                    x.Kanji.OnYomi, x.Kanji.KunYomi, x.Kanji.StrokeCount }),
+                .Select(x => new { x.Kanji.Character, x.Kanji.Meaning }).Take(3),
             vocabulary = (lesson.LessonVocabularies ?? []).Where(x => !x.Vocabulary.IsDeleted)
-                .Select(x => new { x.Vocabulary.Id, x.Vocabulary.Word, x.Vocabulary.Reading, x.Vocabulary.Meaning,
-                    x.Vocabulary.ExampleSentence, x.Vocabulary.ExampleSentenceMeaning }),
+                .Select(x => new { x.Vocabulary.Word, x.Vocabulary.Reading, x.Vocabulary.Meaning }).Take(3),
             grammar = (lesson.LessonGrammars ?? []).Where(x => !x.GrammarPattern.IsDeleted)
-                .Select(x => new { x.GrammarPattern.Id, x.GrammarPattern.Title, x.GrammarPattern.Structure,
-                    x.GrammarPattern.UsageNotes, x.GrammarPattern.ExampleSentence, x.GrammarPattern.ExampleSentenceMeaning })
+                .Select(x => new { x.GrammarPattern.Title, x.GrammarPattern.Structure }).Take(3)
         }, StoredPathJsonOptions);
 
     private static List<LearningPathPhaseResponse> BuildPhases(DateTime today, int days)

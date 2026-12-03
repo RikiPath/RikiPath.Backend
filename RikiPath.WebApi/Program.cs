@@ -123,6 +123,15 @@ internal class Program
                         Window = TimeSpan.FromMinutes(1),
                         QueueLimit = 0,
                     }));
+            options.AddPolicy("mentor-ai-content", context =>
+                System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+                    context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+                    _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 10,
+                        Window = TimeSpan.FromHours(1),
+                        QueueLimit = 0,
+                    }));
         });
         builder.Services.AddOptions<MentorSlotGenerationOptions>()
             .Bind(configuration.GetSection(MentorSlotGenerationOptions.SectionName))
@@ -336,6 +345,8 @@ internal class Program
         builder.Services.AddScoped<RikiPath.Application.Services.AdaptiveSkillProfileService>();
         builder.Services.AddScoped<RikiPath.Application.Services.MockTestExplanationService>();
         builder.Services.AddScoped<RikiPath.Application.Services.ManualContentService>();
+        builder.Services.AddScoped<RikiPath.WebApi.Services.ZipExcelImportService>();
+        builder.Services.AddScoped<RikiPath.WebApi.Services.MentorAiClassContentService>();
         builder.Services.AddScoped<RikiPath.Application.Services.HomeworkService>();
 
         builder.Services.AddScoped<LearnerFeedbackService>();

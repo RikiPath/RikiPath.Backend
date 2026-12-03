@@ -22,8 +22,16 @@ public static class LearningPathPlanningPolicy
     public static DateTime SuggestedExamDate(DateTime today, int studyDays)
     {
         var earliest = today.Date.AddDays(studyDays + RestDays);
-        if (BusinessDateHelper.IsJlptExamMonth(earliest)) return earliest;
-        return new DateTime(earliest.Year, earliest.Month < 7 ? 7 : 12, 1);
+        static DateTime FirstSunday(int year, int month)
+        {
+            var first = new DateTime(year, month, 1);
+            return first.AddDays((7 - (int)first.DayOfWeek) % 7);
+        }
+
+        var july = FirstSunday(earliest.Year, 7);
+        if (earliest <= july) return july;
+        var december = FirstSunday(earliest.Year, 12);
+        return earliest <= december ? december : FirstSunday(earliest.Year + 1, 7);
     }
 
     public static (int Min, int Max) ResolveDailyMinutes(int? fixedMinutes, int? min, int? max,

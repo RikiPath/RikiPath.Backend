@@ -44,7 +44,8 @@ public sealed partial class HomeworkService(
     {
         var mentorId = claims.GetUserClaim().Id;
         var enrollments = await unit.StudyCourses.Query()
-            .Where(c => c.CohortId != null && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded") && c.Status == "Active"
+            .Where(c => c.CohortId != null && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
+                && (c.Status == "Active" || c.Status == "Completed")
                 && c.Cohort!.MentorId == mentorId && !c.Learner.IsDeleted)
             .OrderByDescending(c => c.StartsAt ?? c.Cohort!.StartsAt)
             .ThenByDescending(c => c.Id)
@@ -59,13 +60,21 @@ public sealed partial class HomeworkService(
             .OrderBy(c => c.LearnerName).ToList();
     }
 
-    public async Task<List<HomeworkCatalogItem>> GetCatalogAsync(string? level, string? search, int page, CancellationToken ct)
+    public async Task<List<HomeworkCatalogItem>> GetCatalogAsync(string? level, string? search, int page, CancellationToken ct,
+        string? skill = null)
     {
         var query = VisibleLessons();
         if (!string.IsNullOrWhiteSpace(level))
         {
             var code = level.Trim().ToUpperInvariant();
             query = query.Where(lesson => lesson.CertificateLevel.Code == code);
+        }
+        if (!string.IsNullOrWhiteSpace(skill))
+        {
+            var code = skill.Trim().ToUpperInvariant();
+            if (code is not ("VOCABULARY" or "KANJI" or "GRAMMAR" or "READING" or "LISTENING" or "WRITING" or "SPEAKING"))
+                return [];
+            query = query.Where(lesson => lesson.LanguageSkill.Code == code);
         }
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -121,8 +130,8 @@ public sealed partial class HomeworkService(
             return ApiResponse<List<int>>.NotFound("Không tìm thấy lớp nhóm.");
         if (cohort.MentorId != user.Id)
             return ApiResponse<List<int>>.Fail("Bạn chỉ được giao bài tập cho lớp nhóm do mình phụ trách.", HttpStatusCode.Forbidden);
-        if (cohort.Status is "Cancelled" or "Completed" or "Draft")
-            return ApiResponse<List<int>>.Fail("Lớp học đã kết thúc, đã hủy hoặc chưa mở; không thể giao bài tập.", HttpStatusCode.Conflict);
+        if (cohort.Status is "Cancelled" or "Draft")
+            return ApiResponse<List<int>>.Fail("Lớp học đã bị hủy hoặc chưa mở; không thể giao bài tập.", HttpStatusCode.Conflict);
 
         var validSessions = cohort.Sessions
             .Where(s => s.Availability is not null
@@ -133,12 +142,13 @@ public sealed partial class HomeworkService(
             .ToList();
         var firstValidSessionStartUtc = BusinessDateHelper.EnsureUtc(
             validSessions.FirstOrDefault()?.Availability.StartTime ?? cohort.StartsAt);
+        var eligibleEnrollmentStatus = cohort.Status == "Completed" ? "Completed" : "Active";
         var activeEnrollments = cohort.Enrollments
-            .Where(e => e.PaymentStatus is "Paid" or "PartiallyRefunded" && e.Status == "Active")
+            .Where(e => e.PaymentStatus is "Paid" or "PartiallyRefunded" && e.Status == eligibleEnrollmentStatus)
             .ToList();
         var confirmedLearnerCount = activeEnrollments.Select(e => e.LearnerId).Distinct().Count();
         if (confirmedLearnerCount < 1)
-            return ApiResponse<List<int>>.Fail("Lớp học chưa có học viên ghi danh chính thức để bắt đầu.", HttpStatusCode.Conflict);
+            return ApiResponse<List<int>>.Fail("Lớp học chưa có học viên đủ điều kiện nhận bài tập.", HttpStatusCode.Conflict);
 
         var hasDeliveredSession = activeEnrollments
             .SelectMany(e => e.Sessions)

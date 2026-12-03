@@ -3,7 +3,7 @@ namespace RikiPath.Application.Requests.StudyCourses;
 public sealed record SaveCoursePlan(string Name, int CertificateLevelId, int DurationMonths, int SessionsPerWeek,
     int? SessionMinutes, int? TotalSessions, int? RetakeClaimDays, decimal Price, bool IsPublished, int Revision = 1,
     string SessionType = "Individual", int Capacity = 1, DateTime? TargetExamDate = null);
-public sealed record PurchaseCourse(int? PlanId, Guid IdempotencyKey, int? CohortId = null, string? EntitlementReference = null);
+public sealed record PurchaseCourse(Guid IdempotencyKey, int CohortId, string? EntitlementReference = null);
 public sealed record EnrollCohortRequest(Guid IdempotencyKey, string? EntitlementReference = null);
 public sealed record CancelCohortEnrollmentRequest(string? Reason = null);
 public sealed record ActivateCourse(int MentorId, DateTime StartsAt);
@@ -29,7 +29,7 @@ public sealed record SaveRetakeSupportPlan(
 public sealed record GrantCohortEntitlementRequest(int LearnerId, string SourceType = "AdminManualGrant",
     string? EntitlementReference = null, string? Note = null, DateTime? ExpiresAtUtc = null);
 public sealed record RevokeCohortEntitlementRequest(string Reason);
-public sealed record SaveStudyCohort(int PlanId, string Name, int MentorId, int Capacity,
+public sealed record SaveStudyCohort(string Name, int MentorId, int Capacity,
     List<int> AvailabilityIds, bool Publish, int Revision = 1, int? SourceProposalId = null);
 public sealed record AdminCohortSessionTime(DateTime StartsAtUtc, DateTime EndsAtUtc);
 public sealed record CreateAdminCohortRequest(string Name, string Level, int MentorId, int Capacity, decimal Price,
