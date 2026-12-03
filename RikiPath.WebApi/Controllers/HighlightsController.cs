@@ -4,12 +4,14 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RikiPath.Application.DTOs.Highlights;
 using RikiPath.Application.IServices;
+using RikiPath.Domain.Enums;
 
 namespace RikiPath.WebApi.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
 [Authorize(Roles = "Learner")]
+[RequireFeature(FeatureCodes.PersonalNotebook)]
 public class HighlightsController(ILearnerHighlightService highlightService) : ControllerBase
 {
     [HttpGet]

@@ -103,11 +103,18 @@ public sealed partial class AdminBusinessConfigService(
                 "SUBSCRIPTION_PLAN_DESCRIPTION_TOO_LONG");
 
         var category = request.PlanCategory?.Trim().ToLowerInvariant() ?? string.Empty;
-        if (!SubscriptionAccessService.SellableCategories.Contains(category))
+        var isLegacyCategory = SubscriptionAccessService.IsLegacyAiCategory(category);
+        if (!SubscriptionAccessService.SellableCategories.Contains(category) && !(id.HasValue && isLegacyCategory))
             return ApiResponse<AdminSubscriptionPlanDto>.Fail(
-                "Loại gói học không hợp lệ. Chỉ chấp nhận: self_study, speaking, writing, ai_grading, learning_path, combo.",
+                "Loại gói học không hợp lệ. Chỉ chấp nhận: Gói tự học (self_study), Gói AI (ai_pack), Gói kết hợp toàn diện (combo).",
                 HttpStatusCode.BadRequest,
                 "PLAN_CATEGORY_INVALID");
+
+        if (isLegacyCategory && request.IsActive)
+            return ApiResponse<AdminSubscriptionPlanDto>.Fail(
+                "Nhóm gói AI cũ đã ngừng mở bán theo mô hình mới. Chỉ cho phép ngừng bán hoặc tạo lựa chọn mới trong Gói AI.",
+                HttpStatusCode.BadRequest,
+                "PLAN_CATEGORY_RETIRED");
 
         if (request.Price < 0 || request.Price != decimal.Truncate(request.Price) || request.Price > int.MaxValue)
             return ApiResponse<AdminSubscriptionPlanDto>.Fail(
@@ -121,18 +128,30 @@ public sealed partial class AdminBusinessConfigService(
                 HttpStatusCode.BadRequest,
                 "SUBSCRIPTION_PLAN_PRICE_REQUIRED");
 
-        var isCredit = SubscriptionAccessService.IsCreditCategory(category);
-        if (isCredit && request.DurationDays != 0)
-            return ApiResponse<AdminSubscriptionPlanDto>.Fail(
-                "Gói mua theo lượt AI phải có thời hạn bằng 0 ngày.",
-                HttpStatusCode.BadRequest,
-                "SUBSCRIPTION_PLAN_DURATION_INVALID");
-
-        if (!isCredit && request.DurationDays is < 1 or > 1095)
-            return ApiResponse<AdminSubscriptionPlanDto>.Fail(
-                "Thời hạn gói học phải từ 1 đến 1095 ngày.",
-                HttpStatusCode.BadRequest,
-                "SUBSCRIPTION_PLAN_DURATION_INVALID");
+        if (string.Equals(category, SubscriptionAccessService.CategoryAiPack, StringComparison.OrdinalIgnoreCase))
+        {
+            if (request.DurationDays is < 0 or > 1095)
+                return ApiResponse<AdminSubscriptionPlanDto>.Fail(
+                    "Thời hạn sử dụng lượt AI phải từ 0 đến 1095 ngày (0 = không giới hạn ngày).",
+                    HttpStatusCode.BadRequest,
+                    "SUBSCRIPTION_PLAN_DURATION_INVALID");
+        }
+        else if (isLegacyCategory)
+        {
+            if (request.DurationDays is < 0 or > 1095)
+                return ApiResponse<AdminSubscriptionPlanDto>.Fail(
+                    "Thời hạn gói học phải từ 0 đến 1095 ngày.",
+                    HttpStatusCode.BadRequest,
+                    "SUBSCRIPTION_PLAN_DURATION_INVALID");
+        }
+        else
+        {
+            if (request.DurationDays is < 1 or > 1095)
+                return ApiResponse<AdminSubscriptionPlanDto>.Fail(
+                    "Thời hạn gói học phải từ 1 đến 1095 ngày.",
+                    HttpStatusCode.BadRequest,
+                    "SUBSCRIPTION_PLAN_DURATION_INVALID");
+        }
 
         if (request.AiGradingQuota is < 0 or > 5000)
             return ApiResponse<AdminSubscriptionPlanDto>.Fail(
@@ -142,7 +161,7 @@ public sealed partial class AdminBusinessConfigService(
 
         if (category != SubscriptionAccessService.CategorySelfStudy && request.AiGradingQuota < 1)
             return ApiResponse<AdminSubscriptionPlanDto>.Fail(
-                "Gói kỹ năng hoặc lượt AI cần tối thiểu 1 lượt sử dụng AI.",
+                "Gói AI hoặc gói kết hợp cần tối thiểu 1 lượt sử dụng AI.",
                 HttpStatusCode.BadRequest,
                 "SUBSCRIPTION_PLAN_QUOTA_INVALID");
 
@@ -194,6 +213,22 @@ public sealed partial class AdminBusinessConfigService(
                             HttpStatusCode.Conflict,
                             "ORDER_REVISION_CONFLICT");
                         return;
+                    }
+
+                    var existingCategory = SubscriptionAccessService.ResolveCategory(existing, existing.Id);
+                    if (!string.Equals(existingCategory, category, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var hasPaidPurchases = await uow.UserSubscriptions.Query()
+                            .AsNoTracking()
+                            .AnyAsync(s => !s.IsDeleted && s.SubscriptionPlanId == existing.Id && s.PaymentStatus == PaymentStatus.Paid, token);
+                        if (hasPaidPurchases)
+                        {
+                            failure = ApiResponse<AdminSubscriptionPlanDto>.Fail(
+                                "Không thể đổi nhóm của gói đã có đơn thanh toán để bảo toàn quyền lợi lịch sử.",
+                                HttpStatusCode.Conflict,
+                                "PLAN_CATEGORY_LOCKED_BY_ORDERS");
+                            return;
+                        }
                     }
 
                     beforeJson = JsonSerializer.Serialize(new
