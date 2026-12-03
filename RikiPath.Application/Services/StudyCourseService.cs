@@ -570,7 +570,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         }
         if (!await uow.StudyCohorts.Query().AnyAsync(x => x.Id == cohortId, ct))
             return ApiResponse<object>.Fail("Không tìm thấy lớp học.", HttpStatusCode.NotFound);
-        return await PurchaseAsync(new PurchaseCourse(null, r.IdempotencyKey, cohortId, r.EntitlementReference), ct);
+        return await PurchaseAsync(new PurchaseCourse(r.IdempotencyKey, cohortId, r.EntitlementReference), ct);
     }
 
     public Task<ApiResponse<object>> PurchaseAsync(PurchaseCourse r, CancellationToken ct) => Run(async () =>
@@ -590,13 +590,13 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 entitlementMode = new GroupEnrollmentEntitlementDecision(true, RequiresCheckout: course.PaymentStatus == "Pending");
                 return;
             }
-            Rule(r.CohortId.HasValue, "COHORT_REQUIRED", "Chọn lớp học để đăng ký.", HttpStatusCode.Conflict);
+            Rule(r.CohortId > 0, "COHORT_REQUIRED", "Chọn lớp học để đăng ký.", HttpStatusCode.Conflict);
             await uow.StudyCourses.LockScheduleAsync(Actor.Id, Actor.Id, token);
-            await uow.StudyCourses.LockCohortAsync(r.CohortId!.Value, token);
+            await uow.StudyCourses.LockCohortAsync(r.CohortId, token);
             var cohort = await uow.StudyCohorts.Query()
                 .Include(x => x.GroupPolicy)
                 .Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
-                .Include(x => x.Enrollments).SingleOrDefaultAsync(x => x.Id == r.CohortId.Value, token);
+                .Include(x => x.Enrollments).SingleOrDefaultAsync(x => x.Id == r.CohortId, token);
             var now = DateTime.UtcNow;
             const string closedMessage = "Lớp học đã đóng tuyển sinh hoặc đã được hủy.";
             Rule(cohort is not null && cohort.Status == "Published", "COHORT_ENROLLMENT_CLOSED", closedMessage, HttpStatusCode.Conflict);
@@ -635,7 +635,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                     if (!string.IsNullOrWhiteSpace(r.EntitlementReference))
                         Rule(decision.IsAuthorized, "COHORT_ENTITLEMENT_INVALID",
                             decision.ErrorMessage ?? "Mã quyền ghi danh lớp nhóm không hợp lệ.", HttpStatusCode.Conflict);
-                    // Có quyền do Admin cấp -> ghi danh trực tiếp; chưa có -> tạo đơn thanh toán PayOS (giá lấy từ gói trong DB).
+                    // Có quyền do Admin cấp -> ghi danh trực tiếp; chưa có -> thanh toán PayOS theo học phí của lớp.
                     entitlementMode = decision.IsAuthorized
                         ? decision
                         : new GroupEnrollmentEntitlementDecision(true, RequiresCheckout: true);
@@ -709,7 +709,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             Audit(course, grantDirectEntitlement ? "CohortEnrolled" : "PurchaseCreated",
                 grantDirectEntitlement
                     ? $"Ghi danh lớp #{cohort!.Id} theo quyền học được duyệt ({entitlementMode.EntitlementReference ?? "entitlement"})."
-                    : $"Đã lưu thông tin gói học. Hỗ trợ ôn lại JLPT xét hoàn thành bài tập ≥ {retakeHomeworkPct:0.##}% và chuyên cần ≥ {retakeAttendancePct:0.##}% theo chính sách lớp học.");
+                    : $"Đã tạo đơn ghi danh lớp #{cohort!.Id} theo học phí Admin đã đặt. Hỗ trợ ôn lại JLPT xét hoàn thành bài tập ≥ {retakeHomeworkPct:0.##}% và chuyên cần ≥ {retakeAttendancePct:0.##}% theo chính sách lớp học.");
             await uow.StudyCourses.AddAsync(course, token); await uow.SaveChangesAsync(token);
             if (grantDirectEntitlement && cohort is not null
                 && !string.IsNullOrWhiteSpace(entitlementMode.EntitlementReference)

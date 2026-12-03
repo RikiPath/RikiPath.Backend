@@ -343,11 +343,11 @@ public sealed partial class StudyCourseService
                     && withinScheduleWindow,
                 IsWorkScheduleEligible = isWorkScheduleEligible,
                 IsWorkspaceOpen = isWorkspaceOpen,
-                CanAssignHomework = isMentorView && isWorkspaceOpen && statusNormalized != "Completed"
-                    && confirmedEnrollments.Any(c => c.Status == "Active"),
+                CanAssignHomework = isMentorView && isWorkspaceOpen
+                    && confirmedEnrollments.Any(c => c.Status == (statusNormalized == "Completed" ? "Completed" : "Active")),
                 CanCloseEnrollment = isMentorView
                     && x.Status == "Published" && !x.EnrollmentClosedAtUtc.HasValue && confirmedEnrolledCount > 0,
-                RequiresEntitlement = requiresEntitlement,
+                RequiresEntitlement = false,
                 HasApprovedEntitlement = hasApprovedEntitlement,
                 EntitlementReference = decision.IsAuthorized ? decision.EntitlementReference : null,
                 // Thanh toán PayOS là đường ghi danh chuẩn; thiếu quyền Admin cấp không còn chặn ghi danh.

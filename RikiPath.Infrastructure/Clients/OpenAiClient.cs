@@ -81,12 +81,17 @@ public sealed class OpenAiClient(HttpClient http, IOptions<OpenAiSettings> optio
         {
             using var response = await http.SendAsync(request, timeout.Token);
             var requestId = response.Headers.TryGetValues("x-request-id", out var ids) ? ids.FirstOrDefault() : null;
-            logger?.Log(response.IsSuccessStatusCode ? LogLevel.Information : LogLevel.Warning,
-                "OpenAI HTTP response. Host={Host} Status={Status} OpenAiRequestId={OpenAiRequestId}",
-                request.RequestUri?.Host, (int)response.StatusCode, requestId);
             var body = await response.Content.ReadAsStringAsync(timeout.Token);
+            string? errorCode = null;
+            string? errorType = null;
+            if (!response.IsSuccessStatusCode)
+                (errorCode, errorType) = ReadErrorMetadata(body);
+            logger?.Log(response.IsSuccessStatusCode ? LogLevel.Information : LogLevel.Warning,
+                "OpenAI HTTP response. Host={Host} Status={Status} OpenAiRequestId={OpenAiRequestId} ErrorCode={ErrorCode} ErrorType={ErrorType} RetryAfter={RetryAfter}",
+                request.RequestUri?.Host, (int)response.StatusCode, requestId, errorCode, errorType,
+                response.Headers.RetryAfter?.ToString());
             if (response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.PaymentRequired)
-                throw new AiQuotaExceededException("OpenAI đã giới hạn yêu cầu hoặc hết hạn mức API. Kiểm tra billing và quota OpenAI API.");
+                throw new AiQuotaExceededException(QuotaErrorMessage(errorCode, errorType));
             if (!response.IsSuccessStatusCode)
                 throw new AiServiceException($"OpenAI API trả về lỗi {(int)response.StatusCode}. Kiểm tra API key, quyền truy cập model và cấu hình tài khoản.");
             return body;
@@ -95,5 +100,44 @@ public sealed class OpenAiClient(HttpClient http, IOptions<OpenAiSettings> optio
         {
             throw new AiServiceException("OpenAI phản hồi quá thời gian chờ. Có thể điều chỉnh OpenAI:TimeoutSeconds.");
         }
+    }
+
+    private static (string? Code, string? Type) ReadErrorMetadata(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (!document.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object)
+                return (null, null);
+            return (ReadSafeField(error, "code"), ReadSafeField(error, "type"));
+        }
+        catch (JsonException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? ReadSafeField(JsonElement error, string name)
+    {
+        if (!error.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
+        var text = value.GetString();
+        return text is { Length: > 0 and <= 80 } && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')
+            ? text : null;
+    }
+
+    private static string QuotaErrorMessage(string? code, string? type)
+    {
+        if (code == "rate_limit_exceeded" || type == "rate_limit_exceeded")
+            return "OpenAI đang giới hạn tốc độ yêu cầu hoặc số token. Vui lòng chờ rồi thử lại và kiểm tra giới hạn RPM/TPM của model trong project.";
+        if (code == "credit_balance_exhausted")
+            return "Số dư OpenAI API của tổ chức dùng API key này đã hết. Kiểm tra số dư API của đúng tổ chức.";
+        if (code == "project_spend_limit_exceeded")
+            return "Project OpenAI dùng API key này đã chạm giới hạn chi tiêu. Kiểm tra giới hạn chi tiêu của project.";
+        if (code == "organization_spend_limit_exceeded" || code == "organization_usage_limit_exceeded")
+            return "Tổ chức OpenAI dùng API key này đã chạm hạn mức sử dụng hoặc chi tiêu. Kiểm tra Limits và Billing của tổ chức.";
+        if (code == "insufficient_quota" || type == "insufficient_quota")
+            return "OpenAI API báo không còn hạn mức khả dụng. Kiểm tra số dư, Billing và giới hạn chi tiêu của đúng project và tổ chức.";
+        return "OpenAI trả về lỗi 429 hoặc 402. Kiểm tra giới hạn tốc độ, số dư API và giới hạn chi tiêu của project dùng API key này.";
     }
 }

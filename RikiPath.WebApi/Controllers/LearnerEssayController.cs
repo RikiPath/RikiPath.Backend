@@ -26,12 +26,15 @@ public class LearnerEssayController(ILearnerEssayService essayService,
         => Respond(await essayService.SaveDraftAsync(id, request.Image, request.ContentText, request.OriginalOcrText, cancellationToken));
 
     [HttpPost("scan")]
+    [RequireFeature(FeatureCodes.AiWriting)]
     public async Task<IActionResult> Scan(
         [FromForm] EssayImageRequest request,
         CancellationToken cancellationToken)
-        => (await subscriptions.GetAccessAsync(cancellationToken)).Writing
-            ? Respond(await essayService.ScanAsync(request.Image, cancellationToken))
-            : StatusCode(403, new { errorCode = "WRITING_PACKAGE_REQUIRED", errorMessage = "Bạn cần gói luyện viết." });
+        // TEMPORARY AI TEST ACCESS: restore the purchase check after testing.
+        // => (await subscriptions.GetAccessAsync(cancellationToken)).Writing
+        //     ? Respond(await essayService.ScanAsync(request.Image, cancellationToken))
+        //     : StatusCode(403, new { errorCode = "WRITING_PACKAGE_REQUIRED", errorMessage = "Bạn cần gói luyện viết." });
+        => Respond(await essayService.ScanAsync(request.Image, cancellationToken));
 
     [HttpGet]
     public async Task<IActionResult> GetAll(CancellationToken cancellationToken)
@@ -49,13 +52,16 @@ public class LearnerEssayController(ILearnerEssayService essayService,
         => Respond(await essayService.UpdateAsync(id, request.ContentText, cancellationToken));
 
     [HttpPost("{id:int}/rescan")]
+    [RequireFeature(FeatureCodes.AiWriting)]
     public async Task<IActionResult> Rescan(
         int id,
         [FromForm] EssayImageRequest request,
         CancellationToken cancellationToken)
-        => (await subscriptions.GetAccessAsync(cancellationToken)).Writing
-            ? Respond(await essayService.RescanAsync(id, request.Image, cancellationToken))
-            : StatusCode(403, new { errorCode = "WRITING_PACKAGE_REQUIRED", errorMessage = "Bạn cần gói luyện viết." });
+        // TEMPORARY AI TEST ACCESS: restore the purchase check after testing.
+        // => (await subscriptions.GetAccessAsync(cancellationToken)).Writing
+        //     ? Respond(await essayService.RescanAsync(id, request.Image, cancellationToken))
+        //     : StatusCode(403, new { errorCode = "WRITING_PACKAGE_REQUIRED", errorMessage = "Bạn cần gói luyện viết." });
+        => Respond(await essayService.RescanAsync(id, request.Image, cancellationToken));
 
     /// <summary>
     /// Chấm bản chép đã được người học kiểm tra. FE gọi scan, hiển thị và cho sửa Text,

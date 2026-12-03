@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RikiPath.WebApi.Infrastructure;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using System.Text.Json;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.Homework;
 using RikiPath.Application.Requests.PracticeExercises;
@@ -140,8 +141,8 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
     [HttpGet("catalog")]
     [Authorize(Roles = "Mentor")]
     public async Task<IActionResult> Catalog([FromQuery] string? level, [FromQuery] string? search, CancellationToken ct,
-        [FromQuery] int page = 1)
-        => Ok(ApiResponse<object>.Success(await homework.GetCatalogAsync(level, search, page, ct)));
+        [FromQuery] int page = 1, [FromQuery] string? skill = null)
+        => Ok(ApiResponse<object>.Success(await homework.GetCatalogAsync(level, search, page, ct, skill)));
 
     [HttpPost]
     [Authorize(Roles = "Mentor")]
@@ -161,13 +162,31 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
     public async Task<IActionResult> CreateForCohortWithFiles(int cohortId,
         [FromForm] string? title, [FromForm] string? instructions, [FromForm] DateTimeOffset? dueAt,
         [FromForm] List<int>? targetLearnerIds, [FromForm] string? answerGuide,
+        [FromForm] List<int>? lessonIds, [FromForm] List<int>? practiceExerciseIds,
         [FromForm] List<IFormFile>? promptFiles, [FromForm] List<IFormFile>? answerFiles,
-        [FromForm] List<string>? promptDraftTokens, [FromForm] List<string>? answerDraftTokens, CancellationToken ct)
+        [FromForm] List<string>? promptDraftTokens, [FromForm] List<string>? answerDraftTokens,
+        [FromForm] string? assignmentType, [FromForm] string? jlptLevel, [FromForm] string? questionsJson,
+        CancellationToken ct)
     {
         if (title?.Length > 300 || instructions?.Length > 10000)
             return BadRequest(ApiResponse<object>.Fail("Tiêu đề tối đa 300 ký tự, nội dung tối đa 10.000 ký tự."));
-        var request = new CreateHomeworkRequest(null, title ?? string.Empty, instructions, dueAt, null, null, cohortId,
-            targetLearnerIds is { Count: > 0 } ? targetLearnerIds : null);
+        if (lessonIds?.Count > 30 || practiceExerciseIds?.Count > 30)
+            return BadRequest(ApiResponse<object>.Fail("Mỗi bài tập chỉ được chọn tối đa 30 bài học và 30 bài luyện tập."));
+        HomeworkQuestionRequest[]? questions;
+        try
+        {
+            questions = string.IsNullOrWhiteSpace(questionsJson) ? null :
+                JsonSerializer.Deserialize<HomeworkQuestionRequest[]>(questionsJson,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (JsonException)
+        {
+            return BadRequest(ApiResponse<object>.Fail("Bộ câu hỏi không đúng định dạng."));
+        }
+        var request = new CreateHomeworkRequest(null, title ?? string.Empty, instructions, dueAt,
+            lessonIds?.ToArray(), practiceExerciseIds?.ToArray(), cohortId,
+            targetLearnerIds is { Count: > 0 } ? targetLearnerIds : null,
+            assignmentType, jlptLevel, questions);
         return Send(await homework.CreateCohortAssignmentsWithFilesAsync(cohortId, request, answerGuide, promptFiles, answerFiles, ct,
             promptDraftTokens, answerDraftTokens));
     }
