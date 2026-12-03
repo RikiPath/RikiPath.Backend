@@ -57,7 +57,7 @@ public sealed class M4E2eAiLearningPathClient : IAiLearningPathClient
 
         var response = new
         {
-            summary = "[M4E2E TEST STUB — NOT REAL AI OUTPUT] Deterministic integration-test response.",
+            summary = $"{RikiPath.Application.Common.LearningPathTestFixture.SummaryMarker} Deterministic integration-test response.",
             skillFeedback = new[] { "vocabulary", "grammar", "reading", "listening" }.Select(skill => new
             { skillCode = skill, comment = "Dữ liệu mô phỏng, không phải nhận xét AI thật.", recommendation = "Chỉ dùng để kiểm thử." }),
             strengths = new[] { "M4E2E test data" },
