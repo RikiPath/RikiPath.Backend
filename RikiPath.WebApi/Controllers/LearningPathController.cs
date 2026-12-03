@@ -151,7 +151,7 @@ namespace RikiPath.WebApi.Controllers
         /// 
         /// Luồng xử lý: API gọi dịch vụ AI ngầm để sinh đề xuất dựa trên trình độ/mục tiêu của người học (theo ngày, tích hợp tùy chọn từ vựng, kanji, ngữ pháp), lưu vào CSDL và trả về kết quả.
         /// 
-        /// Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Thời gian xử lý phụ thuộc model và số đợt 30 ngày; FE cần hiển thị trạng thái đang tạo và hỗ trợ hủy yêu cầu.
+        /// Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). AI lập một chặng ôn tối đa 7 ngày; FE cần hiển thị trạng thái đang tạo.
         /// </remarks>
         /// <param name="request">Loại chứng chỉ/cấp độ, ngày thi, số phút cố định hoặc min/max và horizon; trường bỏ trống dùng hồ sơ hiện tại.</param>
         /// <param name="cancellationToken">Token hủy request (Optional).</param>
@@ -191,7 +191,7 @@ namespace RikiPath.WebApi.Controllers
             {
                 // Detach shared AI generation from caller 1's cancellation token so aborting one tab
                 // never fails coalesced concurrent callers awaiting the same in-flight task.
-                using var serverTimeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                using var serverTimeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
                 var response = await subscriptions.UseAiAsync("learning_path",
                     () => learningPathService.GenerateLearningPathAsync(request!, serverTimeoutCts.Token),
                     serverTimeoutCts.Token);

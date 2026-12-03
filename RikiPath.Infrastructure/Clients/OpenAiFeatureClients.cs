@@ -5,6 +5,8 @@ namespace RikiPath.Infrastructure.Clients;
 
 public sealed class OpenAiLearningPathClient(OpenAiClient client, IAiUsageQuotaService quota) : IAiLearningPathClient
 {
+    private const int ShortPathMaxOutputTokens = 6000;
+
     public async Task<string> GenerateLearningPathJsonAsync(int userId, string prompt, CancellationToken cancellationToken)
     {
         await quota.EnsureWithinQuotaAsync(userId, AiFeature.LearningPath, cancellationToken);
@@ -17,7 +19,7 @@ public sealed class OpenAiLearningPathClient(OpenAiClient client, IAiUsageQuotaS
             "Giữ ngân sách bắt buộc mỗi ngày, chia nhỏ nội dung Lesson khi cần và dành ba ngày trước thi để nghỉ. " +
             "Chỉ trả về JSON object đúng schema trong yêu cầu, bằng tiếng Việt, không Markdown.", prompt, true, cancellationToken,
             reasoningEffort: SupportsReasoning(client.Settings.LearningPathModel) ? client.Settings.LearningPathReasoningEffort : null,
-            maxOutputTokens: client.Settings.LearningPathMaxOutputTokens);
+            maxOutputTokens: Math.Min(client.Settings.LearningPathMaxOutputTokens, ShortPathMaxOutputTokens));
         await quota.RecordUsageAsync(userId, AiFeature.LearningPath, result.TotalTokens, cancellationToken);
         return result.Text;
     }
