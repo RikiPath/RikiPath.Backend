@@ -1,4 +1,5 @@
-﻿using RikiPath.Domain.Enums;
+﻿using RikiPath.Application.DTOs.ContentAuthoring;
+using RikiPath.Domain.Enums;
 
 namespace RikiPath.Application.Responses.Content
 {
@@ -19,6 +20,7 @@ namespace RikiPath.Application.Responses.Content
         public string? ReviewedByName { get; set; }
         public DateTime? ReviewedAt { get; set; }
         public string? ReviewNote { get; set; }
+        public List<ReviewHistoryEntryDto> ReviewHistory { get; set; } = [];
         /// <summary>Số trường thay đổi theo bản tóm tắt lưu lúc import (null nếu không có).</summary>
         public int? ChangedFieldCount { get; set; }
         public int? CertificateLevelId { get; set; }

@@ -43,6 +43,7 @@
     {
         public int? LessonId { get; set; }
         public int? CertificateLevelId { get; set; }
+        public bool SubmitForReview { get; set; }
         public List<ConfirmKanjiItem> Items { get; set; } = new();
     }
 
@@ -71,6 +72,7 @@
     {
         public int? LessonId { get; set; }
         public int? CertificateLevelId { get; set; }
+        public bool SubmitForReview { get; set; }
         public List<ConfirmVocabularyItem> Items { get; set; } = new();
     }
 
@@ -99,6 +101,7 @@
     {
         public int? LessonId { get; set; }
         public int? CertificateLevelId { get; set; }
+        public bool SubmitForReview { get; set; }
         public List<ConfirmGrammarItem> Items { get; set; } = new();
     }
 
@@ -122,6 +125,7 @@
         public string Title { get; set; } = string.Empty;
         public string? Description { get; set; }
         public int SortOrder { get; set; }
+        public bool SubmitForReview { get; set; }
         public List<int> KanjiIds { get; set; } = new();
         public List<int> VocabularyIds { get; set; } = new();
         public List<int> GrammarPatternIds { get; set; } = new();
@@ -144,6 +148,7 @@
         public int LanguageSkillId { get; set; }
         public string Title { get; set; } = string.Empty;
         public string? Description { get; set; }
+        public bool SubmitForReview { get; set; }
         public List<ChoiceQuestionDraft> Questions { get; set; } = new();
     }
 
@@ -183,6 +188,7 @@
         public int CertificateLevelId { get; set; }
         public string Title { get; set; } = string.Empty;
         public int TimeLimitMinutes { get; set; }
+        public bool SubmitForReview { get; set; }
         public List<ConfirmMockTestSection> Sections { get; set; } = new();
     }
 

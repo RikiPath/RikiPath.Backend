@@ -47,7 +47,6 @@ public static partial class NotificationSemanticResolver
         public Dictionary<int, (string Status, string PaymentStatus)> CourseStates { get; } = [];
         public Dictionary<int, MentorVerificationStatus> MentorVerifications { get; } = [];
         public Dictionary<int, (string Status, bool MentorResponded, bool IsPaymentCategory)> ComplaintStates { get; } = [];
-        public Dictionary<int, string> TransferStatuses { get; } = [];
         public Dictionary<int, (string Status, string Kind)> CohortScheduleStatuses { get; } = [];
         public Dictionary<int, string> CohortMentorInvitationStatuses { get; } = [];
         public Dictionary<int, int> PendingCourseScheduleRequestsByCourse { get; } = [];
@@ -73,7 +72,6 @@ public static partial class NotificationSemanticResolver
         "CohortComplaintInformationRequested",
         "CohortComplaintMentorRequested",
         "LearningFeedbackPending",
-        "CohortTransfer",
         "CohortScheduleRequest",
         "CohortMentorInvitation",
         "CohortMentorChange",
@@ -642,37 +640,13 @@ public static partial class NotificationSemanticResolver
             return new SemanticResolution(CategoryInfo, false, null);
         }
 
-        // 9. Cohort Transfer & Roster
+        // Legacy transfer notifications remain visible as historical, non-actionable records.
         if (string.Equals(type, "CohortTransfer", StringComparison.OrdinalIgnoreCase))
         {
             var transferId = ExtractQueryInt(link, "transferRequestId");
-            if (linkLower.StartsWith("/admin/", StringComparison.Ordinal) && transferId.HasValue)
-            {
-                if (snapshot is not null)
-                {
-                    if (!snapshot.TransferStatuses.TryGetValue(transferId.Value, out var status))
-                    {
-                        return new SemanticResolution(
-                            CategoryNeutral, false, ActionUnavailable,
-                            "CohortTransfer", transferId.Value, "NotFound", "Không còn khả dụng", false);
-                    }
-
-                    return string.Equals(status, CohortTransferRequest.Pending, StringComparison.Ordinal)
-                        ? new SemanticResolution(
-                            CategoryWarning, true, ActionPending,
-                            "CohortTransfer", transferId.Value, status, "Chờ duyệt", true)
-                        : new SemanticResolution(
-                            CategoryNeutral, false, ActionResolved,
-                            "CohortTransfer", transferId.Value, status, "Đã xử lý", true);
-                }
-
-                return new SemanticResolution(CategoryWarning, true, ActionPending, "CohortTransfer", transferId.Value, CohortTransferRequest.Pending, "Chờ duyệt", true);
-            }
-            if (titleLower.Contains("từ chối", StringComparison.Ordinal) || msgLower.Contains("chưa được chấp thuận", StringComparison.Ordinal))
-                return new SemanticResolution(CategoryDanger, false, null);
-            if (titleLower.Contains("được chuyển", StringComparison.Ordinal) || titleLower.Contains("phê duyệt", StringComparison.Ordinal) || titleLower.Contains("thành công", StringComparison.Ordinal))
-                return new SemanticResolution(CategorySuccess, false, null);
-            return new SemanticResolution(CategoryInfo, false, null);
+            return new SemanticResolution(
+                CategoryNeutral, false, ActionUnavailable,
+                "CohortTransfer", transferId, "Retired", "Không còn khả dụng", false);
         }
 
         if (string.Equals(type, "CohortRoster", StringComparison.OrdinalIgnoreCase)
@@ -1064,7 +1038,6 @@ public static partial class NotificationSemanticResolver
         var mentorIds = new HashSet<int>();
         var complaintIds = new HashSet<int>();
         var feedbackIds = new HashSet<int>();
-        var transferIds = new HashSet<int>();
         var cohortScheduleIds = new HashSet<int>();
         var cohortMentorInvitationIds = new HashSet<int>();
         var homeworkAssignmentIds = new HashSet<int>();
@@ -1090,7 +1063,6 @@ public static partial class NotificationSemanticResolver
             TryAdd(proposalIds, ExtractQueryInt(link, "proposalId"));
             TryAdd(complaintIds, ExtractQueryInt(link, "complaintId"));
             if (type == "LearningFeedbackPending") TryAdd(feedbackIds, ExtractQueryInt(link, "feedbackId"));
-            TryAdd(transferIds, ExtractQueryInt(link, "transferRequestId"));
             TryAdd(cohortScheduleIds, ExtractQueryInt(link, "cohortScheduleRequestId"));
             if (string.Equals(type, "CohortMentorInvitation", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(type, "CohortMentorChange", StringComparison.OrdinalIgnoreCase))
@@ -1257,16 +1229,6 @@ public static partial class NotificationSemanticResolver
                 .ToListAsync(ct);
             foreach (var r in rows)
                 snapshot.ComplaintStates[r.Id] = (r.Status, r.MentorResponded, r.IsPaymentCategory);
-        }
-
-        if (transferIds.Count > 0)
-        {
-            var rows = await unitOfWork.CohortTransferRequests.Query().AsNoTracking()
-                .Where(t => transferIds.Contains(t.Id))
-                .Select(t => new { t.Id, t.Status })
-                .ToListAsync(ct);
-            foreach (var r in rows)
-                snapshot.TransferStatuses[r.Id] = r.Status;
         }
 
         if (cohortScheduleIds.Count > 0)

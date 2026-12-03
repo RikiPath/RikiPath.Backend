@@ -5,6 +5,7 @@ using RikiPath.Application.Requests.PracticeExercises;
 using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.PracticeExercises;
 using RikiPath.Domain.Entities;
+using RikiPath.Domain.Enums;
 
 namespace RikiPath.Application.Services
 {
@@ -26,7 +27,7 @@ namespace RikiPath.Application.Services
             try
             {
                 var lesson = await unitOfWork.Lessons.GetByIdAsync(lessonId, cancellationToken);
-                if (lesson is null || lesson.IsDeleted)
+                if (lesson is null || lesson.IsDeleted || lesson.Status != ContentStatus.Published)
                     return ApiResponse<List<PracticeExerciseSummaryResponse>>.NotFound(
                         "Không tìm thấy bài học.");
 
@@ -133,11 +134,16 @@ namespace RikiPath.Application.Services
                     return ApiResponse<StartPracticeAttemptResponse>.NotFound(
                         "Không tìm thấy bài luyện tập.");
 
-                if (exercise.LessonId is int linkedLessonId &&
-                    !await LessonPracticeProgress.HasStudiedAsync(unitOfWork, userId, linkedLessonId, cancellationToken))
-                    return ApiResponse<StartPracticeAttemptResponse>.Fail(
-                        "Hãy đánh dấu đã học xong bài trước khi làm bài luyện tập.",
-                        HttpStatusCode.Conflict, "LESSON_STUDY_REQUIRED");
+                if (exercise.LessonId is int linkedLessonId)
+                {
+                    var linkedLesson = await unitOfWork.Lessons.GetByIdAsync(linkedLessonId, cancellationToken);
+                    if (linkedLesson is null || linkedLesson.IsDeleted || linkedLesson.Status != ContentStatus.Published)
+                        return ApiResponse<StartPracticeAttemptResponse>.NotFound("Không tìm thấy bài học.");
+                    if (!await LessonPracticeProgress.HasStudiedAsync(unitOfWork, userId, linkedLessonId, cancellationToken))
+                        return ApiResponse<StartPracticeAttemptResponse>.Fail(
+                            "Hãy đánh dấu đã học xong bài trước khi làm bài luyện tập.",
+                            HttpStatusCode.Conflict, "LESSON_STUDY_REQUIRED");
+                }
 
                 var questions = await unitOfWork.PracticeQuestions.FindAsync(
                     question => question.PracticeExerciseId == practiceExerciseId && !question.IsDeleted,

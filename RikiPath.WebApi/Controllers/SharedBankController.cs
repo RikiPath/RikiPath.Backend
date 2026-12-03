@@ -144,5 +144,21 @@ namespace RikiPath.WebApi.Controllers
             var result = await sharedBankSearchService.GetQuestionDetailAsync(id, cancellationToken);
             return StatusCode((int)result.StatusCode, result);
         }
+
+        [HttpPost("lessons/search")]
+        [Authorize(Roles = "ContentAuthor,Admin")]
+        public async Task<IActionResult> SearchLessons([FromBody] LessonSearchFilter filter, CancellationToken cancellationToken)
+        {
+            var result = await sharedBankSearchService.SearchLessonsAsync(filter, cancellationToken);
+            return StatusCode((int)result.StatusCode, result);
+        }
+
+        [HttpGet("lessons/{id:int}")]
+        [Authorize(Roles = "ContentAuthor,Admin")]
+        public async Task<IActionResult> GetLessonDetail(int id, CancellationToken cancellationToken)
+        {
+            var result = await sharedBankSearchService.GetLessonDetailAsync(id, cancellationToken);
+            return StatusCode((int)result.StatusCode, result);
+        }
     }
 }

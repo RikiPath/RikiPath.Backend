@@ -123,6 +123,7 @@ public sealed class QuestionBankService(IUnitOfWork unitOfWork) : IQuestionBankS
         var query = unitOfWork.ContentPassages.Query().AsNoTracking()
             .Include(p => p.MockTestSection!).ThenInclude(section => section.MockTest).ThenInclude(test => test.CertificateLevel)
             .Include(p => p.MockTestSection!).ThenInclude(section => section.LanguageSkill)
+            .Include(p => p.Questions)
             .Where(p => !p.IsDeleted && p.MockTestSectionId.HasValue &&
                 !p.MockTestSection!.IsDeleted && !p.MockTestSection.MockTest.IsDeleted);
         if (!isAdmin)
@@ -196,6 +197,10 @@ public sealed class QuestionBankService(IUnitOfWork unitOfWork) : IQuestionBankS
         {
             Id = e.Id,
             MockTestSectionId = e.MockTestSectionId,
+            MockTestId = e.MockTestSection?.MockTestId,
+            MockTestTitle = e.MockTestSection?.MockTest?.Title,
+            MockTestExamKind = e.MockTestSection?.MockTest?.ExamKind.ToString(),
+            SectionTitle = e.MockTestSection?.Title,
             QuestionIdentity = e.QuestionIdentity,
             Version = e.Version,
             ParentQuestionId = e.ParentQuestionId,
@@ -234,6 +239,11 @@ public sealed class QuestionBankService(IUnitOfWork unitOfWork) : IQuestionBankS
     {
         Id = p.Id,
         MockTestSectionId = p.MockTestSectionId,
+        MockTestId = p.MockTestSection?.MockTestId,
+        MockTestTitle = p.MockTestSection?.MockTest?.Title,
+        MockTestExamKind = p.MockTestSection?.MockTest?.ExamKind.ToString(),
+        SectionTitle = p.MockTestSection?.Title,
+        QuestionCount = p.Questions?.Count(q => !q.IsDeleted) ?? 0,
         PassageIdentity = p.PassageIdentity,
         PassageCode = p.PassageCode,
         CertificateLevelId = p.MockTestSection?.MockTest.CertificateLevelId ?? 0,

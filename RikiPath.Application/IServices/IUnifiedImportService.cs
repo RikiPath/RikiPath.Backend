@@ -95,6 +95,7 @@ public sealed class ConfirmUnifiedImportRequest
     public string SourceFileName { get; set; } = string.Empty;
     public string SourceFormat { get; set; } = "Excel"; // Excel | Json | Zip | Pdf
     public string? IdempotencyKey { get; set; }
+    public bool SubmitForReview { get; set; }
     public UnifiedImportExamPreviewDto? ExamBlueprint { get; set; }
     public List<UnifiedImportRowPreviewDto> Rows { get; set; } = [];
 }
@@ -137,5 +138,6 @@ public interface IUnifiedImportService
         UnifiedImportKind expectedKind,
         string? idempotencyKey,
         int actorUserId,
-        CancellationToken ct);
+        CancellationToken ct,
+        bool submitForReview = false);
 }

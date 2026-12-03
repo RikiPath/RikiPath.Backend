@@ -72,15 +72,31 @@ public sealed class ContentModerationV2Service(
                 .Where(test => test.Id == request.TargetEntityId.Value).Select(test => (int?)test.Version)
                 .FirstOrDefaultAsync(ct)
             : null;
+        ContentStatus? entityPublishStatus = request.Status == ContentApprovalStatus.Approved
+            ? ContentStatus.Published
+            : (request.Status == ContentApprovalStatus.Unpublished ? ContentStatus.Unpublished : null);
+        if (request.TargetEntityId.HasValue &&
+            (request.EntityType is ImportEntityType.MockTest or ImportEntityType.PracticeSet))
+        {
+            var targetExam = await unitOfWork.MockTests.Query().AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == request.TargetEntityId.Value && !t.IsDeleted, ct);
+            if (targetExam is not null)
+            {
+                entityPublishStatus = await MockContentReviewState.IsApprovedExamAsync(unitOfWork, targetExam, ct)
+                    ? ContentStatus.Published
+                    : (request.Status == ContentApprovalStatus.Approved || request.Status == ContentApprovalStatus.Unpublished
+                        ? ContentStatus.Unpublished
+                        : entityPublishStatus);
+            }
+        }
         return ApiResponse<ModerationDetailDto>.Success(new ModerationDetailDto
         {
             Summary = MapQueueItem(request, levels, skills),
             PayloadJson = request.PayloadJson,
             StructuredPreview = preview,
             ValidationSummaryJson = request.ValidationSummaryJson,
-            ReviewHistory = DeserializeOrDefault<List<ReviewHistoryEntryDto>>(request.ReviewHistoryJson) ?? [],
-            CurrentEntityPublishStatus = request.Status == ContentApprovalStatus.Approved
-                ? ContentStatus.Published : null,
+            ReviewHistory = ReviewHistoryHelper.Parse(request.ReviewHistoryJson),
+            CurrentEntityPublishStatus = entityPublishStatus,
             CurrentEntityVersion = version
         });
     }
@@ -103,14 +119,35 @@ public sealed class ContentModerationV2Service(
 
         if (decision.Decision == ModerationDecision.RequestChanges)
         {
+            var priorStatus = request.Status;
+            var now = DateTime.UtcNow;
             request.Status = ContentApprovalStatus.ChangesRequested;
             request.ReviewNote = decision.ReviewNote?.Trim();
-            request.ReviewedAt = DateTime.UtcNow;
+            request.ReviewedAt = now;
             request.ReviewedByName = adminName;
+            ReviewHistoryHelper.Append(
+                request,
+                "ChangesRequested",
+                priorStatus,
+                ContentApprovalStatus.ChangesRequested,
+                adminUserId,
+                adminName,
+                now,
+                decision.ReviewNote);
             var bank = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
                 !item.IsDeleted && item.OwnerUserId == request.SubmittedByUserId &&
                 item.EntityType == request.EntityType && item.LatestBatchId == request.BatchId, ct);
             if (bank is not null) bank.Status = request.Status;
+            await unitOfWork.AdminAuditLogs.AddAsync(new AdminAuditLog
+            {
+                ActorUserId = adminUserId,
+                EntityType = nameof(ContentApprovalRequest),
+                EntityId = request.Id,
+                Action = "ChangesRequested",
+                AfterJson = JsonSerializer.Serialize(new { request.Id, Status = request.Status.ToString() }, JsonOpts),
+                Reason = request.ReviewNote,
+                CreatedAtUtc = now
+            }, ct);
             await unitOfWork.SaveChangesAsync(ct);
         }
         else
@@ -118,6 +155,7 @@ public sealed class ContentModerationV2Service(
             var reviewed = await approvals.ReviewRequestAsync(requestId, new ReviewContentRequest
             {
                 Approve = approving,
+                RequestChanges = !approving && decision.Decision == ModerationDecision.RequestChanges,
                 ReviewNote = decision.ReviewNote
             }, ct);
             if (!reviewed.IsSuccess)
@@ -148,6 +186,7 @@ public sealed class ContentModerationV2Service(
         if (!await MockContentReviewState.IsApprovedExamAsync(unitOfWork, exam, ct))
             return ApiResponse.Fail("Đề thi đã ngừng xuất bản.", HttpStatusCode.Conflict);
         var now = DateTime.UtcNow;
+        var reason = request.Reason.Trim();
         exam.IsManagedWorkflow = true;
         var entry = new ContentApprovalRequest
         {
@@ -163,9 +202,11 @@ public sealed class ContentModerationV2Service(
             SubmittedByUserId = adminUserId,
             SubmittedAt = now,
             ReviewedAt = now,
-            ReviewNote = request.Reason.Trim(),
+            ReviewedByName = "Admin",
+            ReviewNote = reason,
             SourceType = "Admin"
         };
+        ReviewHistoryHelper.Append(entry, "Unpublished", ContentApprovalStatus.Approved, ContentApprovalStatus.Unpublished, adminUserId, "Admin", now, reason);
         await unitOfWork.ContentApprovalRequests.AddAsync(entry, ct);
         await unitOfWork.AdminAuditLogs.AddAsync(new AdminAuditLog
         {
@@ -174,10 +215,61 @@ public sealed class ContentModerationV2Service(
             EntityId = exam.Id,
             Action = "Unpublish",
             AfterJson = JsonSerializer.Serialize(new { status = "Unpublished" }),
-            Reason = request.Reason.Trim(),
+            Reason = reason,
             CreatedAtUtc = now
         }, ct);
         await unitOfWork.SaveChangesAsync(ct);
+        if (sidebarNotifier is not null) await sidebarNotifier.NotifyAdminsAsync("content_unpublished", ct);
+        return ApiResponse.Success();
+    }
+
+    public async Task<ApiResponse> RepublishAsync(UnpublishContentRequest request, int adminUserId, string adminName, CancellationToken ct)
+    {
+        if (!string.Equals(request.TargetType, "Exam", StringComparison.OrdinalIgnoreCase))
+            return ApiResponse.Fail("Chỉ hỗ trợ xuất bản lại đề thi hoặc bộ luyện tập.", HttpStatusCode.BadRequest);
+        var exam = await unitOfWork.MockTests.Query().FirstOrDefaultAsync(t => t.Id == request.TargetId && !t.IsDeleted, ct);
+        if (exam is null) return ApiResponse.NotFound("Không tìm thấy đề thi.");
+        if (await MockContentReviewState.IsApprovedExamAsync(unitOfWork, exam, ct))
+            return ApiResponse.Fail("Đề thi đang được sử dụng.", HttpStatusCode.Conflict);
+
+        var latest = await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+            .Where(r => !r.IsDeleted && r.TargetEntityId == exam.Id &&
+                (r.EntityType == ImportEntityType.MockTest || r.EntityType == ImportEntityType.PracticeSet))
+            .OrderByDescending(r => r.Id).FirstOrDefaultAsync(ct);
+        var now = DateTime.UtcNow;
+        var reason = string.IsNullOrWhiteSpace(request.Reason) ? "Xuất bản lại" : request.Reason.Trim();
+        var entry = new ContentApprovalRequest
+        {
+            BatchId = Guid.NewGuid(),
+            EntityType = latest?.EntityType ?? (exam.ExamKind == ExamKind.FullMockTest ? ImportEntityType.MockTest : ImportEntityType.PracticeSet),
+            Action = ImportRowAction.Modified,
+            TargetEntityId = exam.Id,
+            RowKey = exam.Title,
+            PayloadJson = latest?.PayloadJson ?? "{}",
+            SourceRowNumber = 1,
+            SourceFileName = "Admin",
+            Status = ContentApprovalStatus.Approved,
+            SubmittedByUserId = adminUserId,
+            SubmittedAt = now,
+            ReviewedAt = now,
+            ReviewedByName = adminName,
+            ReviewNote = reason,
+            SourceType = "Admin"
+        };
+        ReviewHistoryHelper.Append(entry, "Republished", ContentApprovalStatus.Unpublished, ContentApprovalStatus.Approved, adminUserId, adminName, now, reason);
+        await unitOfWork.ContentApprovalRequests.AddAsync(entry, ct);
+        await unitOfWork.AdminAuditLogs.AddAsync(new AdminAuditLog
+        {
+            ActorUserId = adminUserId,
+            EntityType = "Exam",
+            EntityId = exam.Id,
+            Action = "Republish",
+            AfterJson = JsonSerializer.Serialize(new { status = "Published" }),
+            Reason = reason,
+            CreatedAtUtc = now
+        }, ct);
+        await unitOfWork.SaveChangesAsync(ct);
+        if (sidebarNotifier is not null) await sidebarNotifier.NotifyAdminsAsync("content_republished", ct);
         return ApiResponse.Success();
     }
 

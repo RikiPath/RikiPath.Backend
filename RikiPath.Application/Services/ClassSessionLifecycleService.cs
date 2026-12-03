@@ -79,6 +79,7 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                     .Include(c => c.Enrollments).ThenInclude(e => e.Sessions)
                     .AsSplitQuery().SingleOrDefaultAsync(c => c.Id == cohortId, token);
                 if (cohort is null) throw new LifecycleConflict("Không tìm thấy lớp học.");
+                if (cohort.Status == "Completed") throw new LifecycleConflict(ClassRecordLock.Message);
                 var session = cohort.Sessions.SingleOrDefault(s => s.Id == sessionId);
                 if (session is null) throw new LifecycleConflict("Buổi học không hợp lệ.");
                 // Mentor thực dạy của khung giờ chịu trách nhiệm điểm danh (giữ đúng sau khi thay Giáo viên).
@@ -264,9 +265,9 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                             UserId = id, Title = "Khóa học đã hoàn thành",
                             Message = id == cohort.MentorId
                                 ? $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} đã hoàn thành toàn bộ buổi học."
-                                : $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} đã hoàn thành toàn bộ buổi học; bạn có thể đánh giá Giáo viên.",
+                                : $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} đã hoàn thành toàn bộ buổi học; bạn có thể làm bài đánh giá cuối khóa và đánh giá Giáo viên.",
                             Type = "CohortCompleted",
-                            LinkUrl = id == cohort.MentorId ? $"/mentor-study-courses/{cohort.Id}/" : $"/my-courses/{roster.First(c => c.LearnerId == id).Id}/"
+                            LinkUrl = id == cohort.MentorId ? $"/mentor-study-courses/{cohort.Id}/" : $"/my-courses/{roster.First(c => c.LearnerId == id).Id}/?section=competency&tab=progress"
                         }) }), CreatedAtUtc = DateTime.UtcNow, AvailableAtUtc = DateTime.UtcNow
                     });
                 }

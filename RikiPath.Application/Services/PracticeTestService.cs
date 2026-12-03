@@ -61,7 +61,7 @@ namespace RikiPath.Application.Services
             => targetExamDate.HasValue && GetDaysUntilExam(targetExamDate.Value, utcNow) >= 1;
     }
 
-    public class PracticeTestService(
+    public partial class PracticeTestService(
         IUnitOfWork unitOfWork,
         IClaimService claimService,
         IMentorGroupPolicyService? groupPolicies = null,
@@ -167,6 +167,7 @@ namespace RikiPath.Application.Services
                 var displayResult = compatibility.CompatibleResult ?? compatibility.LatestResult;
 
                 var allowance = await GetAttemptAllowanceAsync(userId, scopeLevelId, serverNow, cancellationToken);
+                var scopeAttempts = await GetScopeCompletedAttemptsAsync(userId, scopeLevelId, cancellationToken);
                 var availableLevelIds = await GetAvailableAssessmentLevelIdsAsync(cancellationToken);
 
                 int? assessedLevelId = displayResult is { AssessedJlptLevelId: > 0 }
@@ -215,6 +216,7 @@ namespace RikiPath.Application.Services
                     PlacementDecision = decision,
                     HasActiveAttempt = activeAttempt is not null,
                     AttemptAllowance = allowance,
+                    CompletedAttempts = scopeAttempts,
                     QuotaInitialized = true,
                     CanStartNewAttempt = canStart,
                     CannotStartReason = cannotStartReason,
@@ -386,6 +388,12 @@ namespace RikiPath.Application.Services
                     }
 
                     var expiresAt = EnsureUtc(attempt.ExpiresAt ?? snapshotDoc.ExpiresAt);
+                    if (await IsClassQuizLockedAsync(snapshotDoc, transactionCancellationToken))
+                    {
+                        response = ApiResponse<PlacementAnswersSavedResponse>.Fail(
+                            ClassRecordLock.Message, HttpStatusCode.Conflict, errorCode: ClassRecordLock.ErrorCode, retryable: false);
+                        return;
+                    }
                     if (now >= expiresAt)
                     {
                         response = ApiResponse<PlacementAnswersSavedResponse>.Fail(
@@ -589,288 +597,15 @@ namespace RikiPath.Application.Services
                     ? previousSnapshot.Questions.Select(question => question.QuestionId).ToHashSet()
                     : [];
 
-                var tests = await LoadPlacementTestBankAsync(cancellationToken);
-                var approvedTestIds = (await ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork)
-                    .ToListAsync(cancellationToken)).ToHashSet();
                 var certificateFamilyId = explicitLevel?.CertificateTypeId ?? goal?.TargetCertificateLevel?.CertificateTypeId;
-                var allLevels = allLevelsRaw
-                    .Where(l => !certificateFamilyId.HasValue || l.CertificateTypeId == certificateFamilyId.Value)
-                    .ToList();
-
-                var supportedCatalogLevels = allLevels
-                    .Select(l => (LevelId: l.Id, LevelCode: NormalizeLevelCode(l.Code), Rank: GetLevelRank(l.Code)))
-                    .Where(l => JlptCurriculum.Rank(l.LevelCode) > 0)
-                    .GroupBy(l => l.LevelCode)
-                    .Select(g => g.OrderBy(x => x.LevelId).First())
-                    .OrderBy(l => l.Rank)
-                    .ToDictionary(l => l.LevelCode);
-
-                var levelById = allLevels
-                    .Select(l => (LevelId: l.Id, LevelCode: NormalizeLevelCode(l.Code), Rank: GetLevelRank(l.Code)))
-                    .Where(l => JlptCurriculum.Rank(l.LevelCode) > 0)
-                    .ToDictionary(l => l.LevelId);
-                var comparisonLevelId = comparisonLevel is not null && supportedCatalogLevels.TryGetValue(comparisonLevel, out var lowerLevel)
-                    ? (int?)lowerLevel.LevelId : null;
-
-                var eligibleCandidates = new List<(
-                    MockTest Test,
-                    MockTestSection Section,
-                    MockQuestion Question,
-                    List<MockQuestionOption> ValidOptions,
-                    int? CorrectOptionId,
-                    string[]? OrderingTokens,
-                    string[]? OrderingAnswerKey,
-                    int LevelId,
-                    string LevelCode,
-                    int LevelRank)>();
-
-                var seenQuestionIds = new HashSet<int>();
-
-                foreach (var test in (tests ?? []).Where(t => t is not null && !t.IsDeleted && t.Id > 0 && t.CertificateLevelId > 0
-                    && t.ExamKind == ExamKind.Placement
-                    && !t.IsArchivedVersion
-                    && (!t.IsManagedWorkflow || approvedTestIds.Contains(t.Id))).OrderBy(t => t.Id))
-                {
-                    if (test.CertificateLevel is { IsDeleted: true })
-                    {
-                        continue;
-                    }
-
-                    string? resolvedCode = null;
-                    int resolvedLevelId = test.CertificateLevelId;
-
-                    if (test.CertificateLevel is { IsDeleted: false, Id: > 0 } navLevel &&
-                        !string.IsNullOrWhiteSpace(navLevel.Code))
-                    {
-                        resolvedCode = NormalizeLevelCode(navLevel.Code);
-                        resolvedLevelId = navLevel.Id;
-                    }
-                    else if (levelById.TryGetValue(test.CertificateLevelId, out var catLevel))
-                    {
-                        resolvedCode = catLevel.LevelCode;
-                        resolvedLevelId = catLevel.LevelId;
-                    }
-
-                    if (resolvedCode is null || JlptCurriculum.Rank(resolvedCode) == 0 || resolvedLevelId <= 0 ||
-                        (scopeLevelId.HasValue && resolvedLevelId != scopeLevelId.Value && resolvedLevelId != comparisonLevelId))
-                    {
-                        continue;
-                    }
-
-                    var levelRank = GetLevelRank(resolvedCode);
-                    if (!supportedCatalogLevels.ContainsKey(resolvedCode))
-                    {
-                        supportedCatalogLevels[resolvedCode] = (resolvedLevelId, resolvedCode, levelRank);
-                    }
-
-                    var orderedSections = (test.Sections ?? [])
-                        .Where(s => s is not null && !s.IsDeleted && s.Id > 0)
-                        .OrderBy(s => s.SortOrder)
-                        .ThenBy(s => s.Id);
-
-                    foreach (var section in orderedSections)
-                    {
-                        var skill = JlptSkillAssessmentPolicy.Classify(section.LanguageSkill?.Name);
-                        if (skill is null) continue;
-                        var orderedQuestions = (section.Questions ?? [])
-                            .Where(q => q is not null && !q.IsDeleted && q.Id > 0)
-                            .OrderBy(q => q.SortOrder)
-                            .ThenBy(q => q.Id);
-
-                        foreach (var question in orderedQuestions)
-                        {
-                            if (!HasUsablePrompt(question) || !seenQuestionIds.Add(question.Id))
-                            {
-                                continue;
-                            }
-                            if (skill == JlptStudySkill.Listening &&
-                                string.IsNullOrWhiteSpace(ResolveQuestionAudioUrl(question)))
-                                continue;
-                            if (skill == JlptStudySkill.Reading &&
-                                (question.PassageId is not > 0 || question.Passage is null || question.Passage.IsDeleted ||
-                                 string.IsNullOrWhiteSpace(question.Passage.PassageText)))
-                                continue;
-
-                            if (SentenceOrdering.IsType(question.QuestionType))
-                            {
-                                if (JlptSkillAssessmentPolicy.Classify(section.LanguageSkill?.Name) == JlptStudySkill.Grammar &&
-                                    SentenceOrdering.TryRead(question.InteractionDataJson, question.AnswerKeyJson, out var tokens, out var answerKey))
-                                {
-                                    eligibleCandidates.Add((test, section, question, [], null, tokens, answerKey,
-                                        resolvedLevelId, resolvedCode, levelRank));
-                                }
-                                continue;
-                            }
-
-                            var validOptions = (question.Options ?? [])
-                                .Where(o => o is not null &&
-                                            !o.IsDeleted &&
-                                            o.Id > 0 &&
-                                            (!string.IsNullOrWhiteSpace(o.OptionText) || !string.IsNullOrWhiteSpace(o.ImageUrl)))
-                                .OrderBy(o => o.SortOrder)
-                                .ThenBy(o => o.Id)
-                                .ToList();
-
-                            if (validOptions.Count < 2)
-                            {
-                                continue;
-                            }
-
-                            if (validOptions.Select(o => o.Id).Distinct().Count() != validOptions.Count)
-                            {
-                                continue;
-                            }
-
-                            var correctOptions = validOptions.Where(o => o.IsCorrect).ToList();
-                            if (correctOptions.Count != 1)
-                            {
-                                continue;
-                            }
-
-                            eligibleCandidates.Add((
-                                Test: test,
-                                Section: section,
-                                Question: question,
-                                ValidOptions: validOptions,
-                                CorrectOptionId: correctOptions[0].Id,
-                                OrderingTokens: null,
-                                OrderingAnswerKey: null,
-                                LevelId: resolvedLevelId,
-                                LevelCode: resolvedCode,
-                                LevelRank: levelRank));
-                        }
-                    }
-                }
-
-                if (scopeCode is null)
-                    return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                        "Vui lòng đặt mục tiêu JLPT trước khi làm bài đánh giá năng lực.",
-                        HttpStatusCode.BadRequest, errorCode: "LEARNING_GOAL_REQUIRED");
-
-                // Chia đều câu giữa cấp mục tiêu và cấp liền dưới để vẫn so sánh năng lực;
-                // N5 không có cấp so sánh nên dùng toàn bộ câu ở N5.
-                var selectionLevels = comparisonLevel is null
-                    ? new[] { scopeCode }
-                    : new[] { comparisonLevel, scopeCode };
-                var selectedQuestions = eligibleCandidates.GetRange(0, 0);
-                var selectedReadingPassageIds = new HashSet<int>();
-                foreach (var skill in Enum.GetValues<JlptStudySkill>())
-                {
-                    foreach (var levelCode in selectionLevels)
-                    {
-                        var candidates = eligibleCandidates.Where(candidate =>
-                            candidate.LevelCode == levelCode &&
-                            JlptSkillAssessmentPolicy.Classify(candidate.Section.LanguageSkill?.Name) == skill).ToList();
-
-                        if (skill == JlptStudySkill.Reading)
-                        {
-                            var passageCount = selectionLevels.Length == 1 ? PlacementReadingPassages : 1;
-                            var passages = candidates
-                                .GroupBy(candidate => candidate.Question.PassageId!.Value)
-                                .Where(group => !selectedReadingPassageIds.Contains(group.Key) &&
-                                                group.Count() >= PlacementReadingQuestionsPerPassage)
-                                .ToList();
-                            SecureShuffle(passages);
-                            passages = passages
-                                .OrderBy(group => group.Count(candidate => previousQuestionIds.Contains(candidate.Question.Id)))
-                                .Take(passageCount)
-                                .ToList();
-                            if (passages.Count != passageCount)
-                                return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                                    $"Ngân hàng Placement {levelCode} cần {passageCount} đoạn đọc khác nhau, mỗi đoạn có ít nhất {PlacementReadingQuestionsPerPassage} câu hợp lệ.",
-                                    HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false);
-
-                            foreach (var passage in passages)
-                            {
-                                selectedReadingPassageIds.Add(passage.Key);
-                                var passageQuestions = passage.ToList();
-                                SecureShuffle(passageQuestions);
-                                selectedQuestions.AddRange(passageQuestions
-                                    .OrderBy(candidate => previousQuestionIds.Contains(candidate.Question.Id))
-                                    .Take(PlacementReadingQuestionsPerPassage));
-                            }
-                            continue;
-                        }
-
-                        var required = (skill switch
-                        {
-                            JlptStudySkill.Vocabulary => PlacementVocabularyQuestions,
-                            JlptStudySkill.Grammar => PlacementGrammarQuestions,
-                            _ => PlacementListeningQuestions,
-                        }) / selectionLevels.Length;
-                        if (candidates.Count < required)
-                            return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                                $"Ngân hàng Placement {levelCode} cần ít nhất {required} câu {JlptSkillAssessmentPolicy.Label(skill)} hợp lệ; hiện có {candidates.Count}.",
-                                HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false);
-
-                        SecureShuffle(candidates);
-                        selectedQuestions.AddRange(candidates
-                            .OrderBy(candidate => previousQuestionIds.Contains(candidate.Question.Id))
-                            .Take(required));
-                    }
-                }
-
-                var timeLimitMinutes = PlacementTimeLimitMinutes;
-
-                var startedAt = EnsureUtc(UtcNowProvider());
-                var expiresAt = EnsureUtc(startedAt.AddMinutes(timeLimitMinutes));
-
-                var snapshotDoc = new PlacementAttemptSnapshotDocument
-                {
-                    SchemaVersion = 2,
-                    AssessmentTargetLevelId = scopeLevelId,
-                    IsComprehensiveAssessment = isComprehensive || !scopeLevelId.HasValue,
-                    IsShortenedAssessment = false,
-                    TimeLimitMinutes = timeLimitMinutes,
-                    StartedAt = startedAt,
-                    ExpiresAt = expiresAt,
-                    CatalogLevels = supportedCatalogLevels.Values
-                        .Where(level => !scopeLevelId.HasValue || selectedQuestions.Any(question => question.LevelId == level.LevelId))
-                        .OrderBy(l => l.Rank)
-                        .Select(l => new PlacementSnapshotLevelCatalogItem
-                        {
-                            JlptLevelId = l.LevelId,
-                            JlptLevelName = l.LevelCode,
-                            Rank = l.Rank,
-                        })
-                        .ToList(),
-                    Questions = selectedQuestions.Select((item, index) => new PlacementSnapshotQuestionItem
-                    {
-                        QuestionId = item.Question.Id,
-                        MockTestId = item.Test.Id,
-                        MockTestSectionId = item.Section.Id,
-                        SectionTitle = item.Section.Title ?? string.Empty,
-                        SectionOrder = item.Section.SortOrder,
-                        LanguageSkillName = item.Section.LanguageSkill?.Name ?? string.Empty,
-                        JlptLevelId = item.LevelId,
-                        JlptLevelName = item.LevelCode,
-                        Order = index + 1,
-                        Content = item.Question.QuestionText ?? string.Empty,
-                        AudioUrl = ResolveQuestionAudioUrl(item.Question),
-                        ImageUrl = item.Question.ImageUrl,
-                        PassageId = item.Question.PassageId,
-                        PassageTitle = item.Question.Passage?.Title,
-                        PassageText = JlptSkillAssessmentPolicy.Classify(item.Section.LanguageSkill?.Name) == JlptStudySkill.Reading
-                            ? item.Question.Passage?.PassageText : null,
-                        PassageInstructions = JlptSkillAssessmentPolicy.Classify(item.Section.LanguageSkill?.Name) == JlptStudySkill.Reading
-                            ? item.Question.Passage?.Instructions : null,
-                        PassageImageUrl = JlptSkillAssessmentPolicy.Classify(item.Section.LanguageSkill?.Name) == JlptStudySkill.Reading
-                            ? item.Question.Passage?.ImageUrl : null,
-                        CorrectOptionId = item.CorrectOptionId,
-                        OrderingTokens = item.OrderingTokens,
-                        OrderingAnswerKey = item.OrderingAnswerKey,
-                        SelectedOptionId = null,
-                        IsCorrect = false,
-                        Options = item.ValidOptions.Select(opt => new PlacementSnapshotOptionItem
-                        {
-                            OptionId = opt.Id,
-                            Content = opt.OptionText,
-                            ImageUrl = opt.ImageUrl,
-                            Order = opt.SortOrder,
-                            IsCorrect = opt.IsCorrect,
-                        }).ToList(),
-                    }).ToList(),
-                };
+                var built = await BuildAssessmentSnapshotAsync(
+                    scopeLevelId, scopeCode, isComprehensive, comparisonLevel, certificateFamilyId,
+                    allLevelsRaw, previousQuestionIds, cancellationToken);
+                if (built.Failure is not null) return built.Failure;
+                var snapshotDoc = built.Snapshot!;
+                var selectedQuestionIds = built.QuestionIds;
+                var startedAt = snapshotDoc.StartedAt;
+                var expiresAt = snapshotDoc.ExpiresAt;
 
                 var snapshotJson = JsonSerializer.Serialize(snapshotDoc, SnapshotJsonOptions);
 
@@ -949,10 +684,10 @@ namespace RikiPath.Application.Services
                         await unitOfWork.MockTestAttempts.AddAsync(attempt, transactionCancellationToken);
                         await unitOfWork.SaveChangesAsync(transactionCancellationToken);
 
-                        var answerRows = selectedQuestions.Select(item => new MockTestAnswer
+                        var answerRows = selectedQuestionIds.Select(questionId => new MockTestAnswer
                         {
                             MockTestAttemptId = attempt.Id,
-                            MockQuestionId = item.Question.Id,
+                            MockQuestionId = questionId,
                             SelectedOptionId = null,
                             IsCorrect = false,
                         });
@@ -1002,6 +737,307 @@ namespace RikiPath.Application.Services
             }
         }
 
+        /// <summary>
+        /// Shared question selection for the competency assessment engine (Placement and CourseFinal):
+        /// same per-skill structure, level scope (target + one lower comparison level), audio/passage validity rules,
+        /// and preference for questions the learner has not seen before.
+        /// </summary>
+        private async Task<(PlacementAttemptSnapshotDocument? Snapshot, List<int> QuestionIds, ApiResponse<PlacementAttemptSnapshotResponse>? Failure)>
+            BuildAssessmentSnapshotAsync(
+                int? scopeLevelId,
+                string? scopeCode,
+                bool isComprehensive,
+                string? comparisonLevel,
+                int? certificateFamilyId,
+                List<CertificateLevel> allLevelsRaw,
+                HashSet<int> previousQuestionIds,
+                CancellationToken cancellationToken)
+        {
+            var tests = await LoadPlacementTestBankAsync(cancellationToken);
+            var approvedTestIds = (await ContentAuthoring.MockContentReviewState.ApprovedExamIds(unitOfWork)
+                .ToListAsync(cancellationToken)).ToHashSet();
+            var allLevels = allLevelsRaw
+                .Where(l => !certificateFamilyId.HasValue || l.CertificateTypeId == certificateFamilyId.Value)
+                .ToList();
+
+            var supportedCatalogLevels = allLevels
+                .Select(l => (LevelId: l.Id, LevelCode: NormalizeLevelCode(l.Code), Rank: GetLevelRank(l.Code)))
+                .Where(l => JlptCurriculum.Rank(l.LevelCode) > 0)
+                .GroupBy(l => l.LevelCode)
+                .Select(g => g.OrderBy(x => x.LevelId).First())
+                .OrderBy(l => l.Rank)
+                .ToDictionary(l => l.LevelCode);
+
+            var levelById = allLevels
+                .Select(l => (LevelId: l.Id, LevelCode: NormalizeLevelCode(l.Code), Rank: GetLevelRank(l.Code)))
+                .Where(l => JlptCurriculum.Rank(l.LevelCode) > 0)
+                .ToDictionary(l => l.LevelId);
+            var comparisonLevelId = comparisonLevel is not null && supportedCatalogLevels.TryGetValue(comparisonLevel, out var lowerLevel)
+                ? (int?)lowerLevel.LevelId : null;
+
+            var eligibleCandidates = new List<(
+                MockTest Test,
+                MockTestSection Section,
+                MockQuestion Question,
+                List<MockQuestionOption> ValidOptions,
+                int? CorrectOptionId,
+                string[]? OrderingTokens,
+                string[]? OrderingAnswerKey,
+                int LevelId,
+                string LevelCode,
+                int LevelRank)>();
+
+            var seenQuestionIds = new HashSet<int>();
+
+            foreach (var test in (tests ?? []).Where(t => t is not null && !t.IsDeleted && t.Id > 0 && t.CertificateLevelId > 0
+                && t.ExamKind == ExamKind.Placement
+                && !t.IsArchivedVersion
+                && (!t.IsManagedWorkflow || approvedTestIds.Contains(t.Id))).OrderBy(t => t.Id))
+            {
+                if (test.CertificateLevel is { IsDeleted: true })
+                {
+                    continue;
+                }
+
+                string? resolvedCode = null;
+                int resolvedLevelId = test.CertificateLevelId;
+
+                if (test.CertificateLevel is { IsDeleted: false, Id: > 0 } navLevel &&
+                    !string.IsNullOrWhiteSpace(navLevel.Code))
+                {
+                    resolvedCode = NormalizeLevelCode(navLevel.Code);
+                    resolvedLevelId = navLevel.Id;
+                }
+                else if (levelById.TryGetValue(test.CertificateLevelId, out var catLevel))
+                {
+                    resolvedCode = catLevel.LevelCode;
+                    resolvedLevelId = catLevel.LevelId;
+                }
+
+                if (resolvedCode is null || JlptCurriculum.Rank(resolvedCode) == 0 || resolvedLevelId <= 0 ||
+                    (scopeLevelId.HasValue && resolvedLevelId != scopeLevelId.Value && resolvedLevelId != comparisonLevelId))
+                {
+                    continue;
+                }
+
+                var levelRank = GetLevelRank(resolvedCode);
+                if (!supportedCatalogLevels.ContainsKey(resolvedCode))
+                {
+                    supportedCatalogLevels[resolvedCode] = (resolvedLevelId, resolvedCode, levelRank);
+                }
+
+                var orderedSections = (test.Sections ?? [])
+                    .Where(s => s is not null && !s.IsDeleted && s.Id > 0)
+                    .OrderBy(s => s.SortOrder)
+                    .ThenBy(s => s.Id);
+
+                foreach (var section in orderedSections)
+                {
+                    var skill = JlptSkillAssessmentPolicy.Classify(section.LanguageSkill?.Name);
+                    if (skill is null) continue;
+                    var orderedQuestions = (section.Questions ?? [])
+                        .Where(q => q is not null && !q.IsDeleted && q.Id > 0)
+                        .OrderBy(q => q.SortOrder)
+                        .ThenBy(q => q.Id);
+
+                    foreach (var question in orderedQuestions)
+                    {
+                        if (!HasUsablePrompt(question) || !seenQuestionIds.Add(question.Id))
+                        {
+                            continue;
+                        }
+                        if (skill == JlptStudySkill.Listening &&
+                            string.IsNullOrWhiteSpace(ResolveQuestionAudioUrl(question)))
+                            continue;
+                        if (skill == JlptStudySkill.Reading &&
+                            (question.PassageId is not > 0 || question.Passage is null || question.Passage.IsDeleted ||
+                             string.IsNullOrWhiteSpace(question.Passage.PassageText)))
+                            continue;
+
+                        if (SentenceOrdering.IsType(question.QuestionType))
+                        {
+                            if (JlptSkillAssessmentPolicy.Classify(section.LanguageSkill?.Name) == JlptStudySkill.Grammar &&
+                                SentenceOrdering.TryRead(question.InteractionDataJson, question.AnswerKeyJson, out var tokens, out var answerKey))
+                            {
+                                eligibleCandidates.Add((test, section, question, [], null, tokens, answerKey,
+                                    resolvedLevelId, resolvedCode, levelRank));
+                            }
+                            continue;
+                        }
+
+                        var validOptions = (question.Options ?? [])
+                            .Where(o => o is not null &&
+                                        !o.IsDeleted &&
+                                        o.Id > 0 &&
+                                        (!string.IsNullOrWhiteSpace(o.OptionText) || !string.IsNullOrWhiteSpace(o.ImageUrl)))
+                            .OrderBy(o => o.SortOrder)
+                            .ThenBy(o => o.Id)
+                            .ToList();
+
+                        if (validOptions.Count < 2)
+                        {
+                            continue;
+                        }
+
+                        if (validOptions.Select(o => o.Id).Distinct().Count() != validOptions.Count)
+                        {
+                            continue;
+                        }
+
+                        var correctOptions = validOptions.Where(o => o.IsCorrect).ToList();
+                        if (correctOptions.Count != 1)
+                        {
+                            continue;
+                        }
+
+                        eligibleCandidates.Add((
+                            Test: test,
+                            Section: section,
+                            Question: question,
+                            ValidOptions: validOptions,
+                            CorrectOptionId: correctOptions[0].Id,
+                            OrderingTokens: null,
+                            OrderingAnswerKey: null,
+                            LevelId: resolvedLevelId,
+                            LevelCode: resolvedCode,
+                            LevelRank: levelRank));
+                    }
+                }
+            }
+
+            if (scopeCode is null)
+                return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
+                    "Vui lòng đặt mục tiêu JLPT trước khi làm bài đánh giá năng lực.",
+                    HttpStatusCode.BadRequest, errorCode: "LEARNING_GOAL_REQUIRED"));
+
+            // Chia đều câu giữa cấp mục tiêu và cấp liền dưới để vẫn so sánh năng lực;
+            // N5 không có cấp so sánh nên dùng toàn bộ câu ở N5.
+            var selectionLevels = comparisonLevel is null
+                ? new[] { scopeCode }
+                : new[] { comparisonLevel, scopeCode };
+            var selectedQuestions = eligibleCandidates.GetRange(0, 0);
+            var selectedReadingPassageIds = new HashSet<int>();
+            foreach (var skill in Enum.GetValues<JlptStudySkill>())
+            {
+                foreach (var levelCode in selectionLevels)
+                {
+                    var candidates = eligibleCandidates.Where(candidate =>
+                        candidate.LevelCode == levelCode &&
+                        JlptSkillAssessmentPolicy.Classify(candidate.Section.LanguageSkill?.Name) == skill).ToList();
+
+                    if (skill == JlptStudySkill.Reading)
+                    {
+                        var passageCount = selectionLevels.Length == 1 ? PlacementReadingPassages : 1;
+                        var passages = candidates
+                            .GroupBy(candidate => candidate.Question.PassageId!.Value)
+                            .Where(group => !selectedReadingPassageIds.Contains(group.Key) &&
+                                            group.Count() >= PlacementReadingQuestionsPerPassage)
+                            .ToList();
+                        SecureShuffle(passages);
+                        passages = passages
+                            .OrderBy(group => group.Count(candidate => previousQuestionIds.Contains(candidate.Question.Id)))
+                            .Take(passageCount)
+                            .ToList();
+                        if (passages.Count != passageCount)
+                            return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
+                                $"Ngân hàng Placement {levelCode} cần {passageCount} đoạn đọc khác nhau, mỗi đoạn có ít nhất {PlacementReadingQuestionsPerPassage} câu hợp lệ.",
+                                HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false));
+
+                        foreach (var passage in passages)
+                        {
+                            selectedReadingPassageIds.Add(passage.Key);
+                            var passageQuestions = passage.ToList();
+                            SecureShuffle(passageQuestions);
+                            selectedQuestions.AddRange(passageQuestions
+                                .OrderBy(candidate => previousQuestionIds.Contains(candidate.Question.Id))
+                                .Take(PlacementReadingQuestionsPerPassage));
+                        }
+                        continue;
+                    }
+
+                    var required = (skill switch
+                    {
+                        JlptStudySkill.Vocabulary => PlacementVocabularyQuestions,
+                        JlptStudySkill.Grammar => PlacementGrammarQuestions,
+                        _ => PlacementListeningQuestions,
+                    }) / selectionLevels.Length;
+                    if (candidates.Count < required)
+                        return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
+                            $"Ngân hàng Placement {levelCode} cần ít nhất {required} câu {JlptSkillAssessmentPolicy.Label(skill)} hợp lệ; hiện có {candidates.Count}.",
+                            HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false));
+
+                    SecureShuffle(candidates);
+                    selectedQuestions.AddRange(candidates
+                        .OrderBy(candidate => previousQuestionIds.Contains(candidate.Question.Id))
+                        .Take(required));
+                }
+            }
+
+            var timeLimitMinutes = PlacementTimeLimitMinutes;
+
+            var startedAt = EnsureUtc(UtcNowProvider());
+            var expiresAt = EnsureUtc(startedAt.AddMinutes(timeLimitMinutes));
+
+            var snapshotDoc = new PlacementAttemptSnapshotDocument
+            {
+                SchemaVersion = 2,
+                AssessmentTargetLevelId = scopeLevelId,
+                IsComprehensiveAssessment = isComprehensive || !scopeLevelId.HasValue,
+                IsShortenedAssessment = false,
+                TimeLimitMinutes = timeLimitMinutes,
+                StartedAt = startedAt,
+                ExpiresAt = expiresAt,
+                CatalogLevels = supportedCatalogLevels.Values
+                    .Where(level => !scopeLevelId.HasValue || selectedQuestions.Any(question => question.LevelId == level.LevelId))
+                    .OrderBy(l => l.Rank)
+                    .Select(l => new PlacementSnapshotLevelCatalogItem
+                    {
+                        JlptLevelId = l.LevelId,
+                        JlptLevelName = l.LevelCode,
+                        Rank = l.Rank,
+                    })
+                    .ToList(),
+                Questions = selectedQuestions.Select((item, index) => new PlacementSnapshotQuestionItem
+                {
+                    QuestionId = item.Question.Id,
+                    MockTestId = item.Test.Id,
+                    MockTestSectionId = item.Section.Id,
+                    SectionTitle = item.Section.Title ?? string.Empty,
+                    SectionOrder = item.Section.SortOrder,
+                    LanguageSkillName = item.Section.LanguageSkill?.Name ?? string.Empty,
+                    JlptLevelId = item.LevelId,
+                    JlptLevelName = item.LevelCode,
+                    Order = index + 1,
+                    Content = item.Question.QuestionText ?? string.Empty,
+                    AudioUrl = ResolveQuestionAudioUrl(item.Question),
+                    ImageUrl = item.Question.ImageUrl,
+                    PassageId = item.Question.PassageId,
+                    PassageTitle = item.Question.Passage?.Title,
+                    PassageText = JlptSkillAssessmentPolicy.Classify(item.Section.LanguageSkill?.Name) == JlptStudySkill.Reading
+                        ? item.Question.Passage?.PassageText : null,
+                    PassageInstructions = JlptSkillAssessmentPolicy.Classify(item.Section.LanguageSkill?.Name) == JlptStudySkill.Reading
+                        ? item.Question.Passage?.Instructions : null,
+                    PassageImageUrl = JlptSkillAssessmentPolicy.Classify(item.Section.LanguageSkill?.Name) == JlptStudySkill.Reading
+                        ? item.Question.Passage?.ImageUrl : null,
+                    CorrectOptionId = item.CorrectOptionId,
+                    OrderingTokens = item.OrderingTokens,
+                    OrderingAnswerKey = item.OrderingAnswerKey,
+                    SelectedOptionId = null,
+                    IsCorrect = false,
+                    Options = item.ValidOptions.Select(opt => new PlacementSnapshotOptionItem
+                    {
+                        OptionId = opt.Id,
+                        Content = opt.OptionText,
+                        ImageUrl = opt.ImageUrl,
+                        Order = opt.SortOrder,
+                        IsCorrect = opt.IsCorrect,
+                    }).ToList(),
+                }).ToList(),
+            };
+
+            return (snapshotDoc, selectedQuestions.Select(item => item.Question.Id).ToList(), null);
+        }
+
         public async Task<ApiResponse<PlacementTestResultResponse>> SubmitPlacementTestAsync(
             int attemptId,
             SubmitPlacementTestRequest request,
@@ -1026,7 +1062,7 @@ namespace RikiPath.Application.Services
                             transactionCancellationToken);
 
                         if (attempt is null ||
-                            attempt.AttemptKind != AttemptKind.Placement ||
+                            !IsAssessmentEngineKind(attempt.AttemptKind) ||
                             attempt.UserId != userId)
                         {
                             response = ApiResponse<PlacementTestResultResponse>.NotFound(
@@ -1108,7 +1144,8 @@ namespace RikiPath.Application.Services
                         }
 
                         var expiresAt = EnsureUtc(attempt.ExpiresAt ?? snapshotDoc.ExpiresAt);
-                        var isExpired = serverNow >= expiresAt;
+                        // A class quiz of a completed class is closed from the answers saved before the lock (nothing new accepted).
+                        var isExpired = serverNow >= expiresAt || await IsClassQuizLockedAsync(snapshotDoc, transactionCancellationToken);
 
                         if (request?.Answers is null)
                         {
@@ -1182,94 +1219,18 @@ namespace RikiPath.Application.Services
                                 ApplyPlacementSelection(snapshotQuestionsById[submittedAnswer.QuestionId], submittedAnswer);
                         }
 
-                        foreach (var question in snapshotDoc.Questions)
-                            question.IsCorrect = question.OrderingAnswerKey is { } answerKey
-                                ? question.OrderingResponse is { } sequence && sequence.SequenceEqual(answerKey)
-                                : question.CorrectOptionId.HasValue && question.SelectedOptionId == question.CorrectOptionId;
-
-                        var existingAnswerRows = await LoadAttemptAnswerRowsAsync(
-                            attemptId,
-                            transactionCancellationToken);
-                        if (existingAnswerRows.Count > 0)
-                        {
-                            var answerRowsByQuestionId = existingAnswerRows.ToDictionary(a => a.MockQuestionId);
-                            foreach (var frozenQuestion in snapshotDoc.Questions)
-                            {
-                                if (answerRowsByQuestionId.TryGetValue(frozenQuestion.QuestionId, out var answerRow))
-                                {
-                                    SetPersistedPlacementSelection(answerRow, frozenQuestion);
-                                    answerRow.IsCorrect = frozenQuestion.IsCorrect;
-                                }
-                            }
-                        }
-
-                        var sectionResults = BuildSectionResultsFromSnapshot(attemptId, snapshotDoc.Questions);
-                        var existingSectionResultIds = await unitOfWork.MockTestSectionResults.Query()
-                            .Where(result => !result.IsDeleted && result.MockTestAttemptId == attemptId)
-                            .Select(result => result.Id)
-                            .ToListAsync(transactionCancellationToken);
-                        if (existingSectionResultIds.Count == 0 && sectionResults.Entities.Count > 0)
-                        {
-                            await unitOfWork.MockTestSectionResults.AddRangeAsync(
-                                sectionResults.Entities,
-                                transactionCancellationToken);
-                        }
-
-                        var evaluation = EvaluateLevelsFromSnapshot(
-                            snapshotDoc.Questions,
-                            snapshotDoc.CatalogLevels,
-                            sectionResults.OverallScore);
-
-                        var isTargetAssessment = snapshotDoc.AssessmentTargetLevelId.HasValue &&
-                            !snapshotDoc.ParentAssessmentAttemptId.HasValue && !snapshotDoc.IsComprehensiveAssessment;
-                        var targetLevel = evaluation.LevelBreakdowns
-                            .FirstOrDefault(level => level.JlptLevelId == snapshotDoc.AssessmentTargetLevelId);
-                        var canonicalResult = new PlacementTestResultResponse
-                        {
-                            AttemptId = attempt.Id,
-                            AttemptType = AttemptTypePlacement,
-                            Status = StatusCompleted,
-                            StartedAt = EnsureUtc(attempt.StartedAt),
-                            DurationSeconds = Math.Max(0, (int)(
-                                (isExpired ? expiresAt : serverNow) - EnsureUtc(attempt.StartedAt)).TotalSeconds),
-                            SubmittedAt = serverNow,
-                            AssessmentTargetLevelId = snapshotDoc.AssessmentTargetLevelId,
-                            IsComprehensiveAssessment = snapshotDoc.IsComprehensiveAssessment,
-                            IsShortenedAssessment = snapshotDoc.IsShortenedAssessment,
-                            ParentAssessmentAttemptId = snapshotDoc.ParentAssessmentAttemptId,
-                            TotalScore = sectionResults.OverallScore,
-                            CorrectCount = snapshotDoc.Questions.Count(q => q.IsCorrect),
-                            NotStudiedCount = snapshotDoc.Questions.Count(q => q.SelectedOptionId == NotStudiedOptionId),
-                            TotalQuestions = snapshotDoc.Questions.Count,
-                            AssessedJlptLevelId = evaluation.AssessedLevelId,
-                            AssessedJlptLevelName = evaluation.AssessedLevelName,
-                            RecommendedTargetJlptLevelId = targetLevel?.JlptLevelId ?? evaluation.RecommendedTargetLevelId,
-                            RecommendedTargetJlptLevelName = targetLevel?.JlptLevelName ?? evaluation.RecommendedTargetLevelName,
-                            WrongQuestionIds = snapshotDoc.Questions
-                                .Where(q => !q.IsCorrect)
-                                .Select(q => q.QuestionId)
-                                .OrderBy(id => id)
-                                .ToList(),
-                            LevelBreakdowns = evaluation.LevelBreakdowns,
-                            Sections = sectionResults.Responses,
-                        };
-
-                        snapshotDoc.CompletedResult = canonicalResult;
-                        if (recoverEarlyClosure)
-                        {
-                            attempt.IsDeleted = false;
-                        }
-                        attempt.SubmittedAt = serverNow;
-                        attempt.IsCompleted = true;
-                        attempt.TotalScore = sectionResults.OverallScore;
-                        attempt.QuestionSnapshotJson = JsonSerializer.Serialize(snapshotDoc, SnapshotJsonOptions);
-                        unitOfWork.MockTestAttempts.Update(attempt);
+                        var graded = await GradeAndCompleteAttemptAsync(
+                            attempt, snapshotDoc, serverNow, expiresAt, isExpired, recoverEarlyClosure, transactionCancellationToken);
+                        var canonicalResult = graded.Result;
+                        var evaluation = (AssessedLevelId: graded.AssessedLevelId, Unused: 0);
+                        var isCourseFinal = attempt.AttemptKind == AttemptKind.CourseAssessment;
 
                         // Assessment updates estimated proficiency level (AssessedCertificateLevelId) and PlacementDecision
                         // strictly without mutating TargetCertificateLevelId or StartingCertificateLevelId.
                         var learner = await unitOfWork.UserAccounts.GetByIdForUpdateAsync(
                             userId, transactionCancellationToken);
-                        if (learner is not null && !snapshotDoc.ParentAssessmentAttemptId.HasValue)
+                        // An end-of-course assessment is a class milestone: it never changes the learner's global level or Placement decision.
+                        if (learner is not null && !isCourseFinal && !snapshotDoc.ParentAssessmentAttemptId.HasValue)
                         {
                             if (evaluation.AssessedLevelId > 0)
                                 learner.AssessedCertificateLevelId = evaluation.AssessedLevelId;
@@ -1304,7 +1265,7 @@ namespace RikiPath.Application.Services
                     var latestAttempt = await LoadPlacementAttemptByIdAsync(attemptId, cancellationToken);
                     if (latestAttempt is not null &&
                         !latestAttempt.IsDeleted &&
-                        latestAttempt.AttemptKind == AttemptKind.Placement &&
+                        IsAssessmentEngineKind(latestAttempt.AttemptKind) &&
                         latestAttempt.UserId == userId &&
                         latestAttempt.IsCompleted)
                     {
@@ -1349,6 +1310,107 @@ namespace RikiPath.Application.Services
             }
         }
 
+        /// <summary>
+        /// Engine scoring core shared by learner submission and server-side finalisation of expired attempts:
+        /// marks every frozen question, persists answer/section rows and the canonical result on the attempt.
+        /// Class quiz attempts also complete their assignment. The caller saves the unit of work.
+        /// </summary>
+        private async Task<(PlacementTestResultResponse Result, int AssessedLevelId)> GradeAndCompleteAttemptAsync(
+            MockTestAttempt attempt,
+            PlacementAttemptSnapshotDocument snapshotDoc,
+            DateTime serverNow,
+            DateTime expiresAt,
+            bool isExpired,
+            bool recoverEarlyClosure,
+            CancellationToken cancellationToken)
+        {
+            foreach (var question in snapshotDoc.Questions)
+                question.IsCorrect = question.OrderingAnswerKey is { } answerKey
+                    ? question.OrderingResponse is { } sequence && sequence.SequenceEqual(answerKey)
+                    : question.CorrectOptionId.HasValue && question.SelectedOptionId == question.CorrectOptionId;
+
+            var existingAnswerRows = await LoadAttemptAnswerRowsAsync(
+                attempt.Id,
+                cancellationToken);
+            if (existingAnswerRows.Count > 0)
+            {
+                var answerRowsByQuestionId = existingAnswerRows.ToDictionary(a => a.MockQuestionId);
+                foreach (var frozenQuestion in snapshotDoc.Questions)
+                {
+                    if (answerRowsByQuestionId.TryGetValue(frozenQuestion.QuestionId, out var answerRow))
+                    {
+                        SetPersistedPlacementSelection(answerRow, frozenQuestion);
+                        answerRow.IsCorrect = frozenQuestion.IsCorrect;
+                    }
+                }
+            }
+
+            var sectionResults = BuildSectionResultsFromSnapshot(attempt.Id, snapshotDoc.Questions);
+            var existingSectionResults = await unitOfWork.MockTestSectionResults.GetByAttemptIdAsync(
+                attempt.Id,
+                cancellationToken);
+            if (existingSectionResults.Count == 0 && sectionResults.Entities.Count > 0)
+            {
+                await unitOfWork.MockTestSectionResults.AddRangeAsync(
+                    sectionResults.Entities,
+                    cancellationToken);
+            }
+
+            var evaluation = EvaluateLevelsFromSnapshot(
+                snapshotDoc.Questions,
+                snapshotDoc.CatalogLevels,
+                sectionResults.OverallScore);
+
+            var isTargetAssessment = snapshotDoc.AssessmentTargetLevelId.HasValue &&
+                !snapshotDoc.ParentAssessmentAttemptId.HasValue && !snapshotDoc.IsComprehensiveAssessment;
+            var targetLevel = evaluation.LevelBreakdowns
+                .FirstOrDefault(level => level.JlptLevelId == snapshotDoc.AssessmentTargetLevelId);
+            var isCourseFinal = attempt.AttemptKind == AttemptKind.CourseAssessment;
+            var canonicalResult = new PlacementTestResultResponse
+            {
+                AttemptId = attempt.Id,
+                AttemptType = isCourseFinal ? AttemptTypeCourseFinal : AttemptTypePlacement,
+                Status = StatusCompleted,
+                StartedAt = EnsureUtc(attempt.StartedAt),
+                DurationSeconds = Math.Max(0, (int)(
+                    (isExpired ? expiresAt : serverNow) - EnsureUtc(attempt.StartedAt)).TotalSeconds),
+                SubmittedAt = serverNow,
+                AssessmentTargetLevelId = snapshotDoc.AssessmentTargetLevelId,
+                IsComprehensiveAssessment = snapshotDoc.IsComprehensiveAssessment,
+                IsShortenedAssessment = snapshotDoc.IsShortenedAssessment,
+                ParentAssessmentAttemptId = snapshotDoc.ParentAssessmentAttemptId,
+                TotalScore = sectionResults.OverallScore,
+                CorrectCount = snapshotDoc.Questions.Count(q => q.IsCorrect),
+                NotStudiedCount = snapshotDoc.Questions.Count(q => q.SelectedOptionId == NotStudiedOptionId),
+                TotalQuestions = snapshotDoc.Questions.Count,
+                AssessedJlptLevelId = evaluation.AssessedLevelId,
+                AssessedJlptLevelName = evaluation.AssessedLevelName,
+                RecommendedTargetJlptLevelId = targetLevel?.JlptLevelId ?? evaluation.RecommendedTargetLevelId,
+                RecommendedTargetJlptLevelName = targetLevel?.JlptLevelName ?? evaluation.RecommendedTargetLevelName,
+                WrongQuestionIds = snapshotDoc.Questions
+                    .Where(q => !q.IsCorrect)
+                    .Select(q => q.QuestionId)
+                    .OrderBy(id => id)
+                    .ToList(),
+                LevelBreakdowns = evaluation.LevelBreakdowns,
+                Sections = sectionResults.Responses,
+            };
+            ApplyEvaluationCounts(canonicalResult, snapshotDoc.Questions);
+
+            snapshotDoc.CompletedResult = canonicalResult;
+            if (recoverEarlyClosure)
+            {
+                attempt.IsDeleted = false;
+            }
+            attempt.SubmittedAt = serverNow;
+            attempt.IsCompleted = true;
+            attempt.TotalScore = sectionResults.OverallScore;
+            attempt.QuestionSnapshotJson = JsonSerializer.Serialize(snapshotDoc, SnapshotJsonOptions);
+            unitOfWork.MockTestAttempts.Update(attempt);
+            await CompleteClassQuizAssignmentAsync(attempt, snapshotDoc, serverNow, cancellationToken);
+            return (canonicalResult, evaluation.AssessedLevelId);
+        }
+
         public async Task<ApiResponse<PlacementTestResultResponse>> GetPlacementTestResultAsync(
             int attemptId,
             CancellationToken cancellationToken = default)
@@ -1359,7 +1421,7 @@ namespace RikiPath.Application.Services
                 var attempt = await LoadPlacementAttemptByIdAsync(attemptId, cancellationToken);
                 if (attempt is null ||
                     attempt.IsDeleted ||
-                    attempt.AttemptKind != AttemptKind.Placement ||
+                    !IsAssessmentEngineKind(attempt.AttemptKind) ||
                     attempt.UserId != userId)
                 {
                     return ApiResponse<PlacementTestResultResponse>.NotFound(
@@ -1697,7 +1759,7 @@ namespace RikiPath.Application.Services
         {
             var attempt = await unitOfWork.MockTestAttempts.GetPlacementByIdAsync(attemptId, cancellationToken);
             attempt ??= await unitOfWork.MockTestAttempts.GetByIdAsync(attemptId, cancellationToken);
-            if (attempt is null || attempt.IsDeleted || attempt.AttemptKind != AttemptKind.Placement)
+            if (attempt is null || attempt.IsDeleted || !IsAssessmentEngineKind(attempt.AttemptKind))
             {
                 return null;
             }
@@ -1722,7 +1784,7 @@ namespace RikiPath.Application.Services
             }
 
             attempt ??= await unitOfWork.MockTestAttempts.GetByIdAsync(attemptId, cancellationToken);
-            if (attempt is null || attempt.AttemptKind != AttemptKind.Placement)
+            if (attempt is null || !IsAssessmentEngineKind(attempt.AttemptKind))
             {
                 return null;
             }
@@ -1776,6 +1838,35 @@ namespace RikiPath.Application.Services
                 .ThenByDescending(item => item.Attempt!.Id)
                 .FirstOrDefault();
 
+        /// <summary>
+        /// Fills the graded-question scope used by every analysis view: a listening section without audio evidence
+        /// (the same rule the skill breakdown uses) is "chưa đánh giá" and leaves the denominator. Stored scores are untouched.
+        /// Blank = no answer or the "chưa học" option.
+        /// </summary>
+        internal static void ApplyEvaluationCounts(PlacementTestResultResponse result, IReadOnlyCollection<PlacementSnapshotQuestionItem>? questions)
+        {
+            var unevaluated = (result.Sections ?? [])
+                .Where(s => JlptSkillAssessmentPolicy.Classify(s.LanguageSkillName) == JlptStudySkill.Listening && s.HasAudioEvidence == false)
+                .Select(s => (s.MockTestSectionId, s.JlptLevelId))
+                .ToHashSet();
+            if (questions is { Count: > 0 })
+            {
+                var evaluated = questions.Where(q => !unevaluated.Contains((q.MockTestSectionId, q.JlptLevelId))).ToList();
+                result.EvaluatedQuestionCount = evaluated.Count;
+                result.EvaluatedCorrectCount = evaluated.Count(q => q.IsCorrect);
+                result.EvaluatedBlankCount = evaluated.Count(q => q.SelectedOptionId is null || q.SelectedOptionId == NotStudiedOptionId);
+                result.UnevaluatedQuestionCount = questions.Count - evaluated.Count;
+            }
+            else if (result.Sections is { Count: > 0 } sections)
+            {
+                var evaluated = sections.Where(s => !unevaluated.Contains((s.MockTestSectionId, s.JlptLevelId))).ToList();
+                result.EvaluatedQuestionCount = evaluated.Sum(s => s.TotalCount);
+                result.EvaluatedCorrectCount = evaluated.Sum(s => s.CorrectCount);
+                result.EvaluatedBlankCount = null;
+                result.UnevaluatedQuestionCount = Math.Max(0, result.TotalQuestions - result.EvaluatedQuestionCount.Value);
+            }
+        }
+
         internal static PlacementTestResultResponse? TryGetCompletedResultFromSnapshot(string? snapshotJson)
         {
             if (!TryDeserializeSnapshot(snapshotJson, out var snapshotDoc) ||
@@ -1784,6 +1875,7 @@ namespace RikiPath.Application.Services
             {
                 return null;
             }
+            ApplyEvaluationCounts(completedResult, snapshotDoc.Questions);
 
             // Older low results stored no recommendation while waiting for a mini assessment.
             if (completedResult.ScreeningLevelName is { } targetLevel)
@@ -2102,7 +2194,7 @@ namespace RikiPath.Application.Services
                 var targetBreakdown = evaluation.LevelBreakdowns
                     .FirstOrDefault(level => level.JlptLevelId == snapshotDoc.AssessmentTargetLevelId);
 
-                return new PlacementTestResultResponse
+                var tierOne = new PlacementTestResultResponse
                 {
                     AttemptId = attempt.Id,
                     AttemptType = AttemptTypePlacement,
@@ -2132,6 +2224,8 @@ namespace RikiPath.Application.Services
                     IsLegacyRecovered = true,
                     HasCompleteSkillData = sectionResults.Responses.Count > 0,
                 };
+                ApplyEvaluationCounts(tierOne, snapshotDoc.Questions);
+                return tierOne;
             }
 
             // Tier 2: Reconstruct strictly from persisted MockTestSectionResults & MockTestAnswers
@@ -2482,17 +2576,17 @@ namespace RikiPath.Application.Services
             }
         }
 
-        private static bool HasUsablePrompt(MockQuestion question)
+        internal static bool HasUsablePrompt(MockQuestion question)
             => !string.IsNullOrWhiteSpace(question.QuestionText) ||
                !string.IsNullOrWhiteSpace(question.ImageUrl) ||
                !string.IsNullOrWhiteSpace(ResolveQuestionAudioUrl(question));
 
-        private static string? ResolveQuestionAudioUrl(MockQuestion question)
+        internal static string? ResolveQuestionAudioUrl(MockQuestion question)
             => !string.IsNullOrWhiteSpace(question.AudioUrl)
                 ? question.AudioUrl
                 : question.Passage?.AudioUrl;
 
-        private static void SecureShuffle<T>(IList<T> items)
+        internal static void SecureShuffle<T>(IList<T> items)
         {
             for (var index = items.Count - 1; index > 0; index--)
             {
@@ -2510,6 +2604,14 @@ namespace RikiPath.Application.Services
         private async Task PopulatePlacementResultDetailsAsync(
             PlacementTestResultResponse result, int userId, string? snapshotJson, CancellationToken cancellationToken)
         {
+            // Class quiz: per-question correctness stays hidden here; the quiz result API applies the release policy.
+            if (TryDeserializeSnapshot(snapshotJson, out var quizSnapshot)
+                && string.Equals(quizSnapshot.Purpose, ClassQuizPurpose, StringComparison.Ordinal))
+            {
+                result.AttemptType = ClassQuizPurpose;
+                result.WrongQuestionIds = [];
+                return;
+            }
             var goal = await unitOfWork.UserAccounts.GetWithLearningGoalAsync(userId, cancellationToken);
             var targetCode = goal?.TargetCertificateLevel?.Code;
             if (string.IsNullOrWhiteSpace(targetCode) && goal?.TargetCertificateLevelId is int goalLevelId)
@@ -2721,6 +2823,34 @@ namespace RikiPath.Application.Services
                 .ToList();
         }
 
+        /// <summary>
+        /// Completed attempts in the same quota scope as <see cref="GetAttemptAllowanceAsync"/> (same snapshot rules), numbered by
+        /// start order so "Lần 1/Lần 2" never changes after refresh or a later attempt. Read-only; scores are the stored ones.
+        /// </summary>
+        private async Task<List<PlacementScopeAttemptResponse>> GetScopeCompletedAttemptsAsync(int userId, int? scopeLevelId,
+            CancellationToken cancellationToken)
+        {
+            var attempts = await unitOfWork.MockTestAttempts.Query().AsNoTracking()
+                .Where(attempt => attempt.UserId == userId && attempt.AttemptKind == AttemptKind.Placement)
+                .OrderBy(attempt => attempt.Id)
+                .Select(attempt => new { attempt.Id, attempt.IsDeleted, attempt.IsCompleted, attempt.SubmittedAt, attempt.TotalScore, attempt.QuestionSnapshotJson })
+                .ToListAsync(cancellationToken);
+            var result = new List<PlacementScopeAttemptResponse>();
+            var number = 0;
+            foreach (var attempt in attempts)
+            {
+                if (!TryDeserializeSnapshot(attempt.QuestionSnapshotJson, out var snapshot) ||
+                    snapshot.ParentAssessmentAttemptId.HasValue ||
+                    !HasValidSnapshotQuestions(snapshot.Questions) ||
+                    snapshot.AssessmentTargetLevelId != scopeLevelId) continue;
+                number++;
+                if (attempt.IsCompleted && !attempt.IsDeleted)
+                    result.Add(new PlacementScopeAttemptResponse(attempt.Id, number,
+                        attempt.SubmittedAt is { } sub ? EnsureUtc(sub) : null, attempt.TotalScore));
+            }
+            return result;
+        }
+
         private async Task<PlacementAttemptAllowance> GetAttemptAllowanceAsync(int userId, int? scopeLevelId,
             DateTime now, CancellationToken cancellationToken)
         {
@@ -2863,6 +2993,15 @@ namespace RikiPath.Application.Services
             public List<PlacementSnapshotLevelCatalogItem> CatalogLevels { get; set; } = [];
             public List<PlacementSnapshotQuestionItem> Questions { get; set; } = [];
             public PlacementTestResultResponse? CompletedResult { get; set; }
+            /// <summary>"CourseFinal" for an end-of-course assessment; null for the learner's own Placement.</summary>
+            public string? Purpose { get; set; }
+            /// <summary>Class (StudyCohort) the end-of-course attempt belongs to.</summary>
+            public int? CohortId { get; set; }
+            /// <summary>Learner enrollment (StudyCourse) the end-of-course attempt belongs to.</summary>
+            public int? EnrollmentId { get; set; }
+            /// <summary>In-class quiz (Purpose "ClassQuiz") and the learner assignment this attempt belongs to.</summary>
+            public int? QuizId { get; set; }
+            public int? QuizAssignmentId { get; set; }
         }
 
         internal sealed class PlacementSnapshotLevelCatalogItem
@@ -2892,6 +3031,10 @@ namespace RikiPath.Application.Services
             public string? PassageInstructions { get; set; }
             public string? PassageImageUrl { get; set; }
             public int? CorrectOptionId { get; set; }
+            /// <summary>Answer explanation (class quiz review only; never sent while the attempt is running).</summary>
+            public string? Explanation { get; set; }
+            /// <summary>Optional topic/difficulty labels copied from the bank (class quiz only).</summary>
+            public string? Topic { get; set; }
             public string[]? OrderingTokens { get; set; }
             public string[]? OrderingAnswerKey { get; set; }
             public string[]? OrderingResponse { get; set; }

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using RikiPath.WebApi.Infrastructure;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using System.Text.Json;
 using RikiPath.Application.IServices;
@@ -27,12 +28,14 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
         return Ok(ApiResponse<object>.Success(await homework.GetAssignmentsAsync(learnerId, ct, cohortId)));
     }
 
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/scan"), Authorize(Roles = "Learner"), RequestSizeLimit(11000000)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> SubmitScan(int assignmentId, IFormFile? file, [FromForm] string? textContent, CancellationToken ct)
         => Send(await homework.SubmitScanAsync(assignmentId, file, ct, textContent));
 
     // Alias Task 02: form "scan" + "textContent".
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/submit-scan"), Authorize(Roles = "Learner"), RequestSizeLimit(11000000)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> SubmitScanLegacy(int assignmentId, [FromForm] string? textContent, IFormFile? scan,
@@ -40,6 +43,7 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
         => Send(await homework.SubmitWithScanAsync(assignmentId, textContent, scan, ct));
 
     // Multi-file submission (ảnh/PDF, tối đa 5 tệp × 10 MB). keepFileKeys = files from the previous version to keep.
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/submit-files"), Authorize(Roles = "Learner"), RequestSizeLimit(105_000_000)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> SubmitFiles(int assignmentId, [FromForm] List<IFormFile>? files,
@@ -56,12 +60,14 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
     }
 
     // Mentor attachments (đề bài = Prompt, đáp án nội bộ = AnswerKey) applied to every recipient of the giao bài.
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/attachments"), Authorize(Roles = "Mentor"), RequestSizeLimit(105_000_000)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> AddAttachments(int assignmentId, [FromForm] List<IFormFile>? files,
         [FromForm] string? kind, CancellationToken ct)
         => Send(await homework.AddAttachmentsAsync(assignmentId, files, kind, ct));
 
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpDelete("{assignmentId:int}/attachments/{fileKey:guid}"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> RemoveAttachment(int assignmentId, Guid fileKey, CancellationToken ct)
         => Send(await homework.RemoveAttachmentAsync(assignmentId, fileKey, ct));
@@ -101,6 +107,7 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
     public async Task<IActionResult> BatchDraft(HomeworkAiBatchDraftRequest request, CancellationToken ct)
         => Send(await homework.CreateDraftsAsync(request, ct));
 
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/audio"), Authorize(Roles = "Learner"), RequestSizeLimit(5500000)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> SubmitAudio(int assignmentId, IFormFile? file, CancellationToken ct)
@@ -115,11 +122,13 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
         return audio is null ? NotFound() : File(audio.Content, audio.ContentType);
     }
 
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPut("{assignmentId:int}/grade"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> Grade(int assignmentId, PublishHomeworkGradeRequest request, CancellationToken ct)
         => Send(await homework.PublishGradeAsync(assignmentId, request, ct));
 
     // Alias Task 02: GradeHomeworkAssignmentRequest (Passed/Score/Feedback/PublishAiDraft) → PublishGradeAsync.
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/grade"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> GradeAndPublish(int assignmentId, GradeHomeworkAssignmentRequest request, CancellationToken ct)
         => Send(await homework.GradeAndPublishAsync(assignmentId, request, ct));
@@ -140,12 +149,14 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
     public async Task<IActionResult> Create(CreateHomeworkRequest request, CancellationToken ct)
         => Send(await homework.CreateAsync(request, ct));
 
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
     [HttpPost("cohorts/{cohortId:int}")]
     [Authorize(Roles = "Mentor")]
     public async Task<IActionResult> CreateForCohort(int cohortId, CreateHomeworkRequest request, CancellationToken ct)
         => Send(await homework.CreateCohortAssignmentsAsync(cohortId, request, ct));
 
     // Giao bài: content + deadline + recipients + đề bài files + private đáp án (text and/or files) in one request.
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
     [HttpPost("cohorts/{cohortId:int}/with-files"), Authorize(Roles = "Mentor"), RequestSizeLimit(210_000_000), RequestFormLimits(MultipartBodyLengthLimit = 210_000_000)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> CreateForCohortWithFiles(int cohortId,
@@ -215,17 +226,20 @@ public sealed class HomeworkController(HomeworkService homework, IPracticeQuizSe
     public async Task<IActionResult> Lesson(int assignmentId, int lessonId, CancellationToken ct)
         => Send(await homework.GetAssignedLessonAsync(assignmentId, lessonId, ct));
 
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/exercises/{exerciseId:int}/start")]
     [Authorize(Roles = "Learner")]
     public async Task<IActionResult> StartExercise(int assignmentId, int exerciseId, CancellationToken ct)
         => Send(await practice.StartHomeworkAttemptAsync(assignmentId, exerciseId, ct));
 
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/exercise-attempts/{attemptId:int}/submit")]
     [Authorize(Roles = "Learner")]
     public async Task<IActionResult> SubmitExercise(int assignmentId, int attemptId, SubmitPracticeExerciseAttemptRequest request,
         CancellationToken ct)
         => Send(await practice.SubmitHomeworkAttemptAsync(assignmentId, attemptId, request, ct));
 
+    [ClassRecordWrite(ClassRecordSource.HomeworkAssignment, "assignmentId")]
     [HttpPost("{assignmentId:int}/submit")]
     [HttpPut("{assignmentId:int}/submit")]
     [Authorize(Roles = "Learner")]

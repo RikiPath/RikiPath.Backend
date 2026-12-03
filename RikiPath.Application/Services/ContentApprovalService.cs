@@ -457,7 +457,7 @@ namespace RikiPath.Application.Services
                     }
 
                     req.ReviewedByName = reviewerName;
-                    await ApplyReviewAsync(req, request.Approve, request.ReviewNote, token);
+                    await ApplyReviewAsync(req, request.Approve, request.ReviewNote, token, request.RequestChanges, actor.Id);
 
                     if (unitOfWork.AdminAuditLogs is not null)
                     {
@@ -466,7 +466,7 @@ namespace RikiPath.Application.Services
                             ActorUserId = actor.Id,
                             EntityType = "ContentApprovalRequest",
                             EntityId = req.Id,
-                            Action = request.Approve ? "Approved" : "Rejected",
+                            Action = request.Approve ? "Approved" : (request.RequestChanges ? "ChangesRequested" : "Rejected"),
                             AfterJson = JsonSerializer.Serialize(new { req.Id, EntityType = req.EntityType.ToString(), req.RowKey, Status = req.Status.ToString() }),
                             Reason = request.ReviewNote?.Trim(),
                             CreatedAtUtc = DateTime.UtcNow,
@@ -579,7 +579,7 @@ namespace RikiPath.Application.Services
                     if (request.Approve)
                     {
                         lessonRequest.ReviewedByName = reviewerName;
-                        await ApplyReviewAsync(lessonRequest, true, request.ReviewNote, token);
+                        await ApplyReviewAsync(lessonRequest, true, request.ReviewNote, token, false, actor.Id);
                         await unitOfWork.SaveChangesAsync(token);
                     }
                     else
@@ -587,7 +587,7 @@ namespace RikiPath.Application.Services
                         foreach (var item in group)
                         {
                             item.ReviewedByName = reviewerName;
-                            await ApplyReviewAsync(item, false, request.ReviewNote, token);
+                            await ApplyReviewAsync(item, false, request.ReviewNote, token, request.RequestChanges, actor.Id);
                         }
                     }
 
@@ -598,7 +598,7 @@ namespace RikiPath.Application.Services
                             ActorUserId = actor.Id,
                             EntityType = "ContentApprovalLessonGroup",
                             EntityId = lessonRequest.Id,
-                            Action = request.Approve ? "Approved" : "Rejected",
+                            Action = request.Approve ? "Approved" : (request.RequestChanges ? "ChangesRequested" : "Rejected"),
                             AfterJson = JsonSerializer.Serialize(new { LessonRequestId = lessonRequest.Id, Count = group.Count }),
                             Reason = request.ReviewNote?.Trim(),
                             CreatedAtUtc = DateTime.UtcNow,
@@ -606,7 +606,8 @@ namespace RikiPath.Application.Services
                     }
 
                     var completedStatus = request.Approve
-                        ? ContentApprovalStatus.Approved : ContentApprovalStatus.Rejected;
+                        ? ContentApprovalStatus.Approved
+                        : (request.RequestChanges ? ContentApprovalStatus.ChangesRequested : ContentApprovalStatus.Rejected);
                     if (group.Any(item => item.Status != completedStatus))
                         throw new InvalidOperationException("Một số nội dung trong lô chưa được xử lý. Vui lòng tải lại.");
                     result.SuccessCount = group.Count;
@@ -723,7 +724,7 @@ namespace RikiPath.Application.Services
                         }
 
                         approval.ReviewedByName = reviewerName;
-                        await ApplyReviewAsync(approval, item.Approve, item.ReviewNote, token);
+                        await ApplyReviewAsync(approval, item.Approve, item.ReviewNote, token, item.RequestChanges, actor.Id);
                         cascaded = relatedCandidates
                             .Where(row => row.Status == ContentApprovalStatus.Approved)
                             .ToList();
@@ -873,6 +874,7 @@ namespace RikiPath.Application.Services
                     ReviewedByName = request.ReviewedByName,
                     ReviewedAt = request.ReviewedAt,
                     ReviewNote = request.ReviewNote,
+                    ReviewHistory = ReviewHistoryHelper.Parse(request.ReviewHistoryJson),
                     CertificateLevelId = levelId,
                     CertificateLevelCode = levelCode,
                 };
@@ -884,7 +886,7 @@ namespace RikiPath.Application.Services
             foreach (var group in reviewed.Where(request => request.SubmittedByUserId > 0).GroupBy(request => request.SubmittedByUserId))
             {
                 var rejected = group
-                    .Where(request => request.Status == ContentApprovalStatus.Rejected)
+                    .Where(request => request.Status is (ContentApprovalStatus.Rejected or ContentApprovalStatus.ChangesRequested))
                     .Select(request => (request.RowKey, request.ReviewNote ?? "Không có ghi chú"))
                     .ToList();
                 await notifier.NotifyAuthorOnReviewResultAsync(group.Key, group.Count(), rejected, cancellationToken);
@@ -912,13 +914,30 @@ namespace RikiPath.Application.Services
             status == ContentApprovalStatus.PendingReview;
 
         private async Task ApplyReviewAsync(
-            ContentApprovalRequest req, bool approve, string? reviewNote, CancellationToken cancellationToken)
+            ContentApprovalRequest req,
+            bool approve,
+            string? reviewNote,
+            CancellationToken cancellationToken,
+            bool requestChanges = false,
+            int reviewerUserId = 0)
         {
+            var priorStatus = req.Status;
             if (!approve)
             {
-                req.Status = ContentApprovalStatus.Rejected;
+                var nextStatus = requestChanges ? ContentApprovalStatus.ChangesRequested : ContentApprovalStatus.Rejected;
+                var now = DateTime.UtcNow;
+                req.Status = nextStatus;
                 req.ReviewNote = reviewNote;
-                req.ReviewedAt = DateTime.UtcNow;
+                req.ReviewedAt = now;
+                ReviewHistoryHelper.Append(
+                    req,
+                    requestChanges ? "ChangesRequested" : "Rejected",
+                    priorStatus,
+                    nextStatus,
+                    reviewerUserId,
+                    req.ReviewedByName ?? "Admin",
+                    now,
+                    reviewNote);
                 await SyncContentBankAsync(req, cancellationToken);
                 return;
             }
@@ -930,7 +949,7 @@ namespace RikiPath.Application.Services
                     var lesson = ReadLessonPayload(req);
                     if (lesson.TopicId.HasValue || lesson.TopicTitle is not null)
                     {
-                        await ApplyLessonTopicApprovalAsync(req, reviewNote, cancellationToken);
+                        await ApplyLessonTopicApprovalAsync(req, reviewNote, cancellationToken, reviewerUserId);
                         await SyncContentBankAsync(req, cancellationToken);
                         return;
                     }
@@ -956,7 +975,7 @@ namespace RikiPath.Application.Services
                     throw new NotSupportedException($"Chưa hỗ trợ phê duyệt tự động cho loại {req.EntityType}.");
             }
 
-            MarkApproved(req, reviewNote);
+            MarkApproved(req, reviewNote, reviewerUserId);
             await SyncContentBankAsync(req, cancellationToken);
         }
 
@@ -985,11 +1004,22 @@ namespace RikiPath.Application.Services
             entry.LatestBatchId = request.BatchId;
         }
 
-        private static void MarkApproved(ContentApprovalRequest request, string? reviewNote)
+        private static void MarkApproved(ContentApprovalRequest request, string? reviewNote, int reviewerUserId = 0)
         {
+            var priorStatus = request.Status;
+            var now = DateTime.UtcNow;
             request.Status = ContentApprovalStatus.Approved;
             request.ReviewNote = reviewNote;
-            request.ReviewedAt = DateTime.UtcNow;
+            request.ReviewedAt = now;
+            ReviewHistoryHelper.Append(
+                request,
+                "Approved",
+                priorStatus,
+                ContentApprovalStatus.Approved,
+                reviewerUserId,
+                request.ReviewedByName ?? "Admin",
+                now,
+                reviewNote);
         }
 
         #region Helper Methods Thực thi lưu Entity + ContentLevelMapping
@@ -1027,6 +1057,10 @@ namespace RikiPath.Application.Services
                 vocab.ExampleSentence = p.ExampleSentence;
                 vocab.ExampleSentenceMeaning = p.ExampleSentenceMeaning;
                 if (!string.IsNullOrEmpty(p.AudioUrl)) vocab.AudioUrl = p.AudioUrl;
+                vocab.Status = ContentStatus.Published;
+                vocab.UnpublishedAtUtc = null;
+                vocab.UnpublishedReason = null;
+                vocab.Version += 1;
 
                 unitOfWork.Vocabularies.Update(vocab);
             }
@@ -1034,7 +1068,6 @@ namespace RikiPath.Application.Services
             if (!string.IsNullOrWhiteSpace(p.LessonTitle))
                 await LinkVocabularyToLessonAsync(vocab, p.LessonTitle, p.CertificateLevelId, cancellationToken);
 
-            // Gắn Cấp độ vào ContentLevelMappings
             if (p.CertificateLevelId > 0)
             {
                 var existingMapping = await unitOfWork.ContentLevelMappings.FirstOrDefaultAsync(
@@ -1050,6 +1083,11 @@ namespace RikiPath.Application.Services
                 }
             }
 
+            if (req.Action == ImportRowAction.New)
+            {
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                req.TargetEntityId = vocab.Id;
+            }
         }
 
         private async Task ApplyKanjiApprovalAsync(ContentApprovalRequest req, CancellationToken cancellationToken)
@@ -1090,6 +1128,10 @@ namespace RikiPath.Application.Services
                 kanji.StrokeCount = p.StrokeCount;
                 if (p.StrokeOrderImageUrl is not null) kanji.StrokeOrderImageUrl = p.StrokeOrderImageUrl;
                 if (p.AudioUrl is not null) kanji.AudioUrl = p.AudioUrl;
+                kanji.Status = ContentStatus.Published;
+                kanji.UnpublishedAtUtc = null;
+                kanji.UnpublishedReason = null;
+                kanji.Version += 1;
 
                 unitOfWork.Kanjis.Update(kanji);
             }
@@ -1111,6 +1153,12 @@ namespace RikiPath.Application.Services
 
             if (!string.IsNullOrWhiteSpace(p.LessonTitle))
                 await LinkKanjiToLessonAsync(kanji, p.LessonTitle, p.CertificateLevelId, cancellationToken);
+
+            if (req.Action == ImportRowAction.New)
+            {
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                req.TargetEntityId = kanji.Id;
+            }
         }
 
         private async Task<Lesson?> FindLessonAsync(string title, int levelId, CancellationToken cancellationToken) =>
@@ -1161,7 +1209,11 @@ namespace RikiPath.Application.Services
             return _certificateSectionIdsByCode;
         }
 
-        private async Task ApplyLessonTopicApprovalAsync(ContentApprovalRequest request, string? reviewNote, CancellationToken ct)
+        private async Task ApplyLessonTopicApprovalAsync(
+            ContentApprovalRequest request,
+            string? reviewNote,
+            CancellationToken ct,
+            int reviewerUserId = 0)
         {
             // In batch review, earlier items may have staged changes before this separate transaction.
             await unitOfWork.SaveChangesAsync(ct);
@@ -1176,8 +1228,9 @@ namespace RikiPath.Application.Services
 
                 var current = await unitOfWork.ContentApprovalRequests.GetByIdAsync(id, token)
                     ?? throw new InvalidOperationException("Không tìm thấy yêu cầu bài học.");
+                current.ReviewedByName = request.ReviewedByName;
                 await ApplyLessonApprovalAsync(current, ReadLessonPayload(current), token);
-                MarkApproved(current, reviewNote);
+                MarkApproved(current, reviewNote, reviewerUserId);
                 await unitOfWork.SaveChangesAsync(token);
             }, ct);
         }
@@ -1215,6 +1268,10 @@ namespace RikiPath.Application.Services
             }
             lesson.CertificateLevelId = p.CertificateLevelId;
             lesson.LanguageSkillId = p.LanguageSkillId;
+            lesson.Status = ContentStatus.Published;
+            lesson.UnpublishedAtUtc = null;
+            lesson.UnpublishedReason = null;
+            if (!isNew) lesson.Version += 1;
             if (isNew) await unitOfWork.Lessons.AddAsync(lesson, cancellationToken);
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -1540,6 +1597,10 @@ namespace RikiPath.Application.Services
                 grammar.UsageNotes = p.UsageNotes;
                 grammar.ExampleSentence = p.ExampleSentence;
                 grammar.ExampleSentenceMeaning = p.ExampleSentenceMeaning;
+                grammar.Status = ContentStatus.Published;
+                grammar.UnpublishedAtUtc = null;
+                grammar.UnpublishedReason = null;
+                grammar.Version += 1;
 
                 unitOfWork.GrammarPatterns.Update(grammar);
             }
@@ -1560,6 +1621,12 @@ namespace RikiPath.Application.Services
                         CertificateLevelId = p.CertificateLevelId
                     }, cancellationToken);
                 }
+            }
+
+            if (req.Action == ImportRowAction.New)
+            {
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                req.TargetEntityId = grammar.Id;
             }
         }
 

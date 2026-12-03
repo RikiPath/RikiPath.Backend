@@ -11,6 +11,8 @@ namespace RikiPath.Infrastructure
         public DbSet<StudyCourse> StudyCourses { get; set; }
         public DbSet<StudyCoursePlan> StudyCoursePlans { get; set; }
         public DbSet<StudyCohort> StudyCohorts { get; set; }
+        public DbSet<ClassQuiz> ClassQuizzes { get; set; }
+        public DbSet<ClassQuizAssignment> ClassQuizAssignments { get; set; }
         public DbSet<CohortEnrollmentEntitlement> CohortEnrollmentEntitlements { get; set; }
         public DbSet<CourseScheduleRequest> CourseScheduleRequests { get; set; }
         public DbSet<CohortTransferRequest> CohortTransferRequests { get; set; }
@@ -88,6 +90,8 @@ namespace RikiPath.Infrastructure
         public DbSet<MentorSchedule> MentorSchedules { get; set; }
         public DbSet<MentorScheduleRule> MentorScheduleRules { get; set; }
         public DbSet<MentorGroupPolicy> MentorGroupPolicies { get; set; }
+        public DbSet<MentorKpiPolicy> MentorKpiPolicies { get; set; }
+        public DbSet<MentorTimesheetAdjustment> MentorTimesheetAdjustments { get; set; }
         public DbSet<MentorBookingIntent> MentorBookingIntents { get; set; }
         public DbSet<MentorBookingTerms> MentorBookingTerms { get; set; }
         public DbSet<MentorBookingReservation> MentorBookingReservations { get; set; }
@@ -148,6 +152,10 @@ namespace RikiPath.Infrastructure
         {
             modelBuilder.ApplyConfiguration(new MentorWeeklyAvailabilityConfig());
             modelBuilder.ApplyConfiguration(new UserConfig());
+            modelBuilder.ApplyConfiguration(new ClassQuizConfig());
+            modelBuilder.ApplyConfiguration(new MentorKpiPolicyConfig());
+            modelBuilder.ApplyConfiguration(new MentorTimesheetAdjustmentConfig());
+            modelBuilder.ApplyConfiguration(new ClassQuizAssignmentConfig());
             modelBuilder.ApplyConfiguration(new CertificateTypeConfig());
             modelBuilder.ApplyConfiguration(new CertificateLevelConfig());
             modelBuilder.ApplyConfiguration(new LanguageSkillConfig());

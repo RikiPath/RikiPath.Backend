@@ -6,6 +6,7 @@ using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.ContentAuthoring;
 using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.ContentAuthoring;
+using RikiPath.Application.Services.ContentAuthoring;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 using System.Net;
@@ -35,7 +36,8 @@ namespace RikiPath.Application.Services
         IAiContentAuthoringClient aiClient,
         IClaimService claimService,
         IContentAuthoringService authoringService,
-        ILogger<ContentPlanningService> logger) : IContentPlanningService
+        ILogger<ContentPlanningService> logger,
+        ISidebarCounterNotifier? sidebarNotifier = null) : IContentPlanningService
     {
         private const int MaxPlanTasks = 8;
         private const int MaxAiAttempts = 2;
@@ -1051,26 +1053,38 @@ namespace RikiPath.Application.Services
                 var now = DateTime.UtcNow;
                 var sortOrder = 1;
 
-                var rows = planRows.Select(r => new ContentApprovalRequest
+                var rowStatus = request.SubmitForReview ? ContentApprovalStatus.PendingReview : ContentApprovalStatus.Draft;
+                var rows = planRows.Select(r =>
                 {
-                    BatchId = batchId,
-                    EntityType = r.EntityType,
-                    // TODO: xác nhận lại đúng tên giá trị enum ImportRowAction (New/Modified).
-                    Action = r.IsExisting ? ImportRowAction.Modified : ImportRowAction.New,
-                    TargetEntityId = r.TargetId,
-                    RowKey = r.RowKey,
-                    PayloadJson = JsonSerializer.Serialize(r.Payload, JsonOpts),
-                    SourceRowNumber = sortOrder++,
-                    SourceFileName = "AI Content Assistant (Plan)",
-                    // TODO: xác nhận lại đúng tên giá trị enum ContentApprovalStatus mặc định khi author vừa gửi.
-                    Status = ContentApprovalStatus.Draft,
-                    SubmittedByUserId = userId,
-                    SubmittedAt = now,
+                    var row = new ContentApprovalRequest
+                    {
+                        BatchId = batchId,
+                        EntityType = r.EntityType,
+                        Action = r.IsExisting ? ImportRowAction.Modified : ImportRowAction.New,
+                        TargetEntityId = r.TargetId,
+                        RowKey = r.RowKey,
+                        PayloadJson = JsonSerializer.Serialize(r.Payload, JsonOpts),
+                        SourceRowNumber = sortOrder++,
+                        SourceFileName = "AI Content Assistant (Plan)",
+                        Status = rowStatus,
+                        SubmittedByUserId = userId,
+                        SubmittedAt = now,
+                        SourceType = "AI",
+                    };
+                    if (request.SubmitForReview)
+                    {
+                        ReviewHistoryHelper.Append(row, "Submitted", ContentApprovalStatus.Draft, ContentApprovalStatus.PendingReview, userId, $"User #{userId}", now);
+                    }
+                    return row;
                 }).ToList();
 
-                // TODO: nếu repo không có AddRangeAsync, đổi thành vòng lặp AddAsync.
                 await unitOfWork.ContentApprovalRequests.AddRangeAsync(rows, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
+                if (request.SubmitForReview && sidebarNotifier is not null)
+                {
+                    await sidebarNotifier.NotifyAdminsAsync("ai_plan_submitted", cancellationToken);
+                    await sidebarNotifier.NotifyUsersAsync([userId], "ai_plan_submitted", cancellationToken);
+                }
 
                 return ApiResponse<SubmitContentApprovalResponse>.Success(new SubmitContentApprovalResponse
                 {
