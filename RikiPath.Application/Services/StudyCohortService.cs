@@ -347,7 +347,7 @@ public sealed partial class StudyCourseService
                     && confirmedEnrollments.Any(c => c.Status == (statusNormalized == "Completed" ? "Completed" : "Active")),
                 CanCloseEnrollment = isMentorView
                     && x.Status == "Published" && !x.EnrollmentClosedAtUtc.HasValue && confirmedEnrolledCount > 0,
-                RequiresEntitlement = requiresEntitlement,
+                RequiresEntitlement = false,
                 HasApprovedEntitlement = hasApprovedEntitlement,
                 EntitlementReference = decision.IsAuthorized ? decision.EntitlementReference : null,
                 // Thanh toán PayOS là đường ghi danh chuẩn; thiếu quyền Admin cấp không còn chặn ghi danh.
