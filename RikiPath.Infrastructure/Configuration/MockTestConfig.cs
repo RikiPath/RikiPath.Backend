@@ -17,11 +17,6 @@ namespace RikiPath.Infrastructure.Configuration
             builder.Property(x => x.SourceReference).HasMaxLength(300);
             builder.Property(x => x.BlueprintPolicyJson).HasColumnType("jsonb");
             builder.Property(x => x.AiProvenanceJson).HasColumnType("jsonb");
-            // Preserve legacy metadata without restoring it to the current domain API.
-            builder.Property<int>("PublishStatus");
-            builder.Property<DateTime?>("PublishedAt").HasColumnType("timestamp without time zone");
-            builder.Property<string>("RightsStatus").HasMaxLength(100);
-
             builder.HasOne(x => x.CertificateLevel)
                 .WithMany(x => x.MockTests)
                 .HasForeignKey(x => x.CertificateLevelId)
