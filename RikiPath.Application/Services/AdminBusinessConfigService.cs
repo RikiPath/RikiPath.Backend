@@ -16,7 +16,6 @@ public sealed partial class AdminBusinessConfigService(
     IUnitOfWork uow,
     AppSettings settings) : IAdminBusinessConfigService
 {
-    private const long CourseOrderPrefix = 700_000_000;
     private const long TopUpOrderPrefix = 800_000_000;
     private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
 
@@ -747,7 +746,7 @@ public sealed partial class AdminBusinessConfigService(
                 $"course-{c.Id}",
                 "study_course",
                 c.Id,
-                CourseOrderPrefix + c.Id,
+                CourseOrderCodes.FromSnapshot(c.Id, c.OrderSnapshot),
                 c.LearnerId,
                 BuildUserName(c.Learner),
                 c.Learner?.Email ?? string.Empty,
@@ -1148,7 +1147,7 @@ public sealed partial class AdminBusinessConfigService(
                 $"course-{c.Id}",
                 "study_course",
                 c.Id,
-                CourseOrderPrefix + c.Id,
+                CourseOrderCodes.FromSnapshot(c.Id, c.OrderSnapshot),
                 c.LearnerId,
                 BuildUserName(c.Learner),
                 c.Learner?.Email ?? string.Empty,

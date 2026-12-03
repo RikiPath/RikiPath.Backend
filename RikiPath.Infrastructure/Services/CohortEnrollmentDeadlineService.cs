@@ -6,6 +6,7 @@ using RikiPath.Application;
 using RikiPath.Application.Common;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
+using RikiPath.Application.Services;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 using RikiPath.Domain.MentorScheduling;
@@ -231,7 +232,7 @@ public sealed class CohortEnrollmentDeadlineService(
                 if (pending.PaymentExpiresAt.HasValue && pending.PaymentExpiresAt.Value > nowUtc)
                 {
                     // Có học viên đang giữ chỗ thanh toán hợp lệ chưa hết hạn -> chờ đối soát trước khi tự hủy lớp.
-                    var liveStatus = await TryQueryPayOsStatusAsync(pending.Id, token);
+                    var liveStatus = await TryQueryPayOsStatusAsync(pending, token);
                     if (liveStatus is not null
                         && string.Equals(liveStatus.Status?.Trim(), "PAID", StringComparison.OrdinalIgnoreCase)
                         && liveStatus.AmountPaid >= pending.Amount)
@@ -247,7 +248,7 @@ public sealed class CohortEnrollmentDeadlineService(
                 // Giữ chỗ đã hết hạn tại thời điểm đóng tuyển sinh: đối soát PayOS trước khi giải phóng.
                 if (pending.Amount > 0)
                 {
-                    var remote = await TryQueryPayOsStatusAsync(pending.Id, token);
+                    var remote = await TryQueryPayOsStatusAsync(pending, token);
                     var remoteStatus = remote?.Status?.Trim().ToUpperInvariant();
                     if (remote is not null && remoteStatus == "PAID" && remote.AmountPaid >= pending.Amount)
                     {
@@ -258,7 +259,7 @@ public sealed class CohortEnrollmentDeadlineService(
                     {
                         try
                         {
-                            await paymentClient.CancelPaymentLinkAsync(700_000_000L + pending.Id, "Hết hạn tuyển sinh lớp học", token);
+                            await paymentClient.CancelPaymentLinkAsync(CourseOrderCodes.FromSnapshot(pending.Id, pending.OrderSnapshot), "Hết hạn tuyển sinh lớp học", token);
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
@@ -480,17 +481,17 @@ public sealed class CohortEnrollmentDeadlineService(
         return outcome;
     }
 
-    private async Task<PaymentLinkInformation?> TryQueryPayOsStatusAsync(int courseId, CancellationToken ct)
+    private async Task<PaymentLinkInformation?> TryQueryPayOsStatusAsync(StudyCourse course, CancellationToken ct)
     {
-        if (paymentClient is null)
+        if (paymentClient is null || string.IsNullOrWhiteSpace(course.CheckoutUrl))
             return null;
         try
         {
-            return await paymentClient.GetPaymentInformationAsync(700_000_000L + courseId, ct);
+            return await paymentClient.GetPaymentInformationAsync(CourseOrderCodes.FromSnapshot(course.Id, course.OrderSnapshot), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger?.LogDebug(ex, "PayOS verification lookup failed for StudyCourse #{CourseId}.", courseId);
+            logger?.LogDebug(ex, "PayOS verification lookup failed for StudyCourse #{CourseId}.", course.Id);
             return null;
         }
     }
