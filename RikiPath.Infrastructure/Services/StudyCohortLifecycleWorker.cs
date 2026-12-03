@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
+using RikiPath.Application.Services;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 
@@ -67,30 +68,32 @@ public sealed class StudyCohortLifecycleWorker(
             .Where(c => c.CohortId.HasValue && c.Status == "PendingPayment"
                 && c.PaymentStatus == "Pending" && c.Amount > 0
                 && c.PaymentExpiresAt.HasValue && c.PaymentExpiresAt.Value > nowUtc);
-        var courseIds = await pending.Where(c => c.Id > lastActiveHoldCourseId)
-            .OrderBy(c => c.Id).Select(c => c.Id).Take(batchSize).ToListAsync(ct);
-        var nextCursor = courseIds.Count > 0 ? courseIds[^1] : lastActiveHoldCourseId;
-        if (courseIds.Count < batchSize)
+        var activeCourses = await pending.Where(c => c.Id > lastActiveHoldCourseId)
+            .OrderBy(c => c.Id).Select(c => new { c.Id, c.OrderSnapshot, c.CheckoutUrl }).Take(batchSize).ToListAsync(ct);
+        var nextCursor = activeCourses.Count > 0 ? activeCourses[^1].Id : lastActiveHoldCourseId;
+        if (activeCourses.Count < batchSize)
         {
-            var remaining = batchSize - courseIds.Count;
+            var remaining = batchSize - activeCourses.Count;
             var wrappedIds = await pending.Where(c => c.Id <= lastActiveHoldCourseId)
-                .OrderBy(c => c.Id).Select(c => c.Id).Take(remaining).ToListAsync(ct);
-            courseIds.AddRange(wrappedIds);
+                .OrderBy(c => c.Id).Select(c => new { c.Id, c.OrderSnapshot, c.CheckoutUrl }).Take(remaining).ToListAsync(ct);
+            activeCourses.AddRange(wrappedIds);
             if (nextCursor == lastActiveHoldCourseId && wrappedIds.Count > 0)
-                nextCursor = wrappedIds[^1];
+                nextCursor = wrappedIds[^1].Id;
         }
-        if (courseIds.Count == 0)
+        if (activeCourses.Count == 0)
             return;
 
         lastActiveHoldCourseId = nextCursor;
         var paymentClient = sp.GetRequiredService<IPaymentGatewayClient>();
         var courses = sp.GetRequiredService<IStudyCourseService>();
-        foreach (var courseId in courseIds)
+        foreach (var course in activeCourses)
         {
+            if (string.IsNullOrWhiteSpace(course.CheckoutUrl)) continue;
+            var courseId = course.Id;
             PaymentLinkInformation info;
             try
             {
-                info = await paymentClient.GetPaymentInformationAsync(700_000_000L + courseId, ct);
+                info = await paymentClient.GetPaymentInformationAsync(CourseOrderCodes.FromSnapshot(courseId, course.OrderSnapshot), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -126,9 +129,9 @@ public sealed class StudyCohortLifecycleWorker(
 
         foreach (var course in expiredCourses)
         {
-            if (paymentClient is not null && course.Amount > 0)
+            if (paymentClient is not null && course.Amount > 0 && !string.IsNullOrWhiteSpace(course.CheckoutUrl))
             {
-                var orderCode = 700_000_000L + course.Id;
+                var orderCode = CourseOrderCodes.FromSnapshot(course.Id, course.OrderSnapshot);
                 PaymentLinkInformation? info = null;
                 try
                 {

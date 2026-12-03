@@ -749,15 +749,31 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             // Đơn được tiếp tục dùng mã giao dịch gốc của nó để tuần tự hóa việc tạo link thanh toán.
             await uow.StudyCourses.LockPurchaseAsync(Actor.Id, course.PurchaseKey, token);
             var state = await uow.StudyCourses.Query().AsNoTracking().Where(x => x.Id == course.Id)
-                .Select(x => new { x.PaymentStatus, x.Status, x.CheckoutUrl }).SingleAsync(token);
+                .Select(x => new { x.PaymentStatus, x.Status, x.CheckoutUrl, x.OrderSnapshot }).SingleAsync(token);
             course.PaymentStatus = state.PaymentStatus; course.Status = state.Status; course.CheckoutUrl = state.CheckoutUrl;
+            course.OrderSnapshot = state.OrderSnapshot;
             if (state.CheckoutUrl is null && state.PaymentStatus == "Pending")
             {
                 var root = settings.FrontendBaseUrl.TrimEnd('/');
                 // Link PayOS hết hạn cùng lúc với thời gian giữ chỗ; mô tả ngắn gọn <= 9 ký tự chuẩn ngân hàng.
-                var checkout = await payments.CreatePaymentLinkAsync(700_000_000L + course.Id, (int)course.Amount,
-                    $"RP-C{course.Id}", root + $"/my-courses/?courseId={course.Id}&paymentReturn=1", root + $"/my-courses/?courseId={course.Id}&paymentCancel=1", course.PaymentExpiresAt, token);
-                // Phản hồi rỗng/không hợp lệ: đơn vẫn Pending; thử lại cùng mã giao dịch sẽ tạo lại link.
+                PaymentLinkResult? checkout = null;
+                for (var attempt = 0; attempt < 5; attempt++)
+                {
+                    var orderCode = CourseOrderCodes.Create(course.Id);
+                    try
+                    {
+                        checkout = await payments.CreatePaymentLinkAsync(orderCode, (int)course.Amount,
+                            $"RP-C{course.Id}", root + $"/my-courses/?courseId={course.Id}&paymentReturn=1",
+                            root + $"/my-courses/?courseId={course.Id}&paymentCancel=1", course.PaymentExpiresAt, token);
+                        course.OrderSnapshot = CourseOrderCodes.Bind(course.OrderSnapshot!, course.Id, orderCode);
+                        break;
+                    }
+                    catch (PaymentGatewayException ex) when (ex.Failure == PaymentGatewayFailure.DuplicateOrderCode && attempt < 4)
+                    {
+                        logger?.LogWarning("PayOS course order code already exists; retrying. CourseId={CourseId} Attempt={Attempt}", course.Id, attempt + 1);
+                    }
+                }
+                // Phản hồi rỗng/không hợp lệ: đơn vẫn Pending; lần thử sau tạo mã PayOS mới.
                 Rule(checkout is not null && Uri.TryCreate(checkout.CheckoutUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps,
                     "PAYMENT_GATEWAY_INVALID_LINK", "Cổng thanh toán trả link không hợp lệ. Vui lòng thử lại.", HttpStatusCode.BadGateway);
                 course.CheckoutUrl = checkout!.CheckoutUrl;
@@ -801,7 +817,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     {
         if (Actor.Role != Role.Learner) throw new UnauthorizedAccessException();
         object result = new { Id = id, Status = "Cancelled" };
-        var shouldVoidGatewayLink = false;
+        long? orderCodeToVoid = null;
         await uow.ExecuteInTransactionAsync(async token =>
         {
             var locked = await uow.StudyCourses.LockAsync(id, token);
@@ -816,10 +832,11 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             locked.PaymentExpiresAt = DateTime.UtcNow;
             Audit(locked, "PendingEnrollmentCancelled", "Học viên hủy giữ chỗ trước khi thanh toán; không phát sinh hoàn tiền.");
             await uow.SaveChangesAsync(token);
-            shouldVoidGatewayLink = locked.Amount > 0;
+            if (locked.Amount > 0 && !string.IsNullOrWhiteSpace(locked.CheckoutUrl))
+                orderCodeToVoid = CourseOrderCodes.FromSnapshot(id, locked.OrderSnapshot);
         }, ct);
-        if (shouldVoidGatewayLink)
-            await TryVoidPaymentLinkBestEffortAsync(700_000_000L + id, "Học viên hủy giữ chỗ trước khi thanh toán", ct);
+        if (orderCodeToVoid.HasValue)
+            await TryVoidPaymentLinkBestEffortAsync(orderCodeToVoid.Value, "Học viên hủy giữ chỗ trước khi thanh toán", ct);
         return result;
     });
 
@@ -827,7 +844,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     {
         if (Actor.Role is not (Role.Learner or Role.Admin)) throw new UnauthorizedAccessException();
         object result = new { Id = id, Status = "Cancelled" };
-        var shouldVoidGatewayLink = false;
+        long? orderCodeToVoid = null;
         await uow.ExecuteInTransactionAsync(async token =>
         {
             var locked = await uow.StudyCourses.LockAsync(id, token);
@@ -852,7 +869,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                 course.CancellationReason = request?.Reason?.Trim() ?? "Hủy giữ chỗ trước khi thanh toán.";
                 Audit(course, "PendingEnrollmentCancelled", course.CancellationReason);
                 await uow.SaveChangesAsync(token);
-                shouldVoidGatewayLink = course.Amount > 0;
+                if (course.Amount > 0 && !string.IsNullOrWhiteSpace(course.CheckoutUrl))
+                    orderCodeToVoid = CourseOrderCodes.FromSnapshot(id, course.OrderSnapshot);
                 result = new { course.Id, course.CohortId, course.Status, SeatReleased = true };
                 return;
             }
@@ -900,8 +918,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             await uow.SaveChangesAsync(token);
             result = new { course.Id, course.CohortId, course.Status, SeatReleased = true };
         }, ct);
-        if (shouldVoidGatewayLink)
-            await TryVoidPaymentLinkBestEffortAsync(700_000_000L + id, "Học viên hủy giữ chỗ trước khi thanh toán", ct);
+        if (orderCodeToVoid.HasValue)
+            await TryVoidPaymentLinkBestEffortAsync(orderCodeToVoid.Value, "Học viên hủy giữ chỗ trước khi thanh toán", ct);
         return result;
     });
 
@@ -939,7 +957,9 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             // Ghi danh đích của chuyển lớp ("TRANSFER:{id}"), học lại miễn phí và ghi danh theo quyền Admin cấp không bao giờ là giao dịch PayOS.
             Rule(c!.TransferredFromCourseId is null && c.RetakeOfId is null && c.Amount > 0, "PAYMENT_ORDER_NOT_PURCHASE",
                 "Ghi danh này không phải đơn mua qua cổng thanh toán.", HttpStatusCode.Conflict);
-            Rule(orderCode == 700_000_000L + courseId, "PAYMENT_ORDER_MISMATCH", "Mã thanh toán không khớp đơn mua.", HttpStatusCode.Conflict);
+            Rule(!string.IsNullOrWhiteSpace(c.CheckoutUrl), "PAYMENT_LINK_MISSING",
+                "Đơn ghi danh chưa nhận được link thanh toán.", HttpStatusCode.Conflict);
+            Rule(orderCode == CourseOrderCodes.FromSnapshot(courseId, c.OrderSnapshot), "PAYMENT_ORDER_MISMATCH", "Mã thanh toán không khớp đơn mua.", HttpStatusCode.Conflict);
             Rule(amount == c.Amount, "PAYMENT_AMOUNT_MISMATCH", "Số tiền không khớp đơn mua.", HttpStatusCode.Conflict);
             if (c.PaymentStatus is "Paid" or "PartiallyRefunded" or "Refunded")
             {
@@ -1162,8 +1182,9 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         Require(c is not null, "Không tìm thấy khóa học.", HttpStatusCode.NotFound);
         if (Actor.Role == Role.Learner && c!.LearnerId != Actor.Id) throw new UnauthorizedAccessException();
         if (c!.PaymentStatus != "Pending" || c.Amount <= 0) return CoursePaymentState(c, false);
+        if (string.IsNullOrWhiteSpace(c.CheckoutUrl)) return CoursePaymentState(c, false);
         // Chỉ tin trạng thái truy vấn server-to-server có xác thực từ PayOS; redirect phía client không phải bằng chứng.
-        var orderCode = 700_000_000L + courseId;
+        var orderCode = CourseOrderCodes.FromSnapshot(courseId, c.OrderSnapshot);
         PaymentLinkInformation? info = null;
         var gatewayUnavailable = false;
         try { info = await payments.GetPaymentInformationAsync(orderCode, ct); }
