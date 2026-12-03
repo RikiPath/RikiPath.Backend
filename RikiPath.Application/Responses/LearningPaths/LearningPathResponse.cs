@@ -6,6 +6,7 @@ namespace RikiPath.Application.Responses.LearningPaths
         public int Version { get; set; }
         public string Status { get; set; } = "ACTIVE";
         public string Horizon { get; set; } = "long_term";
+        /// <summary>Số ngày trong chặng ôn AI được tạo, tối đa bảy ngày.</summary>
         public int PlanDurationDays { get; set; }
         public DateTime? TargetExamDate { get; set; }
         public int? DaysUntilExam { get; set; }
@@ -30,6 +31,7 @@ namespace RikiPath.Application.Responses.LearningPaths
         public int? CertificateTypeId { get; set; }
         public string CertificateTypeName { get; set; } = "JLPT";
         public int? TargetCertificateLevelId { get; set; }
+        /// <summary>Số ngày học chi tiết của chặng hiện tại; ước tính tới kỳ thi nằm ở RecommendedStudyDays.</summary>
         public int TotalStudyDays { get; set; }
         public DateTime? DetailedPlanEndDate { get; set; }
         public int? SuggestedDailyStudyMinutes { get; set; }

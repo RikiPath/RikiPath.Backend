@@ -41,17 +41,17 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
     {
         var actor = claims.GetUserClaim();
         var cohort = await uow.StudyCohorts.Query().AsNoTracking()
-            .Where(c => c.Id == cohortId).Select(c => new { c.MentorId, c.Status }).FirstOrDefaultAsync(ct);
+            .Where(c => c.Id == cohortId).Select(c => new { c.MentorId }).FirstOrDefaultAsync(ct);
         if (cohort is null) return ApiResponse<CohortPreparationZipResponse>.NotFound("Không tìm thấy lớp học.");
         var authorized = actor.Role switch
         {
             Role.Admin => true,
             Role.Mentor => cohort.MentorId == actor.Id,
-            Role.Learner => cohort.Status is "Published" or "Completed"
-                && await uow.StudyCourses.Query().AsNoTracking().AnyAsync(c =>
-                    c.CohortId == cohortId && c.LearnerId == actor.Id
-                    && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
-                    && (c.Status == "Ready" || c.Status == "Active" || c.Status == "Completed"), ct),
+            Role.Learner => await uow.StudyCourses.Query().AsNoTracking().AnyAsync(c =>
+                c.CohortId == cohortId && c.LearnerId == actor.Id
+                && (c.PaymentStatus == "Paid" || c.PaymentStatus == "PartiallyRefunded")
+                && (c.Status == "Ready" || c.Status == "Active" || c.Status == "Completed"
+                    || c.Status == "Transferred"), ct),
             _ => false
         };
         if (!authorized) return ApiResponse<CohortPreparationZipResponse>.Forbidden("Bạn không có quyền tải tài liệu lớp.");

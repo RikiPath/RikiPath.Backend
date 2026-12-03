@@ -19,10 +19,54 @@ namespace RikiPath.Api.Controllers
     public class ContentImportController(IExcelContentImportService importService, IFileStorageService fileStorage,
         IContentAudioTranscriptionService? transcriptions = null,
         ILogger<ContentImportController>? logger = null,
-        IAwsAudioFileStorageService? awsAudio = null) : ControllerBase
+        IAwsAudioFileStorageService? awsAudio = null,
+        ZipExcelImportService? zipExcel = null) : ControllerBase
     {
         private const string ExcelContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         private static readonly JsonSerializerOptions WorkbookJson = new(JsonSerializerDefaults.Web);
+
+        [HttpPost("zip-excel/prepare")]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(260L * 1024 * 1024)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 260L * 1024 * 1024)]
+        public async Task<IActionResult> PrepareZipExcel(IFormFile? file, CancellationToken ct)
+        {
+            if (zipExcel is null)
+                return StatusCode(503, ApiResponse<object>.Fail("Dịch vụ nhập ZIP chưa sẵn sàng."));
+            if (file is null || file.Length < 4 || file.Length > 250L * 1024 * 1024 ||
+                !Path.GetExtension(file.FileName).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(ApiResponse<object>.Fail("Chọn gói ZIP hợp lệ, tối đa 250 MB."));
+            try
+            {
+                await using var stream = file.OpenReadStream();
+                var result = await zipExcel.PrepareAsync(stream, GetCurrentUserId() ?? 0, ct);
+                return Ok(ApiResponse<PreparedZipExcelImport>.Success(result));
+            }
+            catch (InvalidDataException ex) { return BadRequest(ApiResponse<object>.Fail(ex.Message)); }
+            catch (Amazon.Runtime.AmazonServiceException ex)
+            {
+                var failure = AwsAudioUploadErrors.Create<object>(ex, logger);
+                return StatusCode(failure.StatusCode, failure);
+            }
+            catch (InvalidOperationException)
+            {
+                return StatusCode(503, ApiResponse<object>.Fail("Kho media hoặc dịch vụ nhận dạng MP3 chưa sẵn sàng."));
+            }
+        }
+
+        [HttpPost("zip-excel/transcripts")]
+        [RequestSizeLimit(40L * 1024 * 1024)]
+        public async Task<IActionResult> CompleteZipExcelTranscripts([FromBody] ZipExcelTranscriptRequest request, CancellationToken ct)
+        {
+            if (zipExcel is null)
+                return StatusCode(503, ApiResponse<object>.Fail("Dịch vụ nhập ZIP chưa sẵn sàng."));
+            try
+            {
+                var result = await zipExcel.CompleteTranscriptsAsync(request, GetCurrentUserId() ?? 0, ct);
+                return Ok(ApiResponse<ZipExcelTranscriptResult>.Success(result));
+            }
+            catch (InvalidDataException ex) { return BadRequest(ApiResponse<object>.Fail(ex.Message)); }
+        }
 
         [HttpPost("listening-audio")]
         [Authorize(Roles = "ContentAuthor,Admin")]

@@ -27,12 +27,12 @@ namespace RikiPath.Application.Services
         ILearnerSetupStateService? setupStateService = null) : ILearningPathService
     {
         // ===== Constants =====
-        private const int MaxPlanDays = 730;          // Giới hạn vận hành cho lịch đầy đủ.
-        private const int ShortPlanDays = 30;          // Số ngày lập lịch chi tiết tối đa cho AI mỗi lần (tránh phình token)
+        private const int MaxPlanDays = 730;          // Giới hạn vận hành cho khoảng ôn trước ngày thi.
+        private const int ShortPlanDays = 7;           // AI chỉ lập chặng ngắn; sau đó người học làm đề thi thử chung.
         private const int MaxAiAttempts = 2;           // Retry khi AI trả JSON sai / lẫn tiếng Anh / chọn bài không hợp lệ
         private const int MaxNotebookWords = 50;
         private const int MaxLessonProgressItems = 30;
-        private const int MaxCatalogLessons = 200;     // Số bài học tối đa đưa vào prompt (tổng cả 4 kỹ năng)
+        private const int MaxCatalogLessons = 60;      // Giữ prompt vừa giới hạn token, vẫn trải đều kỹ năng và cấp độ.
         private const double MinimumPracticePassPercent = LessonPracticeProgress.PassingScore;
         private const double CompletedPercent = 100;
         private static readonly ConcurrentDictionary<int, SemaphoreSlim> UserGenerateLocks = new();
@@ -246,16 +246,21 @@ namespace RikiPath.Application.Services
             var studyMinutesBySkill = assessments.ToDictionary(a => a.Group, a =>
                 LearningPathPlanningPolicy.EstimateStudyDays(a.GapLevels, a.ScorePercent, a.HasData, 60) * 15);
             var requiredStudyMinutes = studyMinutesBySkill.Values.Sum();
-            var recommendedStudyDays = (int)Math.Ceiling(requiredStudyMinutes / (double)dailyStudyMinutes);
             var availableStudyDays = normalizedExamDate.HasValue
                 ? LearningPathPlanningPolicy.AvailableStudyDays(today, normalizedExamDate.Value)
                 : (int?)null;
-            bool? isExamDateRealistic = availableStudyDays.HasValue
-                ? availableStudyDays.Value < recommendedStudyDays ? false : assessments.All(a => a.HasData) ? true : null
-                : null;
             var scenarios = BuildStudyTimeScenarios(requiredStudyMinutes, availableStudyDays,
                 dailyStudyMinutes, dailyStudyMinutesMax, assessments.All(a => a.HasData));
             var suggestedDailyMinutes = scenarios.FirstOrDefault(x => x.MinutesPerDay >= dailyStudyMinutes && x.CanMeetRequestedExamDate == true)?.MinutesPerDay;
+            // A range authorizes a sustainable pace within that range. A fixed duration, or a pace above the
+            // selected maximum, must not be silently increased just to make the original exam date appear feasible.
+            var planningDailyStudyMinutes = suggestedDailyMinutes is { } feasibleMinutes && feasibleMinutes <= dailyStudyMinutesMax
+                ? feasibleMinutes
+                : dailyStudyMinutes;
+            var recommendedStudyDays = (int)Math.Ceiling(requiredStudyMinutes / (double)planningDailyStudyMinutes);
+            bool? isExamDateRealistic = availableStudyDays.HasValue
+                ? availableStudyDays.Value < recommendedStudyDays ? false : assessments.All(a => a.HasData) ? true : null
+                : null;
             var studyTimeAdvice = BuildStudyTimeAdvice(scenarios, dailyStudyMinutes, dailyStudyMinutesMax, suggestedDailyMinutes);
             DateTime? suggestedExamDate = isExamDateRealistic == false
                 ? LearningPathPlanningPolicy.SuggestedExamDate(today, recommendedStudyDays)
@@ -264,10 +269,13 @@ namespace RikiPath.Application.Services
             var planningExamDate = suggestedExamDate ?? normalizedExamDate;
             var studyDeadline = planningExamDate?.AddDays(-LearningPathPlanningPolicy.RestDays);
             var totalStudyDays = studyDeadline.HasValue ? (studyDeadline.Value - today).Days : recommendedStudyDays;
-            var planDays = totalStudyDays;
-            if (planDays > MaxPlanDays)
+            if (totalStudyDays <= 0)
                 return ApiResponse<LearningPathResponse>.Fail(
-                    "Chỉ hỗ trợ lộ trình tối đa 730 ngày. Vui lòng chọn ngày thi gần hơn.", HttpStatusCode.BadRequest);
+                    "Không còn ngày ôn trước ba ngày nghỉ sát kỳ thi. Vui lòng chọn kỳ thi sau.", HttpStatusCode.BadRequest);
+            if (totalStudyDays > MaxPlanDays)
+                return ApiResponse<LearningPathResponse>.Fail(
+                    "Chỉ hỗ trợ khoảng ôn tới ngày thi tối đa 730 ngày. Vui lòng chọn ngày thi gần hơn.", HttpStatusCode.BadRequest);
+            var planDays = Math.Min(totalStudyDays, ShortPlanDays);
             var horizon = LearningPathPlanningPolicy.ClassifyHorizon(assessments.Max(a => a.GapLevels), recommendedStudyDays,
                 assessments.All(a => a.HasData));
 
@@ -277,6 +285,7 @@ namespace RikiPath.Application.Services
             List<CatalogLesson> catalog;
             List<string> coverageWarnings;
             Dictionary<JlptStudySkill, double> studyShare;
+            HashSet<int> lessonsWithPractice;
             try
             {
                 var learnerData = await LoadLearnerDataAsync(userId, visibleLevels, assessments);
@@ -290,6 +299,9 @@ namespace RikiPath.Application.Services
                 }
 
                 catalogById = catalog.ToDictionary(c => c.Id);
+                var catalogLessonIds = catalogById.Keys.ToArray();
+                lessonsWithPractice = await LessonPracticeProgress.WithReadyExercisesAsync(
+                    unitOfWork, catalogLessonIds, cancellationToken);
                 var availableSkills = catalog.Select(c => c.Group).Distinct().ToArray();
                 var weights = assessments.Where(item => availableSkills.Contains(item.Group)).ToDictionary(
                     item => item.Group, item => studyMinutesBySkill[item.Group] *
@@ -312,17 +324,20 @@ namespace RikiPath.Application.Services
                     string.Join(" | ", catalog.GroupBy(c => c.Group).Select(g => $"{g.Key}:{g.Count()}")));
 
                 promptText = BuildPrompt(
-                    assessments, catalog, learnerData.LessonProgress, learnerData.NotebookWords,
+                    assessments, catalog, lessonsWithPractice, learnerData.LessonProgress, learnerData.NotebookWords,
                     certName, planningExamDate, today, planningExamDate.HasValue ? (planningExamDate.Value - today).Days : 0, Math.Min(planDays, ShortPlanDays),
                     recommendedStudyDays, isExamDateRealistic, suggestedExamDate,
-                    dailyStudyMinutes, user.StudyTimePreference);
-                promptText += $"\nKhoảng thời gian học: {dailyStudyMinutes}–{dailyStudyMinutesMax} phút/ngày. Lập phần bắt buộc trong {dailyStudyMinutes} phút; không ngầm coi ngày nào cũng học tối đa.";
+                    planningDailyStudyMinutes, user.StudyTimePreference);
+                promptText += $"\nKhoảng thời gian người học đã chọn: {dailyStudyMinutes}–{dailyStudyMinutesMax} phút/ngày. " +
+                    $"Lập phần bắt buộc theo {planningDailyStudyMinutes} phút/ngày; chỉ tăng trên mức tối thiểu khi mức đó nằm trong khoảng đã chọn và giúp kịp ngày thi gốc.";
                 promptText += "\n[KỊCH BẢN THỜI GIAN HỌC — số liệu do hệ thống ước tính]\n" + JsonSerializer.Serialize(scenarios, StoredPathJsonOptions);
                 promptText += "\n" + studyTimeAdvice + "\n" + OfficialExamStructure(target.Code);
                 promptText += "\n[HỒ SƠ BỐN KỸ NĂNG CỦA NGƯỜI HỌC]\n" + JsonSerializer.Serialize(sectionAssessments, StoredPathJsonOptions);
                 promptText += "\nPhân bổ số lượt bài học theo SuggestedStudySharePercent làm mục tiêu tương đối cho cả lộ trình. " +
                     "Đề xuất nội dung và điểm bắt đầu riêng cho từng kỹ năng dựa vào cấp độ có bằng chứng và tiến độ. " +
                     "Xếp nhiều lượt bài hơn cho kỹ năng dưới mốc so với kỹ năng đạt hoặc vượt mốc nếu kho bài cho phép. " +
+                    "Trong phần kỹ năng yếu, ưu tiên Lesson có bài tập Quick Check để người học được luyện nhiều hơn. " +
+                    "Kỹ năng đã mạnh chỉ cần ít lượt duy trì; chọn Lesson ở cấp mục tiêu và bài tập gắn với Lesson đó để tăng thử thách, không vượt cấp mục tiêu. " +
                     "Kỹ năng thiếu bằng chứng cần bài luyện nền tảng để củng cố và đánh giá bổ sung; không coi thiếu dữ liệu là 0%.";
                 promptText += $"\nNgày thi người học yêu cầu: {normalizedExamDate:dd/MM/yyyy}. Ngày thi dùng cho lịch này: {planningExamDate:dd/MM/yyyy}. " +
                     (isExamDateRealistic == false ? "Đây là lịch thay thế; cần nói rõ rủi ro của ngày thi gốc và khuyên bổ sung thời gian ôn." : "");
@@ -349,10 +364,10 @@ namespace RikiPath.Application.Services
                     var batchPrompt = promptText
                         .Replace($"Lập đúng {Math.Min(planDays, ShortPlanDays)} ngày", $"Lập đúng {batchDays} ngày")
                         .Replace($"mảng đúng {Math.Min(planDays, ShortPlanDays)} phần tử", $"mảng đúng {batchDays} phần tử");
-                    batchPrompt += $"\n[ĐỢT HIỆN TẠI] Lộ trình đầy đủ {planDays} ngày. Đợt này gồm ngày {offset + 1} đến {offset + batchDays}, " +
+                    batchPrompt += $"\n[CHẶNG ÔN NGẮN HẠN] Chỉ xếp {planDays} ngày trước mắt; sau đó người học làm đề thi thử JLPT chung của hệ thống để đánh giá lại. Chặng này gồm ngày {offset + 1} đến {offset + batchDays}, " +
                         $"từ {today.AddDays(offset):dd/MM/yyyy} đến {today.AddDays(offset + batchDays - 1):dd/MM/yyyy}. " +
                         "Đánh số day từ 1 trong đợt; không lập lịch vào ba ngày nghỉ trước thi. " +
-                        "Đi từ kiến thức nền tảng đến vận dụng, ôn lại có chủ đích; đợt cuối ưu tiên củng cố và luyện đề.";
+                        "Đi từ kiến thức nền tảng đến vận dụng, ôn lại có chủ đích; ngày cuối củng cố trước khi làm đề thi thử chung.";
                     if (allSchedules.Count > 0)
                     {
                         batchPrompt += "\n[CÁC ĐỢT TRƯỚC] " + JsonSerializer.Serialize(allSchedules.Select(d => new { d.Day, d.LessonIds }), StoredPathJsonOptions);
@@ -374,12 +389,22 @@ namespace RikiPath.Application.Services
                         try
                         {
                             var parsed = ParseAiResponse(rawJson);
+                            var invalidIds = parsed.DailySchedules.SelectMany(day => day.LessonIds ?? new List<int>())
+                                .Where(id => !catalogById.ContainsKey(id)).Distinct().Take(10).ToArray();
                             var dropped = NormalizeLessons(parsed, catalogById);
-                            lastError = dropped > 0 ? "có lesson ID không tồn tại trong danh mục" :
-                                ValidateAiResult(parsed, batchDays, catalogById.Count);
+                            if (dropped > 0)
+                                logger.LogWarning(
+                                    "AI learning path referenced lessons outside the eligible catalog. UserId={UserId} BatchOffset={BatchOffset} DroppedCount={DroppedCount} SampleIds={SampleIds}",
+                                    userId, offset, dropped, string.Join(",", invalidIds));
+                            var repaired = RepairSkillProgression(parsed, catalogById, lessonsWithPractice, allSchedules);
+                            if (repaired > 0)
+                                logger.LogInformation(
+                                    "AI learning path replaced advanced lessons with required foundation lessons. UserId={UserId} BatchOffset={BatchOffset} ReplacedCount={ReplacedCount}",
+                                    userId, offset, repaired);
+                            lastError = ValidateAiResult(parsed, batchDays, catalogById.Count);
                             lastError ??= ValidateSkillProgression(parsed, catalogById, allSchedules);
                             if (lastError is null && batchDays >= 7)
-                                lastError = ValidateSkillPracticeBalance(parsed, catalogById, assessments);
+                                lastError = ValidateSkillPracticeBalance(parsed, catalogById, assessments, studyShare, lessonsWithPractice);
                             if (lastError is null && offset == 0 && batchDays >= 7)
                             {
                                 var covered = parsed.DailySchedules.SelectMany(d => d.LessonIds).Select(id => catalogById[id].Group).ToHashSet();
@@ -400,8 +425,8 @@ namespace RikiPath.Application.Services
                     {
                         day.Day += offset;
                         day.Date = today.AddDays(day.Day - 1);
-                        day.CoreStudyMinutes = dailyStudyMinutes;
-                        day.OptionalStudyMinutes = dailyStudyMinutesMax - dailyStudyMinutes;
+                        day.CoreStudyMinutes = planningDailyStudyMinutes;
+                        day.OptionalStudyMinutes = dailyStudyMinutesMax - planningDailyStudyMinutes;
                         day.Skills = day.LessonIds.Select(id => catalogById[id].Group.ToString().ToLowerInvariant()).Distinct().ToList();
                         allSchedules.Add(day);
                     }
@@ -447,6 +472,10 @@ namespace RikiPath.Application.Services
             var feasibility = BuildFeasibilityText(
                 assessments, target.Code, normalizedExamDate.HasValue, daysUntilExam,
                 recommendedStudyDays, isExamDateRealistic, suggestedExamDate);
+            if (planningDailyStudyMinutes > dailyStudyMinutes)
+                feasibility += $" Lộ trình này cần duy trì khoảng {planningDailyStudyMinutes} phút/ngày, " +
+                    $"cao hơn mức tối thiểu {dailyStudyMinutes} phút nhưng vẫn trong khoảng bạn đã chọn.";
+            feasibility += $" Lộ trình AI chỉ xếp {planDays} ngày ôn trước mắt; sau chặng này, hãy làm đề thi thử JLPT chung của hệ thống để đánh giá và tiếp tục ôn luyện.";
 
             // ---------- 7. Save DRAFT or first ACTIVE in a learner-row-locked transaction ----------
             try
@@ -468,14 +497,14 @@ namespace RikiPath.Application.Services
                     ConfirmedAt = isPreview ? null : generatedAt,
                     PlacementAttemptId = placementForPlan.AttemptId,
                     PlacementSubmittedAt = placementForPlan.SubmittedAt,
-                    DailyStudyMinutes = dailyStudyMinutes,
+                    DailyStudyMinutes = planningDailyStudyMinutes,
                     AvailableStudyDays = availableStudyDays,
                     CertificateTypeId = target.CertificateTypeId,
                     CertificateTypeName = "JLPT",
                     TargetCertificateLevelId = target.Id,
                     DailyStudyMinutesMin = dailyStudyMinutes,
                     DailyStudyMinutesMax = dailyStudyMinutesMax,
-                    TotalStudyDays = totalStudyDays,
+                    TotalStudyDays = planDays,
                     DetailedPlanEndDate = today.AddDays(planDays - 1),
                     SuggestedDailyStudyMinutes = suggestedDailyMinutes,
                     RequiresMoreDailyStudyTime = suggestedDailyMinutes > dailyStudyMinutes,
@@ -486,13 +515,13 @@ namespace RikiPath.Application.Services
                     IsAlternativePlan = isExamDateRealistic == false,
                     StudyDeadline = studyDeadline,
                     RestStartDate = planningExamDate?.AddDays(-LearningPathPlanningPolicy.RestDays),
-                    LastStudyDate = today.AddDays(totalStudyDays - 1),
+                    LastStudyDate = today.AddDays(planDays - 1),
                     Readiness = assessments.Any(a => !a.HasData) ? "insufficient_data" :
                         isExamDateRealistic == false ? "at_risk" :
                         !normalizedExamDate.HasValue ? "date_required" : "potentially_feasible",
                     SectionAssessments = sectionAssessments,
                     ContentCoverageWarnings = coverageWarnings,
-                    Phases = BuildPhases(today, totalStudyDays),
+                    Phases = BuildPhases(today, planDays),
                     Summary = aiResult.Summary,
                     Strengths = strengths,
                     Weaknesses = weaknesses,
@@ -1025,9 +1054,11 @@ namespace RikiPath.Application.Services
             catalog = catalog
                 .Where(c => c.ProgressPercent < CompletedPercent)
                 .DistinctBy(c => c.Id)
-                .GroupBy(c => c.Group)
+                .GroupBy(c => (c.Group, c.LevelCode))
                 .SelectMany(group => group.Select((lesson, index) => new { Lesson = lesson, Index = index }))
                 .OrderBy(x => x.Index)
+                .ThenBy(x => JlptCurriculum.Rank(x.Lesson.LevelCode))
+                .ThenBy(x => x.Lesson.Group)
                 .Take(MaxCatalogLessons)
                 .Select(x => x.Lesson)
                 .ToList();
@@ -1156,6 +1187,7 @@ namespace RikiPath.Application.Services
         private static string BuildPrompt(
             IReadOnlyList<SkillAssessment> assessments,
             List<CatalogLesson> catalog,
+            IReadOnlySet<int> lessonsWithPractice,
             List<(string Title, int ProgressPercent)> lessonProgress,
             List<string> notebookWords,
             string certName,
@@ -1209,8 +1241,8 @@ namespace RikiPath.Application.Services
                 sb.AppendLine($"-- {SkillGroupLabel(group.Key)} --");
                 foreach (var lesson in group)
                 {
-                    sb.AppendLine($"  id={lesson.Id} | JLPT {lesson.LevelCode} | {lesson.Title} | chủ đề {lesson.Topic} | tiến độ hiện tại {lesson.ProgressPercent:0}%");
-                    sb.AppendLine("    Nội dung đầy đủ của bài: " + lesson.ContentJson);
+                    sb.AppendLine($"  id={lesson.Id} | JLPT {lesson.LevelCode} | {lesson.Title} | chủ đề {lesson.Topic} | tiến độ hiện tại {lesson.ProgressPercent:0}% | bài tập Quick Check: {(lessonsWithPractice.Contains(lesson.Id) ? "có" : "không")}");
+                    sb.AppendLine("    Nội dung tiêu biểu của bài: " + lesson.ContentJson);
                 }
             }
 
@@ -1221,6 +1253,7 @@ namespace RikiPath.Application.Services
             sb.AppendLine($"- Lập đúng {planDays} ngày (day = 1 đến {planDays}).");
             sb.AppendLine("- Mỗi ngày chọn bài học bằng id TỪ DANH SÁCH TRÊN. TUYỆT ĐỐI không tự bịa id hay bài học không có trong danh sách.");
             sb.AppendLine("- Ưu tiên phân bổ nhiều ngày hơn cho kỹ năng còn thiếu nhiều cấp độ nhất; kỹ năng đã đạt mục tiêu chỉ cần ôn củng cố nhẹ, không cần dàn trải nhiều.");
+            sb.AppendLine("- Với kỹ năng yếu, chọn nhiều Lesson có Quick Check hơn để có thêm bài tập luyện tập sau mỗi bài; với kỹ năng mạnh, chọn ít Lesson hơn ở đúng cấp mục tiêu, ưu tiên bài có Quick Check để thử thách. Không coi bài không có Quick Check là có bài tập.");
             sb.AppendLine("- Mỗi ngày có thể kết hợp bài học của nhiều kỹ năng khác nhau (ví dụ vừa ôn từ vựng/ngữ pháp vừa luyện đọc hiểu trong cùng 1 ngày) để việc ôn tập toàn diện.");
             sb.AppendLine($"- Hệ thống hiện có {catalog.Count} bài học khả dụng. BẮT BUỘC đa dạng hóa, KHÔNG lặp lại chỉ 1-2 bài cho toàn bộ lộ trình nếu có nhiều bài khả dụng hơn.");
 
@@ -1233,6 +1266,7 @@ namespace RikiPath.Application.Services
             sb.AppendLine("Chỉ bốn kỹ năng nêu trên được đánh giá. Chia nhỏ nội dung bài học vào nhiều ngày khi ngân sách thấp; không yêu cầu hoàn thành toàn bộ Kanji/từ vựng/ngữ pháp của một Lesson trong một ngày.");
             sb.AppendLine("Mỗi kỹ năng phải bắt đầu từ cấp độ thấp nhất phù hợp trong danh mục của riêng kỹ năng đó rồi tăng dần đến mục tiêu. Ưu tiên kỹ năng có khoảng cách lớn hơn; không dành toàn bộ thời gian cho kỹ năng đã mạnh.");
             sb.AppendLine($"  dailySchedules (mảng đúng {planDays} phần tử: day:int, title:string tiếng Việt, focus:string tiếng Việt, lessonIds:int[]).");
+            sb.AppendLine("Chỉ điền lessonIds bằng các ID Lesson hợp lệ sau: [" + string.Join(",", catalog.Select(lesson => lesson.Id)) + "]. Không dùng ID của Kanji, Từ vựng hoặc Ngữ pháp.");
 
             return sb.ToString();
         }
@@ -1292,7 +1326,7 @@ namespace RikiPath.Application.Services
         }
 
         /// <summary>
-        /// Giữ lại đúng các bài học có thật trong DB, loại id AI tự bịa, gán tiêu đề thật và chuẩn hóa stt ngày.
+        /// Giữ lại đúng bài học trong danh mục hợp lệ của người học, loại id khác, gán tiêu đề thật và chuẩn hóa stt ngày.
         /// </summary>
         private static int NormalizeLessons(AiLearningPathResult result, Dictionary<int, CatalogLesson> catalogById)
         {
@@ -1326,22 +1360,101 @@ namespace RikiPath.Application.Services
             return dropped;
         }
 
+        private static int RepairSkillProgression(AiLearningPathResult result,
+            Dictionary<int, CatalogLesson> catalog, IReadOnlySet<int> lessonsWithPractice,
+            List<DailyScheduleResponse> previous)
+        {
+            var seen = previous.SelectMany(day => day.LessonIds).Select(id => catalog[id])
+                .Select(lesson => (lesson.Group, Rank: JlptCurriculum.Rank(lesson.LevelCode))).ToHashSet();
+            var replaced = 0;
+
+            foreach (var day in result.DailySchedules)
+            {
+                var foundationLevels = new List<string>();
+                var orderedIndexes = Enumerable.Range(0, day.LessonIds.Count)
+                    .OrderBy(index => JlptCurriculum.Rank(catalog[day.LessonIds[index]].LevelCode)).ToArray();
+                foreach (var index in orderedIndexes)
+                {
+                    var lesson = catalog[day.LessonIds[index]];
+                    var rank = JlptCurriculum.Rank(lesson.LevelCode);
+                    var foundation = catalog.Values
+                        .Where(candidate => candidate.Group == lesson.Group &&
+                            JlptCurriculum.Rank(candidate.LevelCode) < rank &&
+                            !seen.Contains((candidate.Group, JlptCurriculum.Rank(candidate.LevelCode))))
+                        .OrderBy(candidate => JlptCurriculum.Rank(candidate.LevelCode))
+                        .ThenByDescending(candidate => lessonsWithPractice.Contains(candidate.Id))
+                        .ThenByDescending(candidate => candidate.ProgressPercent)
+                        .ThenBy(candidate => candidate.Id)
+                        .FirstOrDefault();
+                    if (foundation is not null)
+                    {
+                        day.LessonIds[index] = foundation.Id;
+                        day.Lessons[index] = foundation.Title;
+                        foundationLevels.Add($"{SkillGroupLabel(foundation.Group)} {foundation.LevelCode}");
+                        lesson = foundation;
+                        rank = JlptCurriculum.Rank(lesson.LevelCode);
+                        replaced++;
+                    }
+                    seen.Add((lesson.Group, rank));
+                }
+
+                if (foundationLevels.Count == 0) continue;
+                var orderedLessons = day.LessonIds.Select(id => catalog[id])
+                    .OrderBy(lesson => JlptCurriculum.Rank(lesson.LevelCode))
+                    .ThenBy(lesson => lesson.Group).ThenBy(lesson => lesson.Id).ToList();
+                day.LessonIds = orderedLessons.Select(lesson => lesson.Id).ToList();
+                day.Lessons = orderedLessons.Select(lesson => lesson.Title).ToList();
+                day.Title = "Củng cố nền tảng trước khi nâng cấp";
+                day.Focus = "Ưu tiên bài nền " + string.Join(", ", foundationLevels.Distinct()) +
+                    "; học các bài trong ngày theo cấp độ từ thấp đến cao.";
+            }
+
+            return replaced;
+        }
+
         private static string? ValidateSkillPracticeBalance(AiLearningPathResult result,
-            IReadOnlyDictionary<int, CatalogLesson> catalog, IReadOnlyList<SkillAssessment> assessments)
+            IReadOnlyDictionary<int, CatalogLesson> catalog, IReadOnlyList<SkillAssessment> assessments,
+            IReadOnlyDictionary<JlptStudySkill, double> studyShare, IReadOnlySet<int> lessonsWithPractice)
         {
             var maintenance = assessments.Where(item => item.MeetsTarget).Select(item => item.Group).ToHashSet();
-            if (maintenance.Count == 0) return null;
             var counts = result.DailySchedules.SelectMany(day => day.LessonIds)
                 .GroupBy(id => catalog[id].Group).ToDictionary(group => group.Key, group => group.Count());
+            var eligibleCounts = catalog.Values.GroupBy(lesson => lesson.Group).ToDictionary(group => group.Key, group => group.Count());
+            var total = counts.Values.Sum();
+
+            // The AI sees the target share in the prompt, but selected IDs are the actual workload.
+            // Allow slack for a short batch or scarce content while rejecting a visibly flat schedule.
+            foreach (var assessment in assessments.Where(item => item.HasData && !item.MeetsTarget))
+            {
+                if (eligibleCounts.GetValueOrDefault(assessment.Group) < 2) continue;
+                var minimum = (int)Math.Floor(total * studyShare.GetValueOrDefault(assessment.Group) / 100d * 0.65d);
+                if (minimum >= 2 && counts.GetValueOrDefault(assessment.Group) < minimum)
+                    return $"tăng số lượt Lesson {assessment.Label} theo tỷ trọng ôn luyện từ kết quả đánh giá";
+            }
+
+            if (maintenance.Count == 0) return null;
             var maintenanceCount = maintenance.Max(skill => counts.GetValueOrDefault(skill));
             if (maintenanceCount == 0) return null;
-            var eligibleCounts = catalog.Values.GroupBy(lesson => lesson.Group).ToDictionary(group => group.Key, group => group.Count());
 
             var underPracticed = assessments.FirstOrDefault(item => item.HasData && !item.MeetsTarget &&
                 eligibleCounts.GetValueOrDefault(item.Group) >= 2 &&
                 counts.GetValueOrDefault(item.Group) <= maintenanceCount);
-            return underPracticed is null ? null
-                : $"xếp nhiều lượt bài {underPracticed.Label} hơn kỹ năng đã đạt mốc mục tiêu";
+            if (underPracticed is not null)
+                return $"xếp nhiều lượt bài {underPracticed.Label} hơn kỹ năng đã đạt mốc mục tiêu";
+
+            var practiceCounts = result.DailySchedules.SelectMany(day => day.LessonIds)
+                .Where(lessonsWithPractice.Contains).Distinct()
+                .GroupBy(id => catalog[id].Group).ToDictionary(group => group.Key, group => group.Count());
+            if (practiceCounts.Values.Sum() < 4) return null;
+            var maintenancePracticeCount = maintenance.Max(skill => practiceCounts.GetValueOrDefault(skill));
+            if (maintenancePracticeCount == 0) return null;
+            var availablePracticeCounts = catalog.Values.Where(lesson => lessonsWithPractice.Contains(lesson.Id))
+                .GroupBy(lesson => lesson.Group).ToDictionary(group => group.Key, group => group.Count());
+            var weakPractice = assessments.FirstOrDefault(item => item.HasData && !item.MeetsTarget &&
+                availablePracticeCounts.GetValueOrDefault(item.Group) >= 2 &&
+                practiceCounts.GetValueOrDefault(item.Group) <= maintenancePracticeCount);
+            return weakPractice is null ? null
+                : $"chọn thêm Lesson {weakPractice.Label} có Quick Check để tăng bài tập luyện kỹ năng yếu";
         }
 
         private static string? ValidateSkillProgression(AiLearningPathResult result, Dictionary<int, CatalogLesson> catalog,
