@@ -230,6 +230,7 @@ namespace RikiPath.WebApi.Controllers
         /// <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
         /// <response code="403">Không có quyền: Token không có role Learner.</response>
         /// <response code="500">Lỗi server khi tạo attempt.</response>
+        [RequireFeature(FeatureCodes.PlacementTest)]
         [HttpPost("placement/start")]
         [ProducesResponseType(typeof(ApiResponse<PlacementAttemptSnapshotResponse>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResponse<PlacementAttemptSnapshotResponse>), StatusCodes.Status400BadRequest)]

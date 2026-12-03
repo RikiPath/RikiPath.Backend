@@ -23,6 +23,7 @@ public sealed class SubscriptionAccessService(
     public const int OrderPrefix = 900_000_000;
 
     public const string CategorySelfStudy = "self_study";
+    public const string CategoryAiPack = "ai_pack";
     public const string CategorySpeaking = "speaking";
     public const string CategoryWriting = "writing";
     public const string CategoryAiGrading = "ai_grading";
@@ -33,12 +34,30 @@ public sealed class SubscriptionAccessService(
     public static readonly IReadOnlySet<string> SellableCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         CategorySelfStudy,
+        CategoryAiPack,
+        CategoryCombo,
+    };
+
+    public static readonly IReadOnlySet<string> LegacyAiCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
         CategorySpeaking,
         CategoryWriting,
         CategoryAiGrading,
         CategoryLearningPath,
+    };
+
+    public static readonly IReadOnlySet<string> UnifiedAiCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        CategorySelfStudy,
+        CategoryAiPack,
         CategoryCombo,
     };
+
+    public static bool IsLegacyAiCategory(string? category)
+        => !string.IsNullOrWhiteSpace(category) && LegacyAiCategories.Contains(category.Trim());
+
+    public static bool IsUnifiedAiCategory(string? category)
+        => !string.IsNullOrWhiteSpace(category) && UnifiedAiCategories.Contains(category.Trim());
 
     public static bool IsUnlimitedExpiry(DateTime? endDate)
         => !endDate.HasValue || endDate.Value.Year >= 2099;
@@ -51,7 +70,8 @@ public sealed class SubscriptionAccessService(
                 return CategoryMentorLegacy;
 
             var normalized = plan.PlanCategory?.Trim().ToLowerInvariant();
-            if (!string.IsNullOrEmpty(normalized) && SellableCategories.Contains(normalized))
+            if (!string.IsNullOrEmpty(normalized) &&
+                (SellableCategories.Contains(normalized) || LegacyAiCategories.Contains(normalized)))
             {
                 if (normalized == CategorySelfStudy && planId is SpeakingPlan or WritingPlan or GradingCredit or LearningPathCredit)
                 {
@@ -80,7 +100,8 @@ public sealed class SubscriptionAccessService(
     }
 
     public static bool IsCreditCategory(string? category)
-        => string.Equals(category, CategoryAiGrading, StringComparison.OrdinalIgnoreCase)
+        => string.Equals(category, CategoryAiPack, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(category, CategoryAiGrading, StringComparison.OrdinalIgnoreCase)
         || string.Equals(category, CategoryLearningPath, StringComparison.OrdinalIgnoreCase);
 
     public static bool IsCredit(int planId) => planId is GradingCredit or LearningPathCredit;
@@ -90,7 +111,7 @@ public sealed class SubscriptionAccessService(
            && plan.IsActive
            && !plan.IsDeleted
            && plan.MeetingSessionCount == 0
-           && ResolveCategory(plan, plan.Id) != CategoryMentorLegacy;
+           && SellableCategories.Contains(ResolveCategory(plan, plan.Id));
 
     private static string OrderCategory(UserSubscription order)
         => !string.IsNullOrWhiteSpace(order.PlanCategorySnapshot)
@@ -149,11 +170,13 @@ public sealed class SubscriptionAccessService(
             : IsUnlimitedExpiry(studyExpiresAt)
                 ? null
                 : (int)Math.Ceiling((studyExpiresAt!.Value - now).TotalDays);
-        var grading = active.Where(s => OrderCategory(s) is CategoryAiGrading or CategorySelfStudy or CategoryCombo)
-            .Sum(RemainingAi);
-        // TEMPORARY AI TEST ACCESS: restore the purchase-based Speaking/Writing checks when testing ends.
-        // var speaking = active.Any(s => OrderCategory(s) is CategorySpeaking or CategoryCombo) || study is not null || grading > 0;
-        // var writing = active.Any(s => OrderCategory(s) is CategoryWriting or CategoryCombo) || study is not null || grading > 0;
+        var unifiedAi = SaturatingSumRemainingAi(active.Where(s => IsUnifiedAiCategory(OrderCategory(s))));
+        var aiGradingLegacy = SaturatingSumRemainingAi(active.Where(s => OrderCategory(s) == CategoryAiGrading));
+        var speakingLegacy = SaturatingSumRemainingAi(active.Where(s => OrderCategory(s) == CategorySpeaking));
+        var writingLegacy = SaturatingSumRemainingAi(active.Where(s => OrderCategory(s) == CategoryWriting));
+        var learningPathLegacy = SaturatingSumRemainingAi(active.Where(s => OrderCategory(s) == CategoryLearningPath));
+
+        var grading = SaturatingSum([unifiedAi, aiGradingLegacy]);
         var allFeatures = await unitOfWork.Features.Query().AsNoTracking()
             .Where(f => !f.IsDeleted && f.Category != CategoryMentorLegacy)
             .OrderBy(f => f.SortOrder).ThenBy(f => f.Id)
@@ -168,25 +191,34 @@ public sealed class SubscriptionAccessService(
                     LockReason = null, UnlockPath = null }
                 : entitlement;
         }).ToList();
-        var speaking = evaluatedFeatures.FirstOrDefault(f => f.Code == FeatureCodes.AiSpeaking)?.Allowed
-            ?? (active.Any(s => OrderCategory(s) is CategorySpeaking or CategoryCombo) || study is not null || grading > 0);
-        var writing = evaluatedFeatures.FirstOrDefault(f => f.Code == FeatureCodes.AiWriting)?.Allowed
-            ?? (active.Any(s => OrderCategory(s) is CategoryWriting or CategoryCombo) || study is not null || grading > 0);
+        var speakingAllowed = evaluatedFeatures.FirstOrDefault(f => f.Code == FeatureCodes.AiSpeaking)?.Allowed ?? false;
+        var writingAllowed = evaluatedFeatures.FirstOrDefault(f => f.Code == FeatureCodes.AiWriting)?.Allowed ?? false;
+        var legacyBalances = BuildLegacyAiBalances(active);
+        var aiFeatureCosts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["speaking"] = GetCreditCost("speaking"),
+            ["writing"] = GetCreditCost("writing"),
+            ["learning_path"] = GetCreditCost("learning_path"),
+            [MockTestExplanationService.CreditFeature] = GetCreditCost(MockTestExplanationService.CreditFeature),
+        };
 
         return new StudyAccessResponse(
             study is not null,
             study is null ? null : (study.PlanNameSnapshot ?? study.SubscriptionPlan?.Name),
-            speaking,
-            writing,
+            speakingAllowed,
+            writingAllowed,
             grading,
-            active.Where(s => OrderCategory(s) == CategorySpeaking).Sum(RemainingAi),
-            active.Where(s => OrderCategory(s) == CategoryWriting).Sum(RemainingAi),
-            active.Where(s => OrderCategory(s) == CategoryLearningPath).Sum(RemainingAi),
+            speakingLegacy,
+            writingLegacy,
+            learningPathLegacy,
             0,
             purchases.Select(s => ToPurchasedStudyPlan(s, now)).ToList(),
             studyExpiresAt,
             studyDaysRemaining,
-            evaluatedFeatures);
+            evaluatedFeatures,
+            unifiedAi,
+            legacyBalances,
+            aiFeatureCosts);
     }
 
     public async Task<PagedSubscriptionHistoryResponse> GetPurchaseHistoryAsync(
@@ -338,7 +370,7 @@ public sealed class SubscriptionAccessService(
 
         var errCode = evaluated.AccessSource == "LOCKED" && evaluated.Code == FeatureCodes.LessonsContent && mode == FeatureAccessModes.PlanRequired
             ? "SELF_STUDY_PACKAGE_REQUIRED"
-            : evaluated.RequiresCredit && evaluated.CreditsRemaining <= 0 &&
+            : evaluated.RequiresCredit && evaluated.CreditsRemaining < evaluated.CreditCost &&
               (mode == FeatureAccessModes.CreditRequired || (mode == FeatureAccessModes.PlanAndCredit && evaluated.GrantedByPlanName is not null))
                 ? "AI_CREDIT_REQUIRED"
                 : "FEATURE_PLAN_REQUIRED";
@@ -392,14 +424,14 @@ public sealed class SubscriptionAccessService(
             return new FeatureEntitlementDto(
                 feature.Id, feature.Code, feature.Name, feature.Description, feature.Category,
                 mode, feature.IsCoreFree, false, "DISABLED", null, false, 0,
-                SuspendedMessage, null, routes);
+                SuspendedMessage, null, routes, 0);
         }
 
         if (mode == FeatureAccessModes.Free)
         {
             return new FeatureEntitlementDto(
                 feature.Id, feature.Code, feature.Name, feature.Description, feature.Category,
-                mode, feature.IsCoreFree, true, "FREE", null, false, 0, null, null, routes);
+                mode, feature.IsCoreFree, true, "FREE", null, false, 0, null, null, routes, 0);
         }
 
         var matchingPlan = activeGrants.FirstOrDefault(grant =>
@@ -412,6 +444,7 @@ public sealed class SubscriptionAccessService(
             : SaturatingSum(activeGrants
                 .Where(grant => SupportsCredit(grant.Category, creditKey))
                 .Select(grant => grant.AiQuotaRemaining));
+        var creditCost = string.IsNullOrWhiteSpace(creditKey) ? 0 : GetCreditCost(creditKey);
 
         return mode switch
         {
@@ -425,30 +458,30 @@ public sealed class SubscriptionAccessService(
                         ? "Bạn cần gói tự học đang hiệu lực."
                         : $"Tính năng {feature.Name} yêu cầu gói học phù hợp."),
                 matchingPlan is not null ? null : "/plans/",
-                routes),
+                routes, 0),
 
             FeatureAccessModes.CreditRequired => new FeatureEntitlementDto(
                 feature.Id, feature.Code, feature.Name, feature.Description, feature.Category,
-                mode, false, creditsRemaining > 0, creditsRemaining > 0 ? "CREDIT" : "LOCKED",
+                mode, false, creditsRemaining >= creditCost, creditsRemaining >= creditCost ? "CREDIT" : "LOCKED",
                 null, true, creditsRemaining,
-                creditsRemaining > 0 ? null : "Bạn chưa có lượt AI cho tính năng này. Vào Mua gói để mua thêm lượt.",
-                creditsRemaining > 0 ? null : "/plans/",
-                routes),
+                creditsRemaining >= creditCost ? null : "Bạn không đủ lượt AI để thực hiện thao tác này.",
+                creditsRemaining >= creditCost ? null : "/plans/",
+                routes, creditCost),
 
             FeatureAccessModes.PlanAndCredit => new FeatureEntitlementDto(
                 feature.Id, feature.Code, feature.Name, feature.Description, feature.Category,
-                mode, false, matchingPlan is not null && creditsRemaining > 0,
-                matchingPlan is not null && creditsRemaining > 0 ? "PLAN_AND_CREDIT" : "LOCKED",
+                mode, false, matchingPlan is not null && creditsRemaining >= creditCost,
+                matchingPlan is not null && creditsRemaining >= creditCost ? "PLAN_AND_CREDIT" : "LOCKED",
                 matchingPlan?.PlanName, true, creditsRemaining,
                 matchingPlan is null
                     ? $"Tính năng {feature.Name} yêu cầu gói học phù hợp và lượt AI."
-                    : (creditsRemaining > 0 ? null : "Bạn đã hết lượt AI khả dụng cho tính năng này."),
-                matchingPlan is not null && creditsRemaining > 0 ? null : "/plans/",
-                routes),
+                    : (creditsRemaining >= creditCost ? null : "Bạn không đủ lượt AI để thực hiện thao tác này."),
+                matchingPlan is not null && creditsRemaining >= creditCost ? null : "/plans/",
+                routes, creditCost),
 
             _ => new FeatureEntitlementDto(
                 feature.Id, feature.Code, feature.Name, feature.Description, feature.Category,
-                FeatureAccessModes.Free, feature.IsCoreFree, true, "FREE", null, false, 0, null, null, routes),
+                FeatureAccessModes.Free, feature.IsCoreFree, true, "FREE", null, false, 0, null, null, routes, 0),
         };
     }
 
@@ -482,14 +515,69 @@ public sealed class SubscriptionAccessService(
         };
     }
 
-    private static bool SupportsCredit(string category, string feature) => feature switch
+    private static bool SupportsCredit(string category, string feature)
     {
-        "learning_path" => category is CategoryLearningPath or CategoryCombo,
-        "speaking" => category is CategorySpeaking or CategoryAiGrading or CategorySelfStudy or CategoryCombo,
-        "writing" => category is CategoryWriting or CategoryAiGrading or CategorySelfStudy or CategoryCombo,
-        MockTestExplanationService.CreditFeature => category is CategoryAiGrading or CategorySelfStudy or CategoryCombo,
-        _ => false
+        if (IsUnifiedAiCategory(category))
+            return feature is "speaking" or "writing" or "learning_path" or MockTestExplanationService.CreditFeature;
+
+        return feature switch
+        {
+            "learning_path" => string.Equals(category, CategoryLearningPath, StringComparison.OrdinalIgnoreCase),
+            "speaking" => string.Equals(category, CategorySpeaking, StringComparison.OrdinalIgnoreCase)
+                       || string.Equals(category, CategoryAiGrading, StringComparison.OrdinalIgnoreCase),
+            "writing" => string.Equals(category, CategoryWriting, StringComparison.OrdinalIgnoreCase)
+                      || string.Equals(category, CategoryAiGrading, StringComparison.OrdinalIgnoreCase),
+            MockTestExplanationService.CreditFeature => string.Equals(category, CategoryAiGrading, StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+    }
+
+    public static string? FeatureCodeForCreditKey(string? feature) => feature?.Trim().ToLowerInvariant() switch
+    {
+        "speaking" => FeatureCodes.AiSpeaking,
+        "writing" => FeatureCodes.AiWriting,
+        "learning_path" => FeatureCodes.AiLearningPath,
+        MockTestExplanationService.CreditFeature => FeatureCodes.AiMockExplanation,
+        _ => null,
     };
+
+    public static int GetCreditCost(string? feature) => feature?.Trim().ToLowerInvariant() switch
+    {
+        "speaking" => 1,
+        "writing" => 1,
+        "learning_path" => 1,
+        MockTestExplanationService.CreditFeature => 1,
+        _ => 1,
+    };
+
+    private static List<LegacyAiBalanceDto> BuildLegacyAiBalances(IReadOnlyList<UserSubscription> activeOrders)
+    {
+        var orderPriority = new Dictionary<string, (string Label, int Order)>(StringComparer.OrdinalIgnoreCase)
+        {
+            [CategorySpeaking] = ("Luyện nói AI (gói cũ)", 0),
+            [CategoryWriting] = ("Luyện viết AI (gói cũ)", 1),
+            [CategoryAiGrading] = ("Chấm AI nói/viết (gói cũ)", 2),
+            [CategoryLearningPath] = ("Tạo lộ trình AI (gói cũ)", 3),
+        };
+
+        return activeOrders
+            .Where(s => IsLegacyAiCategory(OrderCategory(s)) && RemainingAi(s) > 0)
+            .GroupBy(OrderCategory, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var remaining = SaturatingSumRemainingAi(g);
+                var earliest = g
+                    .Where(s => s.EndDate.HasValue && !IsUnlimitedExpiry(s.EndDate))
+                    .Select(s => (DateTime?)DateTime.SpecifyKind(s.EndDate!.Value, DateTimeKind.Utc))
+                    .OrderBy(d => d)
+                    .FirstOrDefault();
+                var label = orderPriority.TryGetValue(g.Key, out var meta) ? meta.Label : g.Key;
+                return (Sort: meta.Order, Item: new LegacyAiBalanceDto(g.Key, label, remaining, earliest));
+            })
+            .OrderBy(x => x.Sort)
+            .Select(x => x.Item)
+            .ToList();
+    }
 
     /// <summary>PayOS hosted-checkout link lifetime for a self-study order; the order is held Pending for the same window.</summary>
     public static readonly TimeSpan PaymentLinkLifetime = TimeSpan.FromMinutes(15);
@@ -777,9 +865,13 @@ public sealed class SubscriptionAccessService(
         order.PaymentStatus = PaymentStatus.Paid;
         order.PaymentTransactionId = reference;
         order.StartDate = now;
-        if (IsCreditCategory(category) || IsCredit(order.SubscriptionPlanId))
+        if (durationDays <= 0 || IsCredit(order.SubscriptionPlanId))
         {
             order.EndDate = null;
+        }
+        else if (string.Equals(category, CategoryAiPack, StringComparison.OrdinalIgnoreCase))
+        {
+            order.EndDate = now.AddDays(durationDays);
         }
         else
         {
@@ -799,7 +891,7 @@ public sealed class SubscriptionAccessService(
         // TEMPORARY AI TEST ACCESS: comment out this return to restore paid AI credit reservation below.
         if (actor.Role == Role.Learner)
         {
-            var featureCode = feature switch
+            var testFeatureCode = feature switch
             {
                 "learning_path" => FeatureCodes.AiLearningPath,
                 "speaking" => FeatureCodes.AiSpeaking,
@@ -807,9 +899,9 @@ public sealed class SubscriptionAccessService(
                 MockTestExplanationService.CreditFeature => FeatureCodes.AiMockExplanation,
                 _ => null,
             };
-            if (featureCode is not null)
+            if (testFeatureCode is not null)
             {
-                var decision = await EvaluateFeatureAsync(featureCode, ct);
+                var decision = await EvaluateFeatureAsync(testFeatureCode, ct);
                 if (!decision.Allowed)
                     return ApiResponse<T>.Fail(decision.Message ?? SuspendedMessage, decision.StatusCode,
                         errorCode: decision.ErrorCode ?? "FEATURE_DISABLED");
@@ -817,26 +909,109 @@ public sealed class SubscriptionAccessService(
             return await operation();
         }
 
+        var featureCode = FeatureCodeForCreditKey(feature);
+        Feature? featureEntity = null;
+        var mode = FeatureAccessModes.CreditRequired;
+        if (!string.IsNullOrWhiteSpace(featureCode))
+        {
+            featureEntity = await unitOfWork.Features.Query().AsNoTracking()
+                .FirstOrDefaultAsync(f => !f.IsDeleted && f.Code == featureCode, ct);
+            if (featureEntity is not null)
+                mode = EffectiveMode(featureEntity);
+        }
+
+        if (mode == FeatureAccessModes.Disabled)
+            return ApiResponse<T>.Fail(SuspendedMessage, HttpStatusCode.Forbidden, errorCode: "FEATURE_DISABLED");
+
+        if (mode == FeatureAccessModes.Free)
+            return await operation();
+
+        if (mode == FeatureAccessModes.PlanRequired)
+        {
+            var planCheck = await EvaluateFeatureAsync(featureCode!, ct);
+            if (!planCheck.Allowed)
+                return ApiResponse<T>.Fail(
+                    planCheck.Message ?? "Bạn cần gói học đang hiệu lực.",
+                    planCheck.StatusCode,
+                    errorCode: planCheck.ErrorCode ?? "FEATURE_PLAN_REQUIRED");
+            return await operation();
+        }
+
+        var cost = GetCreditCost(feature);
         var userId = actor.Id;
-        int? reservationId = null;
+        List<(int OrderId, int Taken)> reservations = [];
+        var missingRequiredPlan = false;
+        string? planRequiredMessage = null;
+
         await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
+            reservations.Clear();
+            missingRequiredPlan = false;
             if (await unitOfWork.UserAccounts.GetByIdForUpdateAsync(userId, token) is null) return;
             var now = DateTime.UtcNow;
-            var orders = await unitOfWork.UserSubscriptions.Query()
-                .Include(s => s.SubscriptionPlan)
-                .Where(s => s.UserId == userId && !s.IsDeleted && s.PaymentStatus == PaymentStatus.Paid &&
-                    s.AiGradingUsedCount < s.AiGradingQuota)
-                .OrderBy(s => s.EndDate == null).ThenBy(s => s.EndDate).ThenBy(s => s.Id).ToListAsync(token);
-            var credit = orders.FirstOrDefault(s => IsActive(s, now) && Supports(s, feature));
-            if (credit is null) return;
-            credit.AiGradingUsedCount++;
-            await unitOfWork.SaveChangesAsync(token);
-            reservationId = credit.Id;
+            var query = unitOfWork.UserSubscriptions.Query();
+            query = mode == FeatureAccessModes.PlanAndCredit
+                ? query.Include(s => s.SubscriptionPlan).ThenInclude(p => p!.Features)
+                : query.Include(s => s.SubscriptionPlan);
+
+            var activePaid = (await query
+                .Where(s => s.UserId == userId && !s.IsDeleted && s.PaymentStatus == PaymentStatus.Paid)
+                .ToListAsync(token))
+                .Where(s => IsActive(s, now))
+                .ToList();
+
+            if (mode == FeatureAccessModes.PlanAndCredit && featureEntity is not null)
+            {
+                var grants = ToGrantSnapshots(activePaid);
+                var hasPlan = grants.Any(grant =>
+                    grant.FeatureIds.Contains(featureEntity.Id) ||
+                    (featureEntity.Code == FeatureCodes.LessonsContent && grant.Category is CategorySelfStudy or CategoryCombo));
+                if (!hasPlan)
+                {
+                    missingRequiredPlan = true;
+                    planRequiredMessage = $"Tính năng {featureEntity.Name} yêu cầu gói học phù hợp và lượt AI.";
+                    return;
+                }
+            }
+
+            // Draw narrow legacy scoped credits before versatile unified credits, and expiring credits before non-expiring credits.
+            var eligible = activePaid
+                .Where(s => RemainingAi(s) > 0 && Supports(s, feature))
+                .OrderBy(s => IsUnifiedAiCategory(OrderCategory(s)) ? 1 : 0)
+                .ThenBy(s => s.EndDate == null ? 1 : 0)
+                .ThenBy(s => s.EndDate)
+                .ThenBy(s => s.Id)
+                .ToList();
+
+            if (SaturatingSumRemainingAi(eligible) < cost)
+                return;
+
+            var remainingCost = cost;
+            foreach (var order in eligible)
+            {
+                if (remainingCost <= 0) break;
+                var available = RemainingAi(order);
+                var take = Math.Min(available, remainingCost);
+                if (take <= 0) continue;
+                order.AiGradingUsedCount += take;
+                remainingCost -= take;
+                reservations.Add((order.Id, take));
+            }
+
+            if (remainingCost == 0)
+                await unitOfWork.SaveChangesAsync(token);
+            else
+                reservations.Clear();
         }, ct);
 
-        if (reservationId is null)
-            return ApiResponse<T>.Fail("Bạn chưa có lượt AI cho tính năng này. Vào Mua gói để mua thêm lượt.",
+        if (missingRequiredPlan)
+            return ApiResponse<T>.Fail(
+                planRequiredMessage ?? "Tính năng này yêu cầu gói học phù hợp.",
+                HttpStatusCode.Forbidden,
+                errorCode: "FEATURE_PLAN_REQUIRED");
+
+        if (reservations.Count == 0)
+            return ApiResponse<T>.Fail("Bạn không đủ lượt AI để thực hiện thao tác này.",
                 HttpStatusCode.Forbidden, errorCode: "AI_CREDIT_REQUIRED");
 
         var succeeded = false;
@@ -845,21 +1020,24 @@ public sealed class SubscriptionAccessService(
             var result = await operation();
             succeeded = result.IsSuccess && (delivered is null || delivered(result.Result));
             if (succeeded)
-                logger?.LogInformation("AI credit consumed. UserId={UserId} Feature={Feature} PurchaseId={PurchaseId} Credits={Credits}",
-                    userId, feature, reservationId.Value, 1);
+                logger?.LogInformation("AI credit consumed. UserId={UserId} Feature={Feature} Orders={Orders} Credits={Credits}",
+                    userId, feature, string.Join(',', reservations.Select(r => $"{r.OrderId}:{r.Taken}")), cost);
             return result;
         }
         finally
         {
-            if (!succeeded)
+            if (!succeeded && reservations.Count > 0)
                 await unitOfWork.ExecuteInTransactionAsync(async token =>
                 {
                     await unitOfWork.UserAccounts.GetByIdForUpdateAsync(userId, token);
-                    // An atomic update avoids overwriting usage from another request.
-                    await unitOfWork.UserSubscriptions.Query()
-                        .Where(s => s.Id == reservationId.Value && s.AiGradingUsedCount > 0)
-                        .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.AiGradingUsedCount,
-                            s => s.AiGradingUsedCount - 1), token);
+                    foreach (var (orderId, taken) in reservations)
+                    {
+                        // An atomic update avoids overwriting usage from another request.
+                        await unitOfWork.UserSubscriptions.Query()
+                            .Where(s => s.Id == orderId && s.AiGradingUsedCount >= taken)
+                            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.AiGradingUsedCount,
+                                s => s.AiGradingUsedCount - taken), token);
+                    }
                 }, CancellationToken.None);
         }
     }
@@ -903,6 +1081,12 @@ public sealed record StudyPlanFeatureDto(
     string Category,
     string AccessMode);
 
+public sealed record LegacyAiBalanceDto(
+    string Category,
+    string Label,
+    int Remaining,
+    DateTime? EarliestExpiryUtc = null);
+
 public sealed record FeatureEntitlementDto(
     int FeatureId,
     string Code,
@@ -918,7 +1102,8 @@ public sealed record FeatureEntitlementDto(
     int CreditsRemaining,
     string? LockReason,
     string? UnlockPath,
-    IReadOnlyList<string> Routes);
+    IReadOnlyList<string> Routes,
+    int CreditCost = 0);
 
 public sealed record FeatureAccessDecision(
     bool Allowed,
@@ -960,4 +1145,7 @@ public sealed record StudyAccessResponse(bool Active, string? PlanName, bool Spe
     int AiGradingUsesRemaining, int SpeakingUsesRemaining, int WritingUsesRemaining, int LearningPathUsesRemaining,
     int MentorSessionsRemaining, IReadOnlyList<PurchasedStudyPlan> Purchases,
     DateTime? SelfStudyExpiresAt, int? SelfStudyDaysRemaining,
-    IReadOnlyList<FeatureEntitlementDto>? Features = null);
+    IReadOnlyList<FeatureEntitlementDto>? Features = null,
+    int UnifiedAiUsesRemaining = 0,
+    IReadOnlyList<LegacyAiBalanceDto>? LegacyAiBalances = null,
+    IReadOnlyDictionary<string, int>? AiFeatureCosts = null);
