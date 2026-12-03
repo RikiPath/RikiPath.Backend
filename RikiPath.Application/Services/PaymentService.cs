@@ -43,6 +43,12 @@ public sealed class PaymentService(
             }
 
             var code = callback.OrderCode;
+            if (code >= CourseOrderCodes.V2Base)
+            {
+                return CourseOrderCodes.TryGetCourseId(code, out var courseId)
+                    ? await HandleCoursePaymentAsync(courseId, callback, webhook, ct)
+                    : Ignored(code, "order code is not a RikiPath course order");
+            }
             if (code >= StudyOrderCodes.V2Base)
             {
                 return StudyOrderCodes.TryGetPurchaseId(code, out var v2Id)
