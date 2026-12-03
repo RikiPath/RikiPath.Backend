@@ -342,6 +342,8 @@ internal class Program
 
         builder.Services.AddOpenAiFeatures(configuration);
         builder.Services.AddScoped<RikiPath.Application.Services.SubscriptionAccessService>();
+        // Process-local record of each learner's running AI learning-path generation (real stages only).
+        builder.Services.AddSingleton<RikiPath.Application.Services.LearningPathGenerationTracker>();
         builder.Services.AddScoped<RikiPath.Application.Services.AdaptiveSkillProfileService>();
         builder.Services.AddScoped<RikiPath.Application.Services.MockTestExplanationService>();
         builder.Services.AddScoped<RikiPath.Application.Services.ManualContentService>();
@@ -550,6 +552,15 @@ internal class Program
             });
         });
         var app = builder.Build();
+
+        if (app.Environment.IsEnvironment("M4E2E"))
+        {
+            // The deterministic stub writes real learning-path rows into whatever database this process
+            // is connected to; make that impossible to miss so stub plans never reach a shared database.
+            app.Logger.LogWarning(
+                "M4E2E environment: AI learning paths come from the deterministic test stub, not a real AI model. " +
+                "Every generated path is test data; run this environment only against a disposable database.");
+        }
 
         // 10. Middleware Pipeline
         app.UseForwardedHeaders();
