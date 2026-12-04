@@ -498,6 +498,7 @@ namespace RikiPath.Application.Services
                 var ctaHref = category switch
                 {
                     SubscriptionAccessService.CategorySelfStudy or SubscriptionAccessService.CategoryCombo => "/lessons/",
+                    SubscriptionAccessService.CategoryAiPack => activePath is null ? "/roadmap/" : "/riki/speaking/",
                     SubscriptionAccessService.CategoryLearningPath => "/roadmap/",
                     SubscriptionAccessService.CategorySpeaking => "/riki/speaking/",
                     SubscriptionAccessService.CategoryWriting => "/riki/essay/",
