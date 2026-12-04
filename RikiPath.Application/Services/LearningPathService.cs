@@ -24,7 +24,8 @@ namespace RikiPath.Application.Services
         IAiLearningPathClient aiClient,
         IClaimService claimService,
         ILogger<LearningPathService> logger,
-        ILearnerSetupStateService? setupStateService = null) : ILearningPathService
+        ILearnerSetupStateService? setupStateService = null,
+        LearningPathGenerationTracker? generationTracker = null) : ILearningPathService
     {
         // ===== Constants =====
         private const int MaxPlanDays = 730;          // Giới hạn vận hành cho khoảng ôn trước ngày thi.
@@ -237,6 +238,7 @@ namespace RikiPath.Application.Services
                     HttpStatusCode.BadRequest, errorCode: "LEARNING_PATH_PLACEMENT_REQUIRED");
 
             // ---------- 3. Đánh giá riêng từ vựng / ngữ pháp / đọc hiểu / nghe hiểu ----------
+            generationTracker?.ReportStage(userId, LearningPathGenerationStages.Analyzing);
             var targetRank = JlptCurriculum.Rank(target.Code);
             var sectionAssessments = JlptSkillAssessmentPolicy.Assess(placementForPlan, target.Code);
             var assessments = ComputeSkillAssessments(sectionAssessments, targetRank);
@@ -270,11 +272,14 @@ namespace RikiPath.Application.Services
             var totalStudyDays = studyDeadline.HasValue ? (studyDeadline.Value - today).Days : recommendedStudyDays;
             if (totalStudyDays <= 0)
                 return ApiResponse<LearningPathResponse>.Fail(
-                    "Không còn ngày ôn trước ba ngày nghỉ sát kỳ thi. Vui lòng chọn kỳ thi sau.", HttpStatusCode.BadRequest);
+                    "Không còn ngày ôn trước ba ngày nghỉ sát kỳ thi. Vui lòng chọn kỳ thi sau.", HttpStatusCode.BadRequest,
+                    errorCode: "LEARNING_PATH_EXAM_TOO_SOON");
             if (totalStudyDays > MaxPlanDays)
                 return ApiResponse<LearningPathResponse>.Fail(
-                    "Chỉ hỗ trợ khoảng ôn tới ngày thi tối đa 730 ngày. Vui lòng chọn ngày thi gần hơn.", HttpStatusCode.BadRequest);
+                    "Chỉ hỗ trợ khoảng ôn tới ngày thi tối đa 730 ngày. Vui lòng chọn ngày thi gần hơn.", HttpStatusCode.BadRequest,
+                    errorCode: "LEARNING_PATH_PLAN_TOO_LONG");
             var planDays = Math.Min(totalStudyDays, ShortPlanDays);
+            var totalBatches = (planDays + ShortPlanDays - 1) / ShortPlanDays;
             var horizon = LearningPathPlanningPolicy.ClassifyHorizon(assessments.Max(a => a.GapLevels), recommendedStudyDays,
                 assessments.All(a => a.HasData));
 
@@ -359,6 +364,8 @@ namespace RikiPath.Application.Services
             {
                 for (var offset = 0; offset < planDays; offset += ShortPlanDays)
                 {
+                    generationTracker?.ReportStage(userId, LearningPathGenerationStages.Designing,
+                        completedBatches: offset / ShortPlanDays, totalBatches: totalBatches, planDurationDays: planDays);
                     var batchDays = Math.Min(ShortPlanDays, planDays - offset);
                     var batchPrompt = promptText
                         .Replace($"Lập đúng {Math.Min(planDays, ShortPlanDays)} ngày", $"Lập đúng {batchDays} ngày")
@@ -416,7 +423,8 @@ namespace RikiPath.Application.Services
                     }
                     if (batch is null)
                         return ApiResponse<LearningPathResponse>.Fail(
-                            $"AI trả về lịch không hợp lệ ({lastError}). Chưa lưu lộ trình dở dang.", HttpStatusCode.BadGateway);
+                            $"AI trả về lịch không hợp lệ ({lastError}). Chưa lưu lộ trình dở dang.", HttpStatusCode.BadGateway,
+                            errorCode: "LEARNING_PATH_AI_INVALID_OUTPUT");
                     skillFeedback ??= batch.SkillFeedback;
                     summaries.Add(batch.Summary);
                     focusTopics.AddRange(batch.FocusTopics);
@@ -477,6 +485,8 @@ namespace RikiPath.Application.Services
             feasibility += $" Lộ trình AI chỉ xếp {planDays} ngày ôn trước mắt; sau chặng này, hãy làm đề thi thử JLPT chung của hệ thống để đánh giá và tiếp tục ôn luyện.";
 
             // ---------- 7. Save DRAFT or first ACTIVE in a learner-row-locked transaction ----------
+            generationTracker?.ReportStage(userId, LearningPathGenerationStages.Saving,
+                completedBatches: totalBatches, totalBatches: totalBatches, planDurationDays: planDays);
             try
             {
                 var generatedAt = BusinessDateHelper.EnsureUtc(UtcNowProvider());
@@ -522,6 +532,7 @@ namespace RikiPath.Application.Services
                     ContentCoverageWarnings = coverageWarnings,
                     Phases = BuildPhases(today, planDays),
                     Summary = aiResult.Summary,
+                    IsTestFixture = RikiPath.Application.Common.LearningPathTestFixture.IsTestFixture(aiResult.Summary),
                     Strengths = strengths,
                     Weaknesses = weaknesses,
                     Feasibility = feasibility,
@@ -925,6 +936,7 @@ namespace RikiPath.Application.Services
             response.BaseActivePathId = stored.BaseActivePathId;
             response.PreviewExpiresAt = stored.PreviewExpiresAt;
             response.ConfirmedAt = stored.ConfirmedAt;
+            response.IsTestFixture = RikiPath.Application.Common.LearningPathTestFixture.IsTestFixture(response.Summary);
             RefreshDayAvailability(response);
             return response;
         }

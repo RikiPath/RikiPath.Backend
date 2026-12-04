@@ -115,6 +115,9 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> CreateStreamingSession(CancellationToken cancellationToken)
     {
+        var access = await subscriptions.EvaluateFeatureAsync(FeatureCodes.AiSpeaking, cancellationToken);
+        if (!access.Allowed)
+            return StatusCode((int)access.StatusCode, new { errorCode = access.ErrorCode ?? "AI_CREDIT_REQUIRED", errorMessage = access.Message });
         var result = await speechService.CreateStreamingSessionAsync(cancellationToken);
         return StatusCode(result.StatusCode, result);
     }

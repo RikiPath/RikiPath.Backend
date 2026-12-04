@@ -115,6 +115,7 @@ namespace RikiPath.WebApi.Controllers
         /// <response code="404">Không tìm thấy lesson.</response>
         /// <response code="500">Lỗi server khi lưu tiến độ.</response>
         [HttpPatch("lessons/{lessonId:int}/playback-position")]
+        [RequireFeature(FeatureCodes.LessonsContent)]
         [ProducesResponseType(typeof(ApiResponse<LessonDetailResponse>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResponse<LessonDetailResponse>), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -143,6 +144,7 @@ namespace RikiPath.WebApi.Controllers
         /// <response code="404">Bài học không tồn tại hoặc không khả dụng.</response>
         /// <response code="500">Không thể lưu trạng thái hoàn thành.</response>
         [HttpPost("lessons/{lessonId:int}/complete")]
+        [RequireFeature(FeatureCodes.LessonsContent)]
         [ProducesResponseType(typeof(ApiResponse<LessonDetailResponse>), StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]
         [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -159,6 +161,7 @@ namespace RikiPath.WebApi.Controllers
         }
 
         [HttpPost("lessons/{lessonId:int}/interact")]
+        [RequireFeature(FeatureCodes.LessonsContent)]
         public async Task<IActionResult> RecordInteraction(
             int lessonId,
             CancellationToken cancellationToken)
