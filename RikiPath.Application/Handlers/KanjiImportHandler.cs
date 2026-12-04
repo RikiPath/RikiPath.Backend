@@ -92,7 +92,10 @@ namespace RikiPath.Application.Handlers
             if (!isValidStrokeCount)
                 diff.Errors.Add("Stroke Count phải là số nguyên dương.");
 
-            ImportHandlerSupport.CheckLevel(levelCode, levelsByCode, ambiguousLevelCodes, diff.Errors);
+            if (!string.IsNullOrWhiteSpace(levelCode))
+                ImportHandlerSupport.CheckLevel(levelCode, levelsByCode, ambiguousLevelCodes, diff.Errors);
+            else if (string.IsNullOrWhiteSpace(lessonTitle))
+                diff.Errors.Add("Cần Certificate Level Code hoặc Lesson Title để liên kết hán tự.");
 
             if (!string.IsNullOrWhiteSpace(character))
             {
@@ -122,8 +125,8 @@ namespace RikiPath.Application.Handlers
                 OnYomi = onYomi,
                 KunYomi = kunYomi,
                 StrokeCount = strokeCount,
-                CertificateLevelCode = levelCode!,
-                CertificateLevelId = levelsByCode[levelCode!],
+                CertificateLevelCode = levelCode ?? string.Empty,
+                CertificateLevelId = string.IsNullOrWhiteSpace(levelCode) ? 0 : levelsByCode[levelCode],
                 LessonTitle = lessonTitle,
             };
 

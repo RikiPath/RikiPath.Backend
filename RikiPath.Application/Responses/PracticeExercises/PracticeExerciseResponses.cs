@@ -5,7 +5,7 @@ public class PracticeExerciseSummaryResponse
     public string? ImageUrl { get; set; }
     public int Id { get; set; }
     public int PracticeExerciseId => Id;
-    public double MinimumPassingScorePercent { get; set; } = 70;
+    public double MinimumPassingScorePercent { get; set; }
     public bool Passed { get; set; }
     public int LessonId { get; set; }
     public int? TopicId { get; set; }
@@ -31,7 +31,8 @@ public class PracticeExerciseAttemptResponse
     public int LessonId { get; set; }
     public int? TopicId { get; set; }
     public int? CertificateLevelId { get; set; }
-    public double PassingScorePercent { get; set; } = 70;
+    public double PassingScorePercent { get; set; }
+    public List<PracticePassageResponse> Passages { get; set; } = new();
     public List<PracticeExerciseQuestionResponse> Questions { get; set; } = new();
 }
 
@@ -41,7 +42,20 @@ public class PracticeExerciseQuestionResponse
     public int QuestionId { get; set; }
     public string QuestionText { get; set; } = string.Empty;
     public int SortOrder { get; set; }
+    public double Points { get; set; }
+    public string? PassageCode { get; set; }
     public List<PracticeExerciseOptionResponse> Options { get; set; } = new();
+}
+
+public class PracticePassageResponse
+{
+    public string PassageCode { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string? PassageText { get; set; }
+    public string? Instructions { get; set; }
+    public string? AudioUrl { get; set; }
+    public string? ImageUrl { get; set; }
+    public int SortOrder { get; set; }
 }
 
 public class PracticeExerciseOptionResponse
@@ -56,6 +70,8 @@ public class PracticeQuestionReviewResponse
 {
     public int QuestionId { get; set; }
     public int SortOrder { get; set; }
+    public double Points { get; set; }
+    public double EarnedPoints { get; set; }
     public string QuestionText { get; set; } = string.Empty;
     public int? SelectedOptionId { get; set; }
     public string? SelectedOptionText { get; set; }

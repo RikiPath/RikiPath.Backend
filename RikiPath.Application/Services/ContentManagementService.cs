@@ -54,10 +54,13 @@ namespace RikiPath.Application.Services
                             case ContentEntityType.Lesson:
                                 {
                                     currentLesson = null;
-                                    var languageSkillId = GetRequiredInt(row, "LanguageSkillId");
-                                    var skill = await unitOfWork.LanguageSkills.GetByIdAsync(languageSkillId, cancellationToken);
-                                    if (skill is null || skill.IsDeleted)
-                                        throw new InvalidOperationException($"LanguageSkillId {languageSkillId} không tồn tại hoặc đã bị xóa.");
+                                    var languageSkillId = GetOptionalInt(row, "LanguageSkillId");
+                                    if (languageSkillId is int skillId)
+                                    {
+                                        var skill = await unitOfWork.LanguageSkills.GetByIdAsync(skillId, cancellationToken);
+                                        if (skill is null || skill.IsDeleted)
+                                            throw new InvalidOperationException($"LanguageSkillId {skillId} không tồn tại hoặc đã bị xóa.");
+                                    }
 
                                     var title = GetRequired(row, "Title");
                                     var description = GetOptional(row, "Description");
@@ -292,6 +295,10 @@ namespace RikiPath.Application.Services
                                     var skill = await unitOfWork.LanguageSkills.GetByIdAsync(languageSkillId, cancellationToken);
                                     if (skill is null || skill.IsDeleted)
                                         throw new InvalidOperationException($"LanguageSkillId {languageSkillId} không tồn tại hoặc đã bị xóa.");
+                                    var passingScoreRaw = GetRequired(row, "PassingScorePercent");
+                                    if (!double.TryParse(passingScoreRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out var passingScore)
+                                        || !double.IsFinite(passingScore) || passingScore is <= 0 or > 100)
+                                        throw new InvalidOperationException("PassingScorePercent phải từ 1 đến 100.");
 
                                     await unitOfWork.PracticeExercises.AddAsync(new PracticeExercise
                                     {
@@ -299,6 +306,7 @@ namespace RikiPath.Application.Services
                                         Description = GetOptional(row, "Description"),
                                         Lesson = lesson,
                                         LanguageSkillId = languageSkillId,
+                                        PassingScorePercent = passingScore,
                                         SortOrder = GetOptionalInt(row, "SortOrder") ?? row.RowNumber,
                                     }, cancellationToken);
                                     break;

@@ -4,6 +4,7 @@ using RikiPath.Application.Responses;
 using Microsoft.AspNetCore.Mvc;
 using RikiPath.Application.Exceptions;
 using RikiPath.Application.IServices;
+using RikiPath.Application.IClients;
 using RikiPath.Application.Requests.Practice;
 using RikiPath.Domain.Enums;
 
@@ -13,7 +14,9 @@ namespace RikiPath.WebApi.Controllers;
 [ApiController]
 [Authorize]
 public class SpeechController(ISpeechToTextService speechService, SubscriptionAccessService subscriptions,
-    IPracticeSubmissionService practice) : ControllerBase
+    IPracticeSubmissionService practice, IAzurePronunciationAssessmentClient azurePronunciation,
+    ISpeakingAudioFeedbackClient audioFeedbackClient, IClaimService claims,
+    ILogger<SpeechController> logger) : ControllerBase
 {
     /// <summary>Issues a temporary Azure token for compatible streaming clients.</summary>
     [HttpGet("get-token")]
@@ -51,31 +54,56 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
     [Authorize(Roles = "Learner,Mentor")]
     [RequestSizeLimit(27 * 1024 * 1024)]
     public async Task<IActionResult> Grade(IFormFile audioFile, [FromForm] int certificateLevelId,
-        [FromForm] string? topic, CancellationToken cancellationToken)
+        [FromForm] string? topic, [FromForm] string? referenceText, CancellationToken cancellationToken)
     {
         if (certificateLevelId <= 0)
             return BadRequest(new { message = "Vui lòng chọn cấp độ JLPT." });
+        if (referenceText?.Length > 500)
+            return BadRequest(new { message = "Câu mẫu tối đa 500 ký tự." });
 
         try
         {
             var result = await subscriptions.UseAiAsync("speaking", async () =>
             {
-                var audio = await speechService.ConvertAndSaveAudioAsync(audioFile, cancellationToken);
+                PronunciationAssessmentResult? assessment = null;
+                SpeakingAudioFeedback? audioFeedback = null;
+                if (!string.IsNullOrWhiteSpace(referenceText))
+                {
+                    await using var recording = audioFile.OpenReadStream();
+                    assessment = await azurePronunciation.AssessAsync(recording, referenceText, cancellationToken);
+                    try
+                    {
+                        await using var recordingForAi = audioFile.OpenReadStream();
+                        audioFeedback = await audioFeedbackClient.AnalyzeAsync(claims.GetUserClaim().Id,
+                            recordingForAi, referenceText, assessment.Transcript, assessment, cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is AiQuotaExceededException or AiServiceException or HttpRequestException)
+                    {
+                        logger.LogWarning(ex, "Audio coaching unavailable; Azure assessment will still be saved.");
+                    }
+                }
+                var audio = assessment is null
+                    ? await speechService.ConvertAndSaveAudioAsync(audioFile, cancellationToken)
+                    : new RikiPath.Application.Responses.SpeechToText.RecordedSpeechResult(
+                        assessment.Transcript, await speechService.SaveAudioAsync(audioFile, cancellationToken));
                 return await practice.SubmitAsync(new SubmitPracticeRequest
                 {
                     Type = SubmissionType.Speaking,
                     CertificateLevelId = certificateLevelId,
                     TextContent = audio.Transcript,
                     AudioUrl = audio.AudioUrl,
-                    Topic = topic,
+                    Topic = referenceText ?? topic,
+                    PronunciationAssessment = assessment,
+                    SpeakingAudioFeedback = audioFeedback,
                 }, cancellationToken);
             }, cancellationToken, value => value?.Grading is not null);
             return StatusCode(result.StatusCode, result);
         }
         catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+        catch (InvalidDataException) { return UnprocessableEntity(new { message = "Azure Speech không nhận dạng được câu đọc. Vui lòng thu âm lại." }); }
         catch (AiQuotaExceededException ex) { return StatusCode(429, new { message = ex.Message }); }
         catch (AiServiceException ex) { return StatusCode(502, new { message = ex.Message }); }
-        catch (InvalidOperationException) { return StatusCode(503, new { message = "Dịch vụ audio AWS chưa sẵn sàng. Kiểm tra cấu hình AwsAudio." }); }
+        catch (InvalidOperationException) { return StatusCode(503, new { message = "Azure Speech hoặc dịch vụ lưu audio chưa sẵn sàng." }); }
         catch (Amazon.Runtime.AmazonServiceException) { return StatusCode(502, new { message = "Không thể lưu hoặc nhận dạng audio trên AWS. Kiểm tra quyền S3 và Transcribe." }); }
         catch (HttpRequestException) { return StatusCode(502, new { message = "Không thể kết nối dịch vụ chấm bài." }); }
     }

@@ -21,6 +21,82 @@ namespace RikiPath.Application.Services
         IReviewService? reviewService = null) : ILessonProgressService
     {
         private const int AutoCompleteThresholdPercent = 95;
+        private const int TopicPageSize = 20;
+
+        public async Task<ApiResponse<LearnerTopicSearchResponse>> SearchTopicsAsync(
+            string? query, int page, CancellationToken cancellationToken)
+        {
+            if (page < 1 || query?.Length > 100)
+                return ApiResponse<LearnerTopicSearchResponse>.Fail(
+                    "Trang hoặc từ khóa tìm kiếm không hợp lệ.", HttpStatusCode.BadRequest);
+
+            try
+            {
+                var (total, items) = await unitOfWork.Lessons.SearchLearnerTopicsAsync(
+                    query?.Trim() ?? string.Empty, page, TopicPageSize, cancellationToken);
+                return ApiResponse<LearnerTopicSearchResponse>.Success(new LearnerTopicSearchResponse
+                {
+                    Total = total,
+                    Page = page,
+                    PageSize = TopicPageSize,
+                    Items = items.Select(item => new LearnerTopicItemResponse
+                    {
+                        Id = item.Id,
+                        Title = item.Title,
+                        Description = item.Description,
+                        LessonCount = item.LessonCount,
+                    }).ToList(),
+                });
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception exception)
+            {
+                logger?.LogError(exception, "Failed to search learner topics.");
+                return ApiResponse<LearnerTopicSearchResponse>.Fail(
+                    "Không thể tìm chủ đề học.", HttpStatusCode.InternalServerError);
+            }
+        }
+
+        public async Task<ApiResponse<LearnerTopicLessonsResponse>> GetTopicLessonsAsync(
+            int topicId, int page, CancellationToken cancellationToken)
+        {
+            if (topicId <= 0 || page < 1)
+                return ApiResponse<LearnerTopicLessonsResponse>.Fail(
+                    "Chủ đề hoặc trang không hợp lệ.", HttpStatusCode.BadRequest);
+
+            try
+            {
+                var topic = await unitOfWork.Topics.FirstOrDefaultAsync(
+                    item => item.Id == topicId && !item.IsDeleted, cancellationToken);
+                if (topic is null)
+                    return ApiResponse<LearnerTopicLessonsResponse>.NotFound("Không tìm thấy chủ đề học.");
+
+                var userId = claimService.GetUserClaim().Id;
+                var (total, lessons) = await unitOfWork.Lessons.GetLearnerVisibleByTopicAsync(
+                    topicId, userId, page, TopicPageSize, cancellationToken);
+                if (total == 0)
+                    return ApiResponse<LearnerTopicLessonsResponse>.NotFound("Chủ đề chưa có bài học khả dụng.");
+
+                return ApiResponse<LearnerTopicLessonsResponse>.Success(new LearnerTopicLessonsResponse
+                {
+                    TopicId = topic.Id,
+                    Title = topic.Title,
+                    Description = topic.Description,
+                    Total = total,
+                    Page = page,
+                    PageSize = TopicPageSize,
+                    Lessons = lessons.Select(lesson =>
+                        MapToResponse(lesson, lesson.LessonProgresses?.FirstOrDefault())).ToList(),
+                });
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception exception)
+            {
+                logger?.LogError(exception, "Failed to load learner topic {TopicId}.", topicId);
+                return ApiResponse<LearnerTopicLessonsResponse>.Fail(
+                    "Không thể tải bài học theo chủ đề.", HttpStatusCode.InternalServerError);
+            }
+        }
 
         public async Task<ApiResponse<LearningDiscoveryResponse>> GetLearningDiscoveryAsync(
             int certificateLevelId,
@@ -629,7 +705,7 @@ namespace RikiPath.Application.Services
                 HasAudio = !string.IsNullOrWhiteSpace(lesson.AudioUrl),
                 SortOrder = lesson.SortOrder,
                 LanguageSkillId = lesson.LanguageSkillId,
-                LanguageSkillName = lesson.LanguageSkill.Name,
+                LanguageSkillName = lesson.LanguageSkill?.Name ?? string.Empty,
                 ProgressPercent = progress?.ProgressPercent ?? 0,
                 ResumePositionSeconds = progress?.LastPositionSeconds ?? 0,
                 IsCompleted = progress?.IsCompleted ?? false,
@@ -643,9 +719,9 @@ namespace RikiPath.Application.Services
         {
             LessonId = lesson.Id,
             CertificateLevelId = lesson.CertificateLevelId,
-            LevelCode = lesson.CertificateLevel.Code,
+            LevelCode = lesson.CertificateLevel?.Code ?? string.Empty,
             LanguageSkillId = lesson.LanguageSkillId,
-            LanguageSkillName = lesson.LanguageSkill.Name,
+            LanguageSkillName = lesson.LanguageSkill?.Name ?? string.Empty,
             Title = lesson.Title,
             Content = lesson.Description ?? string.Empty,
             AudioUrl = lesson.AudioUrl,

@@ -183,6 +183,7 @@ internal class Program
         // 3. Infrastructure & Helpers
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddHttpClient();
+        builder.Services.AddScoped<IAzurePronunciationAssessmentClient, AzurePronunciationAssessmentClient>();
         builder.Services.AddHttpClient<RikiPath.Application.Services.SupabaseFileStorageService>();
         var calendarProtection = builder.Services.AddDataProtection().SetApplicationName("RikiPath.MentorCalendar");
         var calendarKeysPath = builder.Configuration["GoogleCalendar:DataProtectionKeysPath"]
@@ -352,6 +353,7 @@ internal class Program
         builder.Services.AddScoped<RikiPath.Application.Services.AdaptiveSkillProfileService>();
         builder.Services.AddScoped<RikiPath.Application.Services.MockTestExplanationService>();
         builder.Services.AddScoped<RikiPath.Application.Services.ManualContentService>();
+        builder.Services.AddScoped<RikiPath.Application.Services.AdminLearningContentService>();
         builder.Services.AddScoped<RikiPath.WebApi.Services.ZipExcelImportService>();
         builder.Services.AddScoped<RikiPath.WebApi.Services.MentorAiClassContentService>();
         builder.Services.AddScoped<RikiPath.Application.Services.HomeworkService>();

@@ -1406,7 +1406,9 @@ namespace RikiPath.Application.Services
                     return ApiResponse<SuggestPracticeExerciseResponse>.NotFound("Không tìm thấy bài học.");
 
                 var skillId = request.LanguageSkillId ?? lesson.LanguageSkillId;
-                var skill = await unitOfWork.LanguageSkills.GetByIdAsync(skillId, cancellationToken);
+                if (skillId is null)
+                    return ApiResponse<SuggestPracticeExerciseResponse>.Fail("Hãy chọn kỹ năng cho bài luyện tập.");
+                var skill = await unitOfWork.LanguageSkills.GetByIdAsync(skillId.Value, cancellationToken);
                 if (skill is null || skill.IsDeleted)
                     return ApiResponse<SuggestPracticeExerciseResponse>.NotFound("Không tìm thấy kỹ năng.");
 
@@ -1490,13 +1492,15 @@ namespace RikiPath.Application.Services
                 var skill = await unitOfWork.LanguageSkills.GetByIdAsync(request.LanguageSkillId, cancellationToken);
                 if (skill is null || skill.IsDeleted)
                     return ApiResponse<SubmitContentApprovalResponse>.NotFound("Không tìm thấy kỹ năng.");
+                if (lesson.CertificateLevelId is not int levelId)
+                    return ApiResponse<SubmitContentApprovalResponse>.Fail("Bài luyện tập theo cấp độ cần bài học có cấp độ JLPT.");
 
                 var canonicalPractice = ContentAuthoring.AuthoringPayloadConverter.ToPracticeExerciseImportPayload(
                     request.Title,
                     request.Description,
                     lesson.Title,
                     lesson.Id,
-                    lesson.CertificateLevelId,
+                    levelId,
                     skill,
                     request.Questions);
 

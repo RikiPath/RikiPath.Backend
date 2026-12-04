@@ -23,6 +23,8 @@ namespace RikiPath.Application.Services
         ILogger<AdminMentorService>? logger = null,
         ISidebarCounterNotifier? sidebarNotifier = null) : IAdminMentorService
     {
+        private const string DefaultMentorPassword = "12345678";
+
         public async Task<ApiResponse<MentorResponse>> CreateMentorAsync(
             CreateMentorRequest request, CancellationToken cancellationToken)
         {
@@ -30,9 +32,6 @@ namespace RikiPath.Application.Services
             {
                 if (string.IsNullOrWhiteSpace(request.Email))
                     return ApiResponse<MentorResponse>.Fail("Email không được để trống.", HttpStatusCode.BadRequest);
-
-                if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
-                    return ApiResponse<MentorResponse>.Fail("Mật khẩu phải có ít nhất 6 ký tự.", HttpStatusCode.BadRequest);
 
                 var normalizedEmail = request.Email.Trim().ToLowerInvariant();
                 var actor = claimService.GetUserClaim();
@@ -42,7 +41,7 @@ namespace RikiPath.Application.Services
                 if (existing)
                     return ApiResponse<MentorResponse>.Fail("Email này đã được sử dụng.", HttpStatusCode.Conflict);
 
-                CreatePasswordHash(request.Password, out var hash, out var salt);
+                CreatePasswordHash(DefaultMentorPassword, out var hash, out var salt);
                 var (firstName, lastName) = UserNameHelper.SplitFullName(request.FullName);
                 var now = DateTime.UtcNow;
 

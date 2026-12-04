@@ -51,7 +51,7 @@ namespace RikiPath.Application.Handlers
 
         private static ImportRowDiffResponse BuildRowDiff(
             ExcelRow row,
-            ILookup<(string Title, int CertificateLevelId), Lesson> existingByKey,
+            ILookup<(string Title, int? CertificateLevelId), Lesson> existingByKey,
             Dictionary<string, int> levelsByCode,
             HashSet<string> ambiguousLevelCodes,
             Dictionary<string, Domain.Entities.LanguageSkill> skillsByName,
@@ -66,6 +66,7 @@ namespace RikiPath.Application.Handlers
             var skillName = row.Get("Language Skill Name");
             var sortOrderRaw = row.Get("Sort Order");
             var topicTitle = ImportHandlerSupport.Clean(row.Get("Topic Title") ?? row.Get("Chapter Title"));
+            var topicDescription = ImportHandlerSupport.Clean(row.Get("Topic Description"));
             var stageCode = ImportHandlerSupport.Clean(row.Get("Stage Code"));
             var stageObjectives = ImportHandlerSupport.Clean(row.Get("Stage Objectives"));
             var stageSortRaw = ImportHandlerSupport.Clean(row.Get("Stage Sort Order"));
@@ -74,8 +75,8 @@ namespace RikiPath.Application.Handlers
             var prerequisiteTitle = ImportHandlerSupport.Clean(row.Get("Prerequisite Lesson Title"));
             var sourceProvenance = ImportHandlerSupport.Clean(row.Get("Source Provenance"));
 
-            var hasKey = !string.IsNullOrWhiteSpace(title) && !string.IsNullOrWhiteSpace(levelCode);
-            var rowKey = hasKey ? $"{title} / {levelCode}" : title ?? $"(dòng {row.RowNumber})";
+            var hasKey = !string.IsNullOrWhiteSpace(title);
+            var rowKey = hasKey ? $"{title} / {(string.IsNullOrWhiteSpace(levelCode) ? "Không cấp độ" : levelCode)}" : $"(dòng {row.RowNumber})";
 
             var diff = new ImportRowDiffResponse
             {
@@ -99,11 +100,12 @@ namespace RikiPath.Application.Handlers
 
             if (string.IsNullOrWhiteSpace(title)) diff.Errors.Add("Thiếu cột LessonTitle.");
             var audioUrl = ImportHandlerSupport.CheckUrl(audio, "AudioUrl", "", diff.Errors);
-            ImportHandlerSupport.CheckLevel(levelCode, levelsByCode, ambiguousLevelCodes, diff.Errors);
+            if (!string.IsNullOrWhiteSpace(levelCode))
+                ImportHandlerSupport.CheckLevel(levelCode, levelsByCode, ambiguousLevelCodes, diff.Errors);
 
             Domain.Entities.LanguageSkill? skill = null;
             if (string.IsNullOrWhiteSpace(skillName))
-                diff.Errors.Add("Thiếu cột Language Skill Name.");
+                skill = null;
             else if (ambiguousSkillNames.Contains(skillName))
                 diff.Errors.Add($"Language Skill '{skillName}' bị trùng tên trong hệ thống, không xác định được kỹ năng.");
             else if (!skillsByName.TryGetValue(skillName, out skill))
@@ -148,7 +150,7 @@ namespace RikiPath.Application.Handlers
                 return diff;
             }
 
-            var levelId = levelsByCode[levelCode!];
+            int? levelId = string.IsNullOrWhiteSpace(levelCode) ? null : levelsByCode[levelCode];
             var matches = existingByKey[(title!, levelId)];
             if (matches.Skip(1).Any())
             {
@@ -171,14 +173,15 @@ namespace RikiPath.Application.Handlers
                 LearningObjectives = learningObjectives ?? existing?.LearningObjectives,
                 PrerequisiteLessonTitle = prerequisiteTitle,
                 SourceProvenance = sourceProvenance ?? existing?.SourceProvenance,
-                CertificateLevelCode = levelCode!,
+                CertificateLevelCode = levelCode ?? string.Empty,
                 CertificateLevelId = levelId,
-                LanguageSkillId = skill!.Id,
+                LanguageSkillId = skill?.Id,
                 TopicId = existing?.TopicId,
                 TopicTitle = topicTitle ?? existing?.Topic?.Title,
-                StageCode = stageCode ?? existing?.Topic?.StageCode,
-                StageSortOrder = stageSortOrder ?? existing?.Topic?.SortOrder,
-                StageObjectives = stageObjectives ?? existing?.Topic?.LearningObjectives,
+                TopicDescription = topicDescription,
+                StageCode = stageCode,
+                StageSortOrder = stageSortOrder,
+                StageObjectives = stageObjectives,
             };
 
             if (existing is null)
@@ -196,7 +199,7 @@ namespace RikiPath.Application.Handlers
             ImportHandlerSupport.CompareField(changed, "description", existing.Description, payload.Description);
             if (audioUrl is not null)
                 ImportHandlerSupport.CompareField(changed, "audioUrl", existing.AudioUrl, audioUrl);
-            ImportHandlerSupport.CompareField(changed, "languageSkillName", existing.LanguageSkill?.Name, skill.Name);
+            ImportHandlerSupport.CompareField(changed, "languageSkillName", existing.LanguageSkill?.Name, skill?.Name);
             ImportHandlerSupport.CompareField(changed, "sortOrder", existing.SortOrder.ToString(), payload.SortOrder.ToString());
             if (topicTitle is not null)
                 ImportHandlerSupport.CompareField(changed, "topicTitle", existing.Topic?.Title, topicTitle);

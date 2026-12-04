@@ -32,11 +32,11 @@ internal static class MockTestWorkbookRelations
         return sheet is null ? [] : ExcelSheetReader.ReadRows(sheet);
     }
 
-    public static void Enrich(XLWorkbook book, SheetImportResponse result)
+    public static void Enrich(XLWorkbook book, SheetImportResponse result, bool placement = false)
     {
-        var passages = Read(book, "Mock Passage");
-        var questions = Read(book, "MockQuestion");
-        var options = Read(book, "MockQuestionOption");
+        var passages = Read(book, placement ? "Placement Passage" : "Mock Passage");
+        var questions = Read(book, placement ? "PlacementQuestion" : "MockQuestion");
+        var options = placement ? [] : Read(book, "MockQuestionOption");
         if (passages.Count == 0 && questions.Count == 0 && options.Count == 0) return;
         var ambiguousTitles = result.Rows.Select(row => row.ParsedFields.GetValueOrDefault("mockTestTitle"))
             .Where(title => !string.IsNullOrWhiteSpace(title))

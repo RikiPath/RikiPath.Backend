@@ -19,7 +19,8 @@ public class PracticeExercise : Base
     public int LanguageSkillId { get; set; }
     public LanguageSkill LanguageSkill { get; set; } = null!;
     public int SortOrder { get; set; }
-    public double PassingScorePercent { get; set; } = 70;
+    public double PassingScorePercent { get; set; }
+    public List<ContentPassage>? Passages { get; set; }
     public List<PracticeQuestion>? Questions { get; set; }
     public List<PracticeExerciseAttempt>? Attempts { get; set; }
 }

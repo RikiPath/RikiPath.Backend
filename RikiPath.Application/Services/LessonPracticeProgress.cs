@@ -6,8 +6,6 @@ namespace RikiPath.Application.Services;
 
 internal static class LessonPracticeProgress
 {
-    public const double PassingScore = 70;
-
     public static IQueryable<PracticeExercise> ReadyExercises(IUnitOfWork unit)
         => unit.PracticeExercises.Query().Where(exercise => !exercise.IsDeleted &&
             exercise.Questions!.Any(question => !question.IsDeleted) &&
@@ -37,8 +35,7 @@ internal static class LessonPracticeProgress
                 exercise => exercise.Id, (attempt, exercise) => new { attempt, exercise })
             .Where(row => !row.attempt.IsDeleted && !row.exercise.IsDeleted &&
                 row.attempt.UserId == userId && row.attempt.HomeworkAssignmentId == null && row.attempt.IsCompleted &&
-                // Same rule as the roadmap: the Quick Check's own passing score; PassingScore only when unset.
-                row.attempt.ScorePercent >= (row.exercise.PassingScorePercent > 0 ? row.exercise.PassingScorePercent : PassingScore) &&
+                row.attempt.ScorePercent >= row.exercise.PassingScorePercent &&
                 lessonIds.Contains(row.exercise.LessonId!.Value))
             .Select(row => row.exercise.LessonId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
     }

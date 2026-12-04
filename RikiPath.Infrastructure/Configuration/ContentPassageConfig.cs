@@ -18,16 +18,18 @@ public class ContentPassageConfig : IEntityTypeConfiguration<ContentPassage>
         builder.Property(x => x.SourceReference).HasMaxLength(300);
         builder.Property(x => x.AiProvenanceJson).HasColumnType("jsonb");
         builder.Property(x => x.ContentFingerprint).IsRequired().HasMaxLength(64);
-        // ContentPassage chỉ có hai quan hệ:
-        // MockTestSection (1) -> ContentPassage (N),
-        // ContentPassage (1) -> MockQuestion (N).
         builder.HasOne(x => x.MockTestSection)
             .WithMany(x => x.Passages)
             .HasForeignKey(x => x.MockTestSectionId)
             .OnDelete(DeleteBehavior.SetNull);
+        builder.HasOne(x => x.PracticeExercise)
+            .WithMany(x => x.Passages)
+            .HasForeignKey(x => x.PracticeExerciseId)
+            .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasIndex(x => x.PassageIdentity);
         builder.HasIndex(x => x.ContentFingerprint);
         builder.HasIndex(x => x.MockTestSectionId);
+        builder.HasIndex(x => x.PracticeExerciseId);
     }
 }

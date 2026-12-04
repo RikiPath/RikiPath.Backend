@@ -352,7 +352,7 @@ public sealed class StandardRoadmapService(
                 var progress = lesson.Progress;
                 var hasQc = quickCheckByLesson.TryGetValue(lesson.Id, out var qc);
                 var qcPassing = hasQc && qc is not null
-                    ? (qc.PassingScorePercent > 0 ? qc.PassingScorePercent : LessonPracticeProgress.PassingScore)
+                    ? qc.PassingScorePercent
                     : (double?)null;
                 var stat = hasQc && qc is not null && statsByExercise.TryGetValue(qc.Id, out var s) ? s : null;
                 var qcPassed = hasQc && qcPassing.HasValue && stat is { HasAnyScore: true } && stat.BestScore >= qcPassing.Value;
@@ -425,7 +425,7 @@ public sealed class StandardRoadmapService(
                 .GroupBy(x => new { x.Dto.LevelCode, x.Raw.TopicId, x.IsBridge })
                 .OrderBy(g => g.Key.IsBridge ? 0 : 1)
                 .ThenBy(g => JlptCurriculum.Rank(g.Key.LevelCode))
-                .ThenBy(g => g.First().Raw.TopicSortOrder ?? int.MaxValue)
+                .ThenBy(g => g.Min(x => x.Raw.SortOrder))
                 .ThenBy(g => g.Key.TopicId ?? int.MaxValue)
                 .ToList();
 
@@ -449,7 +449,7 @@ public sealed class StandardRoadmapService(
                     if (gq is not null)
                     {
                         statsByExercise.TryGetValue(gq.Id, out var gStat);
-                        var gqPassing = gq.PassingScorePercent > 0 ? gq.PassingScorePercent : LessonPracticeProgress.PassingScore;
+                        var gqPassing = gq.PassingScorePercent;
                         var isPassed = gStat is { HasAnyScore: true } && gStat.BestScore >= gqPassing;
                         var unlocked = allCleared || allStudied;
                         groupQuiz = new RoadmapCheckpointResponse
@@ -520,7 +520,7 @@ public sealed class StandardRoadmapService(
                 var levelLessons = levelStages.SelectMany(s => s.Lessons).ToList();
                 var levelReady = levelLessons.Count > 0 && levelLessons.All(l => l.IsCompleted || l.IsStudied);
                 statsByExercise.TryGetValue(sa.Id, out var sStat);
-                var saPassing = sa.PassingScorePercent > 0 ? sa.PassingScorePercent : LessonPracticeProgress.PassingScore;
+                var saPassing = sa.PassingScorePercent;
                 var saPassed = sStat is { HasAnyScore: true } && sStat.BestScore >= saPassing;
 
                 anchorStage.StageAssessment = new RoadmapCheckpointResponse
