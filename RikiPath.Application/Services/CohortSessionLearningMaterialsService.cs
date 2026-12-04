@@ -37,7 +37,7 @@ public sealed class CohortSessionLearningMaterialsService(
         if (level is null) return false;
         var count = await uow.Lessons.Query().AsNoTracking().CountAsync(l => ids.Contains(l.Id)
             && l.CertificateLevelId == level.Id && !l.IsDeleted && l.Status == ContentStatus.Published
-            && !l.LanguageSkill.IsDeleted, ct);
+            && (l.LanguageSkillId == null || !l.LanguageSkill!.IsDeleted), ct);
         return count == ids.Length;
     }
 
@@ -91,7 +91,7 @@ public sealed class CohortSessionLearningMaterialsService(
             }
             var allowed = await uow.Lessons.Query().AsNoTracking().Where(l =>
                 lessonIds.Contains(l.Id) && l.CertificateLevelId == level.Id && !l.IsDeleted
-                && l.Status == ContentStatus.Published && !l.LanguageSkill.IsDeleted)
+                && l.Status == ContentStatus.Published && (l.LanguageSkillId == null || !l.LanguageSkill!.IsDeleted))
                 .Select(l => l.Id).ToListAsync(token);
             if (allowed.Count != lessonIds.Count)
             {
@@ -176,11 +176,11 @@ public sealed class CohortSessionLearningMaterialsService(
             l.CertificateLevelId == level.Id && !l.IsDeleted && l.Status == ContentStatus.Published
             && !l.CertificateLevel.IsDeleted && !l.CertificateLevel.CertificateType.IsDeleted
             && l.CertificateLevel.CertificateType.IsActive && l.CertificateLevel.CertificateType.Name == "JLPT"
-            && !l.LanguageSkill.IsDeleted);
+            && (l.LanguageSkillId == null || !l.LanguageSkill!.IsDeleted));
         var suggested = actor.Role == Role.Mentor
             ? await visible.OrderBy(l => l.SortOrder).ThenBy(l => l.Id)
                 .Select(l => new CohortLessonSuggestionResponse(l.Id, l.Title, l.Description, l.SortOrder,
-                    l.EstimatedMinutes, l.LanguageSkill.Name,
+                    l.EstimatedMinutes, l.LanguageSkill == null ? string.Empty : l.LanguageSkill.Name,
                     l.Topic != null && !l.Topic.IsDeleted ? l.Topic.Title : null,
                     l.LessonKanjis!.Count(k => !k.Kanji.IsDeleted && k.Kanji.Status == ContentStatus.Published),
                     l.LessonVocabularies!.Count(v => !v.Vocabulary.IsDeleted && v.Vocabulary.Status == ContentStatus.Published),

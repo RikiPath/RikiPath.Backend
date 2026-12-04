@@ -6,5 +6,7 @@ public class PracticeExerciseRepository(AppDbContext context) : GenericRepositor
 {
     public Task<PracticeExercise?> GetWithQuestionsAndOptionsAsync(int id, CancellationToken cancellationToken = default)
         => context.PracticeExercises.Include(x => x.Questions).ThenInclude(x => x!.Options)
+            .Include(x => x.Questions).ThenInclude(x => x!.ContentPassage)
+            .Include(x => x.Passages)
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 }

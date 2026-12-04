@@ -1,4 +1,5 @@
 using RikiPath.Domain.Enums;
+using RikiPath.Application.IClients;
 
 namespace RikiPath.Application.Responses.Practice
 {
@@ -31,6 +32,8 @@ namespace RikiPath.Application.Responses.Practice
         public List<string> Improvements { get; set; } = new();
         public List<EssayCorrectionResponse> Corrections { get; set; } = new();
         public DateTime GradedAt { get; set; }
+        public PronunciationAssessmentResult? Pronunciation { get; set; }
+        public SpeakingAudioFeedback? SpeakingAudioFeedback { get; set; }
     }
 
     public sealed class SubmitPracticeResponse

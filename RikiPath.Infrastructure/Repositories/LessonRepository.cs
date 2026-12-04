@@ -44,15 +44,14 @@ namespace RikiPath.Infrastructure.Repositories
             CancellationToken cancellationToken = default)
         {
             return await LearnerVisibleLessons()
-                .Where(lesson => lesson.CertificateLevelId == certificateLevelId)
-                .OrderBy(lesson => lesson.Topic != null ? lesson.Topic.SortOrder : int.MaxValue)
-                .ThenBy(lesson => lesson.SortOrder)
+                .Where(lesson => lesson.CertificateLevelId == certificateLevelId && lesson.LanguageSkillId.HasValue)
+                .OrderBy(lesson => lesson.SortOrder)
                 .ThenBy(lesson => lesson.Id)
                 .Select(lesson => new AssessmentRoadmapLesson(
                     lesson.Id,
                     lesson.Title,
-                    lesson.LanguageSkillId,
-                    lesson.LanguageSkill.Name,
+                    lesson.LanguageSkillId!.Value,
+                    lesson.LanguageSkill!.Name,
                     lesson.LessonProgresses!
                         .Where(progress => progress.UserId == userId && !progress.IsDeleted)
                         .OrderByDescending(progress => progress.IsCompleted)
@@ -66,12 +65,12 @@ namespace RikiPath.Infrastructure.Repositories
                     lesson.EstimatedMinutes,
                     lesson.TopicId,
                     lesson.Topic != null && !lesson.Topic.IsDeleted ? lesson.Topic.Title : null,
-                    lesson.Topic != null && !lesson.Topic.IsDeleted ? lesson.Topic.SortOrder : null,
-                    lesson.Topic != null && !lesson.Topic.IsDeleted ? lesson.Topic.StageCode : null,
-                    lesson.Topic != null && !lesson.Topic.IsDeleted ? lesson.Topic.LearningObjectives : null,
+                    null,
+                    null,
+                    null,
                     lesson.PrerequisiteLessonId,
                     lesson.LearningObjectives,
-                    lesson.LanguageSkill.Code))
+                    lesson.LanguageSkill!.Code))
                 .ToListAsync(cancellationToken);
         }
 
@@ -93,6 +92,45 @@ namespace RikiPath.Infrastructure.Repositories
                 .ToListAsync(cancellationToken);
         }
 
+        public async Task<(int Total, IReadOnlyList<LearnerTopicSummary> Items)> SearchLearnerTopicsAsync(
+            string query, int page, int pageSize, CancellationToken cancellationToken = default)
+        {
+            var visible = LearnerVisibleLessons()
+                .Where(lesson => lesson.TopicId != null && !lesson.Topic!.IsDeleted);
+            if (!string.IsNullOrWhiteSpace(query))
+            {
+                var term = query.Trim().ToLower();
+                visible = visible.Where(lesson =>
+                    lesson.Topic!.Title.ToLower().Contains(term)
+                    || (lesson.Topic.Description != null && lesson.Topic.Description.ToLower().Contains(term)));
+            }
+
+            var topics = visible
+                .GroupBy(lesson => new { lesson.TopicId, lesson.Topic!.Title, lesson.Topic.Description })
+                .Select(group => new LearnerTopicSummary(
+                    group.Key.TopicId!.Value, group.Key.Title, group.Key.Description, group.Count()));
+            var total = await topics.CountAsync(cancellationToken);
+            var items = await topics.OrderBy(item => item.Title).ThenBy(item => item.Id)
+                .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
+            return (total, items);
+        }
+
+        public async Task<(int Total, IReadOnlyList<Lesson> Items)> GetLearnerVisibleByTopicAsync(
+            int topicId, int userId, int page, int pageSize, CancellationToken cancellationToken = default)
+        {
+            var visible = LearnerVisibleLessons()
+                .Where(lesson => lesson.TopicId == topicId && !lesson.Topic!.IsDeleted);
+            var total = await visible.CountAsync(cancellationToken);
+            var items = await LearnerVisibleWithBankLinks()
+                .Where(lesson => lesson.TopicId == topicId && !lesson.Topic!.IsDeleted)
+                .Include(lesson => lesson.LessonProgresses!
+                    .Where(progress => progress.UserId == userId && !progress.IsDeleted))
+                .OrderBy(lesson => lesson.SortOrder).ThenBy(lesson => lesson.Id)
+                .Skip((page - 1) * pageSize).Take(pageSize)
+                .ToListAsync(cancellationToken);
+            return (total, items);
+        }
+
         private IQueryable<Lesson> LearnerVisibleWithBankLinks() => LearnerVisibleLessons()
                 .Include(lesson => lesson.CertificateLevel)
                     .ThenInclude(level => level.CertificateType)
@@ -112,11 +150,12 @@ namespace RikiPath.Infrastructure.Repositories
             _context.Lessons.AsNoTracking().Where(lesson =>
                 !lesson.IsDeleted
                 && lesson.Status == ContentStatus.Published
-                && !lesson.CertificateLevel.IsDeleted
-                && !lesson.CertificateLevel.CertificateType.IsDeleted
-                && lesson.CertificateLevel.CertificateType.IsActive
-                && lesson.CertificateLevel.CertificateType.Name == "JLPT"
-                && !lesson.LanguageSkill.IsDeleted);
+                && (lesson.CertificateLevelId == null ||
+                    (!lesson.CertificateLevel!.IsDeleted
+                     && !lesson.CertificateLevel.CertificateType.IsDeleted
+                     && lesson.CertificateLevel.CertificateType.IsActive
+                     && lesson.CertificateLevel.CertificateType.Name == "JLPT"))
+                && (lesson.LanguageSkillId == null || !lesson.LanguageSkill!.IsDeleted));
 
         public async Task<(int Total, int Completed)> GetCompletionStatsAsync(int userId)
         {
@@ -138,7 +177,7 @@ namespace RikiPath.Infrastructure.Repositories
                      && !lesson.CertificateLevel.CertificateType.IsDeleted
                      && lesson.CertificateLevel.CertificateType.IsActive
                      && lesson.CertificateLevel.CertificateType.Name == "JLPT"
-                     && !lesson.LanguageSkill.IsDeleted)
+                     && (lesson.LanguageSkillId == null || !lesson.LanguageSkill!.IsDeleted))
                  .Include(x => x.Topic)
                  .Include(x => x.LessonKanjis!.Where(link =>
                      !link.Kanji.IsDeleted && link.Kanji.Status == ContentStatus.Published))
@@ -165,7 +204,7 @@ namespace RikiPath.Infrastructure.Repositories
                 && !lesson.CertificateLevel.CertificateType.IsDeleted
                 && lesson.CertificateLevel.CertificateType.IsActive
                 && lesson.CertificateLevel.CertificateType.Name == "JLPT"
-                && !lesson.LanguageSkill.IsDeleted);
+                && (lesson.LanguageSkillId == null || !lesson.LanguageSkill!.IsDeleted));
 
             var total = await visible.CountAsync(cancellationToken);
             if (zeroBasedPosition < 0 || zeroBasedPosition >= total)

@@ -393,7 +393,7 @@ namespace RikiPath.Application.Services
                     && a.SubmittedAt != null
                     && a.ScorePercent.HasValue
                     && (a.PracticeExercise.Scope == PracticeExerciseScopes.GroupQuiz || a.PracticeExercise.Scope == PracticeExerciseScopes.StageAssessment)
-                    && a.ScorePercent >= (a.PracticeExercise.PassingScorePercent > 0 ? a.PracticeExercise.PassingScorePercent : LessonPracticeProgress.PassingScore))
+                    && a.ScorePercent >= a.PracticeExercise.PassingScorePercent)
                 .OrderByDescending(a => a.SubmittedAt)
                 .Select(a => new
                 {

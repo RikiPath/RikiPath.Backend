@@ -17,8 +17,7 @@ public class PracticeExerciseConfig : IEntityTypeConfiguration<PracticeExercise>
             .HasDefaultValue(PracticeExerciseScopes.LessonQuickCheck)
             .HasSentinel("");
         builder.Property(x => x.PassingScorePercent)
-            .HasDefaultValue(70d)
-            .HasSentinel(-1d);
+            .IsRequired();
         builder.Property(x => x.LessonId).IsRequired(false);
         builder.HasOne(x => x.Lesson).WithMany().HasForeignKey(x => x.LessonId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne(x => x.Topic).WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.SetNull);

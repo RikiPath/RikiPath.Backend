@@ -29,6 +29,12 @@ Legacy minimum-enrollment/preparation fields remain in stored policy revisions f
 - Migration `20261201135156_RepairCohortInvitationRevision` repairs a database where the invitation migration is recorded as applied but `StudyCohortMentorInvitations.CohortRevisionAtInvite` is absent. It adds the required integer column only when the invitation table is empty, verifies its type and nullability, and leaves correct databases unchanged. A populated incomplete table requires manual review because the original invite-time revision cannot be reconstructed safely. The read-only preflight checks this column when the original migration is marked applied. Rehearse and obtain the normal shared database approval before applying the repair; the migration is never applied at startup.
 - The operator will review each Stage through the UI after deployment. Full automated end-to-end acceptance is not a prerequisite for this handoff. Migration rehearsal already succeeded on a clean isolated database (25 migrations, including idempotent replay) and a restored local-data clone (76 to 77 history rows); existing class, enrollment, schedule and attendance fingerprints were preserved. The clone's 22 unresolved historical sessions retained null lifecycle status and actual timestamps. Server identity/history and backup/restore still require preflight before an approved server migration.
 
+## ZIP tài liệu chuẩn bị theo cấp độ
+
+- Admin quản lý ZIP dùng chung cho từng cấp JLPT N5–N2 qua `GET /api/admin/level-preparation-zips` và `GET/PUT /api/admin/level-preparation-zips/{level}` (`PUT` nhận multipart `file`). Tệp nằm trong bucket Supabase private ở `level-preparation/{level}/materials.zip`; API danh sách chỉ trả trạng thái có ZIP, không công khai URL.
+- Khi tạo lớp, Backend kiểm tra ZIP của level đã tồn tại và trả `409 COHORT_PREPARATION_ZIP_REQUIRED` nếu thiếu. Form tạo lớp không tải ZIP lên. `GET /api/study-courses/cohorts/{cohortId}/preparation-zip` giữ kiểm tra quyền cũ rồi ký URL ngắn hạn của ZIP theo level. Thay ZIP cấp độ áp dụng ngay cho mọi lớp cùng cấp; ZIP riêng của lớp cũ chỉ được dùng khi cấp độ chưa có ZIP chung.
+- Không thay đổi entity, schema hay migration cho luồng này.
+
 ## Admin AI configuration
 
 - `GET /api/admin/ai-configuration` returns the active models, provider endpoints, timeouts, token limits and per-user quotas. It reports whether each provider key is set, but never returns a key.

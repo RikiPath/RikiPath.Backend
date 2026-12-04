@@ -12,7 +12,7 @@ public class AuthorContentDetailsResponse
     public string? VideoUrl { get; set; }
     public int? DurationSeconds { get; set; }
     public int? SortOrder { get; set; }
-    public int CertificateLevelId { get; set; }
+    public int? CertificateLevelId { get; set; }
     public int? LanguageSkillId { get; set; }
     public string? Character { get; set; }
     public RikiPath.Domain.Enums.KanaCharacterType? KanaType { get; set; }
@@ -39,6 +39,8 @@ public class AuthorContentDetailsResponse
     public string? ReviewedByName { get; set; }
     public List<AuthorMockSectionDetails>? MockSections { get; set; }
     public List<AuthorPracticeQuestionDetails>? PracticeQuestions { get; set; }
+    public double? PassingScorePercent { get; set; }
+    public List<PracticePassagePayloadResponse>? PracticePassages { get; set; }
 }
 
 public class AuthorMockSectionDetails
@@ -68,6 +70,8 @@ public class AuthorPracticeQuestionDetails
     public string QuestionText { get; set; } = string.Empty;
     public string? Explanation { get; set; }
     public int SortOrder { get; set; }
+    public double Points { get; set; }
+    public string? PassageCode { get; set; }
     public List<AuthorOptionDetails> Options { get; set; } = [];
 }
 

@@ -81,9 +81,9 @@ namespace RikiPath.Application.Responses.SharedBanks
         public string? Description { get; set; }
         public int SortOrder { get; set; }
         public int EstimatedMinutes { get; set; }
-        public int CertificateLevelId { get; set; }
+        public int? CertificateLevelId { get; set; }
         public string JlptLevelName { get; set; } = string.Empty;
-        public int LanguageSkillId { get; set; }
+        public int? LanguageSkillId { get; set; }
         public string SkillName { get; set; } = string.Empty;
         public string? TopicTitle { get; set; }
         public string? LearningObjectives { get; set; }

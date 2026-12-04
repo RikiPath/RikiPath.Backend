@@ -19,10 +19,10 @@ namespace RikiPath.Domain.Entities
         public string? SourceProvenance { get; set; }
         public List<HomeworkAssignmentLesson> HomeworkAssignmentLessons { get; set; } = new();
 
-        public int CertificateLevelId { get; set; }
-        public CertificateLevel CertificateLevel { get; set; }
-        public int LanguageSkillId { get; set; }
-        public LanguageSkill LanguageSkill { get; set; }
+        public int? CertificateLevelId { get; set; }
+        public CertificateLevel? CertificateLevel { get; set; }
+        public int? LanguageSkillId { get; set; }
+        public LanguageSkill? LanguageSkill { get; set; }
 
         public ContentStatus Status { get; set; } = ContentStatus.Published;
         public int Version { get; set; } = 1;

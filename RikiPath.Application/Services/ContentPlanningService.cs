@@ -176,12 +176,12 @@ namespace RikiPath.Application.Services
                 .Select(s => new CatalogSection(s.Id, s.Name, s.CertificateLevelId)).ToList();
 
             var lessons = (await unitOfWork.Lessons.Query()
-                    .Where(l => !l.IsDeleted)
+                    .Where(l => !l.IsDeleted && l.CertificateLevelId.HasValue && l.LanguageSkillId.HasValue)
                     .OrderByDescending(l => l.Id)
                     .Take(MaxCatalogLessons)
                     .Select(l => new { l.Id, l.Title, l.CertificateLevelId, l.LanguageSkillId })
                     .ToListAsync(cancellationToken))
-                .Select(l => new CatalogLesson(l.Id, l.Title, l.CertificateLevelId, l.LanguageSkillId)).ToList();
+                .Select(l => new CatalogLesson(l.Id, l.Title, l.CertificateLevelId!.Value, l.LanguageSkillId!.Value)).ToList();
 
             return new Catalog(levels, skills, sections, lessons);
         }

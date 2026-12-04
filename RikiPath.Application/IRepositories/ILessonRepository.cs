@@ -21,6 +21,10 @@ namespace RikiPath.Application.IRepositories
         Task<IReadOnlyList<Lesson>> GetLearnerVisibleByIdsAsync(
             IReadOnlyCollection<int> lessonIds,
             CancellationToken cancellationToken = default);
+        Task<(int Total, IReadOnlyList<LearnerTopicSummary> Items)> SearchLearnerTopicsAsync(
+            string query, int page, int pageSize, CancellationToken cancellationToken = default);
+        Task<(int Total, IReadOnlyList<Lesson> Items)> GetLearnerVisibleByTopicAsync(
+            int topicId, int userId, int page, int pageSize, CancellationToken cancellationToken = default);
         Task<(int Total, int Completed)> GetCompletionStatsAsync(int userId);
         Task<IReadOnlyList<Lesson>> GetByCertificateLevelAsync(int certificateLevelId, CancellationToken cancellationToken = default);
         Task<(int Total, Lesson? Lesson)> GetByCertificateLevelPositionAsync(
@@ -47,4 +51,6 @@ namespace RikiPath.Application.IRepositories
         int? PrerequisiteLessonId = null,
         string? LearningObjectives = null,
         string? LanguageSkillCode = null);
+
+    public sealed record LearnerTopicSummary(int Id, string Title, string? Description, int LessonCount);
 }

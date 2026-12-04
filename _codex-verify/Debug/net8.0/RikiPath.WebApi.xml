@@ -1,0 +1,1630 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>RikiPath.WebApi</name>
+    </assembly>
+    <members>
+        <member name="T:RikiPath.WebApi.Controllers.AdminCertificateSectionsController">
+            <summary>API Admin quản lý CertificateSection theo từng cấp độ JLPT.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminCertificateSectionsController.#ctor(RikiPath.Application.IServices.IAdminCertificateSectionService)">
+            <summary>API Admin quản lý CertificateSection theo từng cấp độ JLPT.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminCertificateSectionsController.GetAll(System.Nullable{System.Int32},System.Boolean,System.Threading.CancellationToken)">
+            <summary>Lấy danh sách CertificateSection phục vụ màn hình quản trị.</summary>
+            <param name="certificateLevelId">Lọc theo ID CertificateLevel; bỏ trống để lấy mọi cấp độ.</param>
+            <param name="includeArchived">Bao gồm section đã lưu trữ mềm.</param>
+            <param name="cancellationToken">Token hủy request.</param>
+            <response code="200">Trả về danh sách section theo bộ lọc.</response>
+            <response code="400">Bộ lọc CertificateLevelId không hợp lệ.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role Admin.</response>
+            <response code="500">Không thể tải dữ liệu section.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminCertificateSectionsController.GetById(System.Int32,System.Threading.CancellationToken)">
+            <summary>Lấy chi tiết một CertificateSection, kể cả section đã lưu trữ.</summary>
+            <response code="200">Trả về chi tiết section.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role Admin.</response>
+            <response code="404">Không tìm thấy section.</response>
+            <response code="500">Không thể tải dữ liệu section.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminCertificateSectionsController.Create(RikiPath.Application.Requests.CertificateSections.CreateCertificateSectionRequest,System.Threading.CancellationToken)">
+            <summary>Tạo CertificateSection mới cho một CertificateLevel JLPT đang khả dụng.</summary>
+            <remarks>Code không có unique constraint trong schema hiện tại; API không tự đặt thêm quy tắc trùng mã.</remarks>
+            <response code="201">Tạo section thành công.</response>
+            <response code="400">Dữ liệu hoặc CertificateLevel không hợp lệ.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role Admin.</response>
+            <response code="500">Không thể tạo section.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminCertificateSectionsController.Update(System.Int32,RikiPath.Application.Requests.CertificateSections.UpdateCertificateSectionRequest,System.Threading.CancellationToken)">
+            <summary>Cập nhật các trường quản trị của một CertificateSection đang hoạt động.</summary>
+            <response code="200">Cập nhật section thành công.</response>
+            <response code="400">Dữ liệu hoặc CertificateLevel không hợp lệ.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role Admin.</response>
+            <response code="404">Không tìm thấy section đang hoạt động.</response>
+            <response code="500">Không thể cập nhật section.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminCertificateSectionsController.Archive(System.Int32,System.Threading.CancellationToken)">
+            <summary>Lưu trữ mềm CertificateSection để không phá vỡ nội dung Mock Test đang tham chiếu.</summary>
+            <response code="200">Lưu trữ section thành công hoặc section đã được lưu trữ trước đó.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role Admin.</response>
+            <response code="404">Không tìm thấy section.</response>
+            <response code="500">Không thể lưu trữ section.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminMentorController.ReadVerificationDocument(System.Int32,RikiPath.Application.IServices.IFileStorageService,System.Threading.CancellationToken)">
+            <summary>Đọc chứng chỉ ứng tuyển qua quyền quản trị hiện tại.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.AdminOperationsController">
+            <summary>API quản trị tài khoản người dùng.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminOperationsController.#ctor(RikiPath.Application.IUnitOfWork,RikiPath.Application.IServices.IClaimService)">
+            <summary>API quản trị tài khoản người dùng.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminOperationsController.GetUsers(System.Nullable{RikiPath.Domain.Enums.Role},System.Boolean,System.Boolean,System.Threading.CancellationToken)">
+            <summary>Lấy danh sách tài khoản, có thể lọc theo role và tùy chọn bao gồm tài khoản đã vô hiệu hóa.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminOperationsController.GetUser(System.Int32,System.Threading.CancellationToken)">
+            <summary>Lấy thông tin một tài khoản theo ID.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminOperationsController.CreateUser(RikiPath.WebApi.Controllers.AdminCreateUserRequest,System.Threading.CancellationToken)">
+            <summary>Tạo tài khoản Giáo viên hoặc Content Author với mật khẩu mặc định.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminOperationsController.UpdateUser(System.Int32,RikiPath.WebApi.Controllers.AdminUpdateUserRequest,System.Threading.CancellationToken)">
+            <summary>Cập nhật thông tin hồ sơ, role hoặc trạng thái hoạt động của tài khoản.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AdminOperationsController.DeactivateUser(System.Int32,System.Threading.CancellationToken)">
+            <summary>Vô hiệu hóa tài khoản bằng soft delete.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AnalyticsController.GetStudyStreak(System.Threading.CancellationToken)">
+            <summary>
+            Lấy chuỗi ngày học liên tiếp (study streak) của người dùng hiện tại.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Hiển thị trên dashboard / Progress của Learner để khuyến khích thói quen học.
+            - Luồng xử lý: API chỉ đọc dữ liệu phân tích từ CSDL/Cache (không gọi AI). Có thể có cache để trả nhanh.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Thường trả nhanh (&lt;200ms); FE nên hiển thị loading placeholder khi chờ.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về số ngày liên tiếp hiện tại và metadata (JSON).</response>
+            <response code="400">Yêu cầu không hợp lệ: tham số không hợp lệ (hiếm).</response>
+            <response code="401">Chưa xác thực: Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu hoặc cache.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AnalyticsController.GetStreakCelebration(System.Threading.CancellationToken)">
+            <summary>
+            Kiểm tra sự kiện chúc mừng chuỗi ngày học của hôm nay (giờ Việt Nam) cho người học hiện tại.
+            </summary>
+            <remarks>
+            - Chỉ đọc: không bao giờ tạo hoạt động học hay sự kiện mới khi mở trang.
+            - `hasPendingEvent = true` chỉ khi hôm nay đã có hoạt động học hợp lệ và sự kiện chưa được nhận trên bất kỳ thiết bị nào.
+            </remarks>
+            <response code="200">Trạng thái sự kiện, chuỗi hiện tại, mốc và các ngày học trong tuần.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AnalyticsController.ClaimStreakCelebration(RikiPath.Application.Requests.Analytics.ClaimStreakCelebrationRequest,System.Threading.CancellationToken)">
+            <summary>
+            Nhận (claim) sự kiện chúc mừng chuỗi ngày học của hôm nay ngay trước khi hiển thị popup.
+            </summary>
+            <remarks>
+            - Idempotent theo learner + ngày học: chỉ một request thắng (`claimed = true`); tab/thiết bị khác nhận `claimed = false`.
+            - Máy chủ tự tính lại sự kiện; `eventId` cũ (ví dụ qua nửa đêm) không được nhận.
+            </remarks>
+            <response code="200">`claimed = true` nếu request này được phép hiển thị popup.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AnalyticsController.GetCompletionStats(System.Threading.CancellationToken)">
+            <summary>
+            Lấy thống kê hoàn thành khóa học / bài tập của người dùng (completion stats).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Dashboard hoặc trang Progress/Statistics của Learner.
+            - Luồng xử lý: Đọc từ CSDL/OLAP; có thể tính toán tổng hợp (aggregate) tại server, không gọi AI.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Response có thể gồm nhiều trường (percent, counts); FE nên xử lý null/empty.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về các chỉ số hoàn thành (JSON) như percentComplete, lessonsCompleted.</response>
+            <response code="400">Yêu cầu không hợp lệ: tham số truy vấn sai định dạng (nếu có).</response>
+            <response code="401">Chưa xác thực: Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="500">Lỗi server khi tổng hợp dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AnalyticsController.GetLanguageSkillBreakdown(System.Threading.CancellationToken)">
+            <summary>
+            Lấy phân tích theo kỹ năng (skill breakdown) của người học.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Trang chi tiết năng lực / LanguageSkill Insights trong ứng dụng Learner.
+            - Luồng xử lý: Server tổng hợp điểm/tiến độ theo từng kỹ năng từ CSDL; không gọi AI. Có thể trả theo dạng danh sách {skill, score, progress}.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Kết quả có thể được cache; FE nên support cập nhật khi user làm mới dữ liệu.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về danh sách kỹ năng cùng điểm/tiến độ.</response>
+            <response code="400">Yêu cầu không hợp lệ: tham số truyền vào sai (nếu có).</response>
+            <response code="401">Chưa xác thực: Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="500">Lỗi server khi tổng hợp hoặc truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AnalyticsController.GetMonthlySkillAnalytics(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy năng lực cá nhân theo từng kỹ năng theo tháng, từ Placement Test và Mock Test đã nộp.
+            </summary>
+            <param name="months">Số tháng cần xem, từ 1 đến 24; mặc định 12 tháng.</param>
+            <param name="cancellationToken">Token hủy request.</param>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.Register(RikiPath.Application.Requests.Auth.RegisterRequest,System.Threading.CancellationToken)">
+            <summary>
+            Đăng ký tài khoản mới.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình đăng ký (Sign Up) của ứng dụng.
+            - Luồng xử lý: Tạo user mới trong CSDL, gửi email xác thực (gọi Mail service) với token; không đăng nhập tự động.
+            - Lưu ý cho FE: Gửi body JSON theo RegisterRequest. Response có thể mất ~0.5-2s do gửi email. Không cần Bearer Token.
+            </remarks>
+            <param name="request">Thông tin đăng ký: Email (Required), Password (Required), FullName (Optional).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Tạo tài khoản và gửi email xác thực.</response>
+            <response code="400">Dữ liệu không hợp lệ: email đã tồn tại hoặc password không đủ mạnh.</response>
+            <response code="500">Lỗi server khi tạo user hoặc gửi email.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.ForgotPassword(RikiPath.Application.Requests.Auth.ForgotPasswordRequest,System.Threading.CancellationToken)">
+            <summary>Gửi liên kết đặt lại mật khẩu đến email đã xác thực, không tiết lộ tài khoản có tồn tại hay không.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.ResetPassword(RikiPath.Application.Requests.Auth.ResetPasswordRequest,System.Threading.CancellationToken)">
+            <summary>Đặt mật khẩu mới bằng liên kết đã ký, còn hạn và chưa được sử dụng.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.ResendVerificationEmail(RikiPath.Application.Requests.Auth.ResendVerificationEmailRequest,System.Threading.CancellationToken)">
+            <summary>
+            Gửi lại mã xác thực email cho tài khoản chưa xác thực.
+            </summary>
+            <remarks>
+            Mỗi email được gửi lại tối đa 5 lần trong 1 giờ và cách nhau ít nhất 60 giây.
+            </remarks>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.ChangeUnverifiedEmail(RikiPath.Application.Requests.Auth.ChangeUnverifiedEmailRequest,System.Threading.CancellationToken)">
+            <summary>Đổi địa chỉ email của tài khoản chưa xác thực sau khi kiểm tra mật khẩu đăng ký.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.RegisterWithFirebasePhone(RikiPath.Application.Requests.Auth.FirebasePhoneAuthRequest,System.Threading.CancellationToken)">
+            <summary>
+            Đăng ký tài khoản mới bằng số điện thoại qua Firebase Auth.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình đăng ký / xác thực OTP số điện thoại.
+            - Luồng xử lý: Xác thực idToken từ Firebase, lấy FirebaseUid &amp; PhoneNumber chính chủ từ Firebase server, tạo tài khoản mới trong CSDL.
+            - Lưu ý cho FE: FE cần hoàn tất xác thực OTP qua Firebase Client SDK trước để lấy idToken, sau đó gửi idToken trong body. Không cần Bearer Token.
+            </remarks>
+            <param name="request">FirebasePhoneAuthRequest: IdToken từ Firebase SDK và thông tin bổ sung (FullName, TargetLevel...).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Tạo tài khoản thành công và trả về thông tin user/token.</response>
+            <response code="400">Dữ liệu không hợp lệ: Firebase idToken hết hạn/không hợp lệ hoặc số điện thoại đã được đăng ký.</response>
+            <response code="500">Lỗi server khi xác thực với Firebase hoặc tạo tài khoản.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.VerifyEmail(RikiPath.Application.Requests.Auth.VerifyEmailRequest,System.Threading.CancellationToken)">
+            <summary>
+            Xác thực email bằng token gửi qua email.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình xác thực email (Verify Email) hoặc link từ email.
+            - Luồng xử lý: Kiểm tra token, cập nhật trạng thái emailVerified trong CSDL; có thể ghi log xác thực.
+            - Lưu ý cho FE: Gửi token và email trong body; không cần Bearer Token. Response nhanh (&lt;500ms).
+            </remarks>
+            <param name="request">VerifyEmailRequest: Email (Required), Token (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Email được xác thực.</response>
+            <response code="400">Token không hợp lệ hoặc đã hết hạn.</response>
+            <response code="404">Không tìm thấy user với email này.</response>
+            <response code="500">Lỗi server khi cập nhật trạng thái.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.VerifyEmailByLink(RikiPath.Application.Requests.Auth.VerifyEmailLinkRequest,System.Threading.CancellationToken)">
+            <summary>
+            Xác thực email một chạm bằng liên kết ký riêng đã gửi tới hộp thư.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.Login(RikiPath.Application.Requests.Auth.LoginRequest,System.Threading.CancellationToken)">
+            <summary>
+            Đăng nhập và lấy JWT token.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình Login của ứng dụng.
+            - Luồng xử lý: Kiểm tra credentials, trả về JWT + thông tin user; có thể ghi log đăng nhập.
+            - Lưu ý cho FE: Gửi Email và Password trong body. Trả về Bearer token dùng cho các request yêu cầu xác thực. Lưu token an toàn (Secure storage).
+            </remarks>
+            <param name="request">LoginRequest: Email (Required), Password (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về JWT token và thông tin user.</response>
+            <response code="400">Dữ liệu không hợp lệ.</response>
+            <response code="401">Email hoặc mật khẩu sai.</response>
+            <response code="500">Lỗi server khi xác thực.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.LoginWithFirebasePhone(RikiPath.Application.Requests.Auth.FirebasePhoneAuthRequest,System.Threading.CancellationToken)">
+            <summary>
+            Đăng nhập bằng số điện thoại qua Firebase Auth và nhận JWT token hệ thống.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình đăng nhập bằng SĐT / OTP.
+            - Luồng xử lý: Xác thực idToken từ Firebase, đối chiếu FirebaseUid/SĐT trong CSDL, phát hành JWT Bearer Token của hệ thống.
+            - Lưu ý cho FE: FE xác thực OTP qua Firebase Client SDK trước để lấy idToken. Nếu tài khoản chưa tồn tại, API sẽ báo lỗi 404 để FE chuyển sang luồng Đăng ký.
+            </remarks>
+            <param name="request">FirebasePhoneAuthRequest: IdToken nhận từ Firebase SDK.</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về JWT token hệ thống và thông tin user.</response>
+            <response code="400">Dữ liệu không hợp lệ: Firebase idToken hết hạn hoặc không hợp lệ.</response>
+            <response code="404">Không tìm thấy tài khoản liên kết với số điện thoại này trong hệ thống.</response>
+            <response code="500">Lỗi server khi xác thực với Firebase.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.GetMe(System.Threading.CancellationToken)">
+            <summary>
+            Cập nhật địa chỉ email cho user (chính chủ hoặc Admin).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Trang quản lý tài khoản hoặc Profile Settings.
+            - Luồng xử lý: Cập nhật email trong CSDL, gửi email xác thực mới, có thể yêu cầu xác thực lại.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. User thường chỉ được cập nhật email của chính mình;
+              Admin được phép cập nhật email của tài khoản khác.
+            </remarks>
+            <param name="userId">ID user cần cập nhật (Required).</param>
+            <param name="request">UpdateEmailRequest: NewEmail (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Email được cập nhật và email xác thực gửi đến địa chỉ mới.</response>
+            <response code="400">Dữ liệu không hợp lệ: email format sai hoặc đã tồn tại.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">
+            Không có quyền: User thường không được phép cập nhật email của tài khoản khác.
+            </response>
+            <response code="500">Lỗi server khi cập nhật hoặc gửi mail.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.AuthController.ChangePassword(System.Int32,RikiPath.Application.Requests.Auth.ChangePasswordRequest,System.Threading.CancellationToken)">
+            <summary>
+            Đổi mật khẩu cho chính chủ tài khoản.
+            </summary>
+            <remarks>
+            - Yêu cầu Bearer Token.
+            - User chỉ được phép đổi mật khẩu của chính mình.
+            - Admin không được phép đổi mật khẩu của tài khoản khác qua API này.
+            </remarks>
+            <param name="userId">ID user cần đổi mật khẩu (Required).</param>
+            <param name="request">ChangePasswordRequest: CurrentPassword (Required if user tự đổi), NewPassword (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Mật khẩu được đổi.</response>
+            <response code="400">Dữ liệu không hợp lệ: mật khẩu yếu hoặc current password sai.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">
+            Không có quyền: Không được phép đổi mật khẩu của tài khoản khác.
+            </response>
+            <response code="500">Lỗi server khi cập nhật mật khẩu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.CertificateLevelController.GetJlptLevels(System.Threading.CancellationToken)">
+            <summary>
+            Lấy danh mục cấp độ JLPT khả dụng cho Learner.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Onboarding, chọn mục tiêu JLPT và các bộ lọc cần ID cấp độ.
+            - Luồng xử lý: Chỉ trả cấp độ thuộc loại JLPT đang hoạt động, không bị xóa mềm.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Dùng Id từ response cho các API cần level ID.
+            - Thứ tự: SortOrder tăng dần, sau đó Id tăng dần để kết quả luôn ổn định.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công, kể cả khi catalog rỗng.</response>
+            <response code="401">Chưa xác thực hoặc thiếu Bearer Token.</response>
+            <response code="403">Tài khoản không có role Learner.</response>
+            <response code="500">Không thể truy vấn catalog.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.CertificateLevelController.GetCertificateLevelsByCertificate(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy danh sách cấp độ theo chứng chỉ (dùng cho learner chọn cấp độ sau khi chọn chứng chỉ).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Chọn cấp độ muốn thi/học sau khi đã chọn loại chứng chỉ.
+            - Luồng xử lý: Nhận certificateTypeId, trả về các cấp độ thuộc chứng chỉ đó, sắp xếp theo SortOrder.
+            - Lưu ý cho FE: Gọi API lấy danh sách chứng chỉ trước để có certificateTypeId.
+            </remarks>
+            <param name="certificateTypeId">Id của chứng chỉ (CertificateType).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công.</response>
+            <response code="400">certificateTypeId không hợp lệ.</response>
+            <response code="404">Không tìm thấy chứng chỉ.</response>
+            <response code="500">Lỗi hệ thống.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.CertificateTypeController.GetAllCertificateTypes(System.Threading.CancellationToken)">
+            <summary>
+            Lấy danh sách các chứng chỉ đang hoạt động (dùng cho learner chọn chứng chỉ).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Chọn chứng chỉ muốn thi/học (JLPT, TOEIC...) trước khi chọn cấp độ.
+            - Luồng xử lý: Trả về các chứng chỉ có IsActive = true, sắp xếp theo SortOrder.
+            - Lưu ý cho FE: Dùng Id của chứng chỉ để gọi API lấy danh sách cấp độ theo chứng chỉ.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công.</response>
+            <response code="500">Lỗi hệ thống.</response>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.MentorClassQuizzesController">
+            <summary>In-class skill quizzes — Mentor side (Admin read-only).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorClassQuizzesController.#ctor(RikiPath.Application.IServices.IClassQuizService)">
+            <summary>In-class skill quizzes — Mentor side (Admin read-only).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorClassQuizzesController.List(System.Nullable{System.Int32},System.Threading.CancellationToken)">
+            <summary>Danh sách bài kiểm tra của Giáo viên (lọc theo lớp nếu có).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorClassQuizzesController.Detail(System.Int32,System.Threading.CancellationToken)">
+            <summary>Chi tiết bài kiểm tra: cấu trúc đề (kèm đáp án), học viên được giao và kết quả.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorClassQuizzesController.Bank(System.Int32,System.Threading.CancellationToken)">
+            <summary>Kho câu hỏi được phép dùng cho lớp (đúng cấp độ lớp, không gồm bộ đề đánh giá được bảo vệ).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorClassQuizzesController.Create(System.Int32,RikiPath.Application.Responses.ClassQuizzes.CreateClassQuizRequest,System.Threading.CancellationToken)">
+            <summary>Tạo và giao bài kiểm tra cho lớp (đề được chốt phiên bản khi giao).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorClassQuizzesController.LearnerResult(System.Int32,System.Threading.CancellationToken)">
+            <summary>Kết quả và bài làm của một học viên.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.LearnerClassQuizzesController">
+            <summary>In-class skill quizzes — Learner side. Answers/submit reuse /api/PlacementTest/attempts/{attemptId}.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerClassQuizzesController.#ctor(RikiPath.Application.IServices.IClassQuizService,RikiPath.Application.IServices.IPracticeTestService)">
+            <summary>In-class skill quizzes — Learner side. Answers/submit reuse /api/PlacementTest/attempts/{attemptId}.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerClassQuizzesController.List(System.Nullable{System.Int32},System.Threading.CancellationToken)">
+            <summary>Bài kiểm tra được giao cho học viên (lọc theo lớp nếu có).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerClassQuizzesController.Start(System.Int32,System.Threading.CancellationToken)">
+            <summary>Bắt đầu hoặc tiếp tục bài kiểm tra (không cho bắt đầu sau hạn, một lượt làm).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerClassQuizzesController.Result(System.Int32,System.Threading.CancellationToken)">
+            <summary>Kết quả bài kiểm tra; đáp án chỉ công bố khi cả lớp đã làm xong hoặc đã hết hạn.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.ContentAuthoringController">
+            <summary>API AI hỗ trợ content author soạn và kiểm tra toàn bộ nội dung JLPT.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.ContentAuthoringController.#ctor(RikiPath.Application.IServices.IContentAuthoringService)">
+            <summary>API AI hỗ trợ content author soạn và kiểm tra toàn bộ nội dung JLPT.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.ContentAuthoringController.SuggestKanji(RikiPath.Application.Requests.ContentAuthoring.SuggestKanjiRequest,System.Threading.CancellationToken)">
+            <summary>
+            Content author gõ yêu cầu tự do, AI đề xuất danh sách Kanji phù hợp và hệ thống tự dò trùng
+            với Kanji đã có trong DB. CHƯA lưu gì — chỉ trả về để preview/chỉnh sửa trước khi xác nhận.
+            </summary>
+            <response code="200">Trả về danh sách Kanji AI đề xuất, kèm đánh dấu trùng (nếu có).</response>
+            <response code="400">Thiếu prompt hoặc AI trả về kết quả không hợp lệ.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role ContentAuthor.</response>
+            <response code="404">Không tìm thấy Lesson (nếu có truyền LessonId).</response>
+            <response code="429">AI tạm thời bị giới hạn hạn mức.</response>
+            <response code="500">Không thể tạo đề xuất lúc này.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.ContentAuthoringController.ConfirmKanji(RikiPath.Application.Requests.ContentAuthoring.ConfirmKanjiSuggestionsRequest,System.Threading.CancellationToken)">
+            <summary>
+            Content author xác nhận danh sách Kanji (có thể đã chỉnh sửa tay sau khi preview). Hệ thống
+            ghi vào ContentApprovalRequest với trạng thái Draft để Admin duyệt theo đúng luồng hiện có.
+            </summary>
+            <response code="200">Đã gửi duyệt thành công.</response>
+            <response code="400">Danh sách gửi lên trống hoặc thiếu dữ liệu bắt buộc.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role ContentAuthor.</response>
+            <response code="500">Không thể gửi duyệt lúc này.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.ContentAuthoringController.ScanAccuracy(RikiPath.Application.Requests.ContentAuthoring.ScanContentAccuracyRequest,System.Threading.CancellationToken)">
+            <summary>
+            Quét lại nội dung content author hiện tại đã gửi, đang ở trạng thái Draft (chưa Admin duyệt),
+            nhờ AI đối chiếu với kiến thức chuẩn và chỉ rõ từng chỗ sai (nếu có) để tự sửa trước khi Admin
+            xem. Truyền batchId để chỉ quét 1 lần gửi cụ thể, bỏ trống để quét toàn bộ Draft hiện có.
+            </summary>
+            <response code="200">Trả về báo cáo kiểm tra từng dòng nội dung.</response>
+            <response code="400">Không có nội dung Draft nào để kiểm tra.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role ContentAuthor.</response>
+            <response code="500">Không thể kiểm tra nội dung lúc này.</response>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.ContentPlanningController">
+            <summary>
+            API lập kế hoạch nội dung bằng AI cho content author, theo 3 bước:
+            Plan (AI chuyển yêu cầu tự do thành danh sách công việc) → Execute (sinh nội dung từng việc, chưa lưu DB)
+            → Confirm (ghi cả gói vào ContentApprovalRequest, trạng thái Draft, cùng một BatchId).
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.ContentPlanningController.#ctor(RikiPath.Application.IServices.IContentPlanningService)">
+            <summary>
+            API lập kế hoạch nội dung bằng AI cho content author, theo 3 bước:
+            Plan (AI chuyển yêu cầu tự do thành danh sách công việc) → Execute (sinh nội dung từng việc, chưa lưu DB)
+            → Confirm (ghi cả gói vào ContentApprovalRequest, trạng thái Draft, cùng một BatchId).
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.ContentPlanningController.Plan(RikiPath.Application.Requests.ContentAuthoring.PlanContentRequest,System.Threading.CancellationToken)">
+            <summary>
+            Bước 1: content author gõ yêu cầu tự do, AI chỉ lập kế hoạch (danh sách công việc), CHƯA sinh nội dung.
+            Nếu thiếu thông tin bắt buộc, kết quả có ClarifyingQuestion và Tasks rỗng — author trả lời rồi gửi lại.
+            </summary>
+            <response code="200">Trả về kế hoạch (hoặc câu hỏi làm rõ).</response>
+            <response code="400">Thiếu prompt.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role ContentAuthor.</response>
+            <response code="429">AI tạm thời bị giới hạn hạn mức.</response>
+            <response code="500">Không thể lập kế hoạch lúc này.</response>
+            <response code="502">AI trả về kế hoạch không hợp lệ.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.ContentPlanningController.Execute(RikiPath.Application.Requests.ContentAuthoring.ExecuteContentPlanRequest,System.Threading.CancellationToken)">
+            <summary>
+            Bước 2: chạy kế hoạch (author có thể đã sửa/xóa/thêm công việc) để AI sinh nội dung từng việc theo thứ tự
+            Kanji → Vocabulary → Grammar → Lesson → PracticeExercise → MockTest. CHƯA lưu gì vào DB.
+            Mỗi công việc có trạng thái riêng (Succeeded/Failed/Skipped); một việc lỗi không làm hỏng cả gói.
+            </summary>
+            <response code="200">Trả về kết quả từng công việc.</response>
+            <response code="400">Kế hoạch trống hoặc không hợp lệ.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role ContentAuthor.</response>
+            <response code="500">Không thể chạy kế hoạch lúc này.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.ContentPlanningController.Confirm(RikiPath.Application.Requests.ContentAuthoring.ConfirmContentPlanRequest,System.Threading.CancellationToken)">
+            <summary>
+            Bước 3: author xác nhận bản cuối (có thể đã chỉnh tay sau khi xem kết quả). Hệ thống ghi toàn bộ gói vào
+            ContentApprovalRequest với trạng thái Draft cùng một BatchId để Admin duyệt.
+            </summary>
+            <response code="200">Đã gửi duyệt thành công, trả về BatchId và số dòng đã ghi.</response>
+            <response code="400">Gói trống hoặc dữ liệu/liên kết không hợp lệ.</response>
+            <response code="401">Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Token không có role ContentAuthor.</response>
+            <response code="500">Không thể gửi duyệt lúc này.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.DeviceTokenController.RegisterToken(RikiPath.Application.Requests.Devices.RegisterDeviceTokenRequest,System.Threading.CancellationToken)">
+            <summary>
+            Registers or updates an FCM device token for the currently authenticated user.
+            Handles token rotation, multi-device fan-out, and cross-user isolation.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.DeviceTokenController.RefreshToken(RikiPath.Application.Requests.Devices.RegisterDeviceTokenRequest,System.Threading.CancellationToken)">
+            <summary>
+            Refreshes an existing device token for the currently authenticated user.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.DeviceTokenController.UnregisterTokenPost(RikiPath.Application.Requests.Devices.UnregisterDeviceTokenRequest,System.Threading.CancellationToken)">
+            <summary>
+            Revokes/deactivates a device token upon logout.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.DeviceTokenController.UnregisterTokenDelete(RikiPath.Application.Requests.Devices.UnregisterDeviceTokenRequest,System.Threading.CancellationToken)">
+            <summary>
+            Revokes/deactivates a device token upon logout (DELETE verb).
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.DeviceTokenController.GetMyTokens(System.Threading.CancellationToken)">
+            <summary>
+            Returns all active registered devices for the current user.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.FileStorageController.Upload(Microsoft.AspNetCore.Http.IFormFile,System.String,System.Threading.CancellationToken)">
+            <summary>
+            Upload một file lên storage (kiểm soát kích thước, phần mở rộng và đường dẫn an toàn).
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.FileStorageController.GetLocalMedia(System.String,System.String)">
+            <summary>
+            Đọc tệp media cục bộ chỉ trong chế độ Development LocalDevMediaStorage.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.FileStorageController.Delete(System.String,System.String,System.Threading.CancellationToken)">
+            <summary>
+            Xoá file đã lưu trên storage (chỉ Admin hoặc ContentAuthor để ngăn IDOR/xóa file chéo người dùng).
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.KanaWritingPracticeController">
+            <summary>API luyện viết Hiragana và Katakana dành cho người học.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.KanaWritingPracticeController.#ctor(RikiPath.Application.IServices.IKanaWritingPracticeService)">
+            <summary>API luyện viết Hiragana và Katakana dành cho người học.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.KanaWritingPracticeController.GetAll(RikiPath.Domain.Enums.KanaCharacterType,System.Threading.CancellationToken)">
+            <summary>Lấy toàn bộ ký tự trong bảng Hiragana hoặc Katakana.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.KanaWritingPracticeController.GetDue(System.Int32,System.Nullable{RikiPath.Domain.Enums.KanaCharacterType},System.Threading.CancellationToken)">
+            <summary>Lấy Kana đến hạn ôn trước, sau đó bổ sung ký tự mới đã được Admin duyệt.</summary>
+            <param name="count">Số ký tự muốn lấy, từ 1 đến 100.</param>
+            <param name="type">Lọc bảng chữ Hiragana hoặc Katakana; bỏ trống để lấy cả hai.</param>
+            <param name="cancellationToken">Token hủy request.</param>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.KanaWritingPracticeController.Submit(RikiPath.Application.Requests.KanaWriting.SubmitKanaWritingResultRequest,System.Threading.CancellationToken)">
+            <summary>Lưu kết quả luyện viết Kana và cập nhật lịch ôn SM-2 của người học.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.KanjiWritingPracticeController.GetDue(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Danh sách Kanji cần luyện viết hôm nay (ưu tiên chữ đến hạn ôn, bổ sung chữ mới nếu thiếu).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Trang "Luyện viết Kanji".
+            - Luồng xử lý: FE dùng field Character để khởi tạo HanziWriter cho từng chữ; nếu IsNew =
+              true, nên phát animation stroke-order mẫu (HanziWriter.animateCharacter()) trước khi cho
+              learner tự vẽ (quiz()), thay vì bắt vẽ ngay.
+            </remarks>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.KanjiWritingPracticeController.Recognize(Microsoft.AspNetCore.Http.IFormFile,RikiPath.Application.IServices.IKanjiRecognitionService,System.Threading.CancellationToken)">
+            <summary>Nhận dạng một chữ Kanji vẽ tay, không lưu ảnh hoặc bài viết.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.KanjiWritingPracticeController.SubmitResult(RikiPath.Application.Requests.KanjiWriting.SubmitKanjiWritingResultRequest,System.Threading.CancellationToken)">
+            <summary>
+            Ghi nhận kết quả 1 lượt luyện viết 1 chữ Kanji, tính lại lịch ôn theo SM-2.
+            </summary>
+            <remarks>
+            - Luồng xử lý: Gọi ngay sau khi HanziWriter.quiz()'s onComplete callback trả về, truyền
+              thẳng summaryData.totalMistakes vào TotalMistakes.
+            </remarks>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.LearnerCourseCompetencyController">
+            <summary>
+            Learner view of the class competency profile and the end-of-course assessment (Stage 5).
+            <c>enrollmentId</c> is the learner's own class enrollment (the id in <c>/my-courses/{id}</c>).
+            Answers, submit and result of a started attempt reuse <c>/api/PlacementTest/attempts/{attemptId}</c>.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerCourseCompetencyController.#ctor(RikiPath.Application.IServices.IMentorLearnerSkillProfileService,RikiPath.Application.IServices.IPracticeTestService)">
+            <summary>
+            Learner view of the class competency profile and the end-of-course assessment (Stage 5).
+            <c>enrollmentId</c> is the learner's own class enrollment (the id in <c>/my-courses/{id}</c>).
+            Answers, submit and result of a started attempt reuse <c>/api/PlacementTest/attempts/{attemptId}</c>.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerCourseCompetencyController.GetCompetency(System.Int32,System.Threading.CancellationToken)">
+            <summary>Hồ sơ năng lực của chính học viên trong lớp: đầu vào, quá trình học và mức tiến bộ.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerCourseCompetencyController.GetFinalAssessment(System.Int32,System.Threading.CancellationToken)">
+            <summary>Trạng thái bài đánh giá cuối khóa của lớp (chưa mở, có thể làm, đang làm, đã hoàn thành).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerCourseCompetencyController.StartFinalAssessment(System.Int32,System.Threading.CancellationToken)">
+            <summary>Bắt đầu hoặc tiếp tục bài đánh giá cuối khóa; chỉ mở sau khi lớp học hoàn thành.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearnerEssayController.GradeConfirmed(System.Int32,RikiPath.WebApi.Controllers.GradeConfirmedEssayRequest,System.Threading.CancellationToken)">
+            <summary>
+            Chấm bản chép đã được người học kiểm tra. FE gọi scan, hiển thị và cho sửa Text,
+            lưu ContentText bằng POST/PUT draft, rồi gửi chính ContentText đó vào đây.
+            Chỉ bản chép đã xác nhận được gửi tới AI, không gửi lại ảnh hay văn bản OCR gốc.
+            </summary>
+        </member>
+        <member name="P:RikiPath.WebApi.Controllers.GradeConfirmedEssayRequest.ConfirmedText">
+            <summary>Nội dung sau khi người học kiểm tra và lưu vào bài viết.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.LearningMomentsController">
+            <summary>
+            Learning Moments &amp; Achievements for the signed-in learner. Moments are derived server-side from verified
+            learning data; the learner can only claim (acknowledge) a moment that is currently eligible for them.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningMomentsController.#ctor(RikiPath.Application.IServices.ILearningMomentService)">
+            <summary>
+            Learning Moments &amp; Achievements for the signed-in learner. Moments are derived server-side from verified
+            learning data; the learner can only claim (acknowledge) a moment that is currently eligible for them.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningMomentsController.GetPending(System.Threading.CancellationToken)">
+            <summary>Recent, not-yet-shown celebration moments, ordered by priority.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningMomentsController.Claim(RikiPath.Application.Requests.LearningMoments.ClaimLearningMomentRequest,System.Threading.CancellationToken)">
+            <summary>Atomically claims one moment right before it is shown (other tabs/devices receive claimed = false).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningMomentsController.GetAchievements(System.Threading.CancellationToken)">
+            <summary>Achievements already earned (from real data) and the nearest next goals.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.GetLatest(System.Threading.CancellationToken)">
+            <summary>Lấy lộ trình học gần nhất đã được tạo cho Learner hiện tại.</summary>
+            <remarks>Không tự gọi AI. Result là null khi người học chưa từng tạo lộ trình.</remarks>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.GetActive(System.Threading.CancellationToken)">
+            <summary>Lấy lộ trình ACTIVE; tương đương GET /latest.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.StartActiveDay(System.Int32,System.Threading.CancellationToken)">
+            <summary>Bắt đầu hoặc tiếp tục một ngày đang được mở trong lộ trình ACTIVE.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.CompleteActiveDay(System.Int32,System.Threading.CancellationToken)">
+            <summary>Đánh dấu ngày học hoàn thành để mở ngày tiếp theo.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.GetHistory(System.Threading.CancellationToken)">
+            <summary>Lịch sử lộ trình của Learner, gồm ACTIVE và SUPERSEDED.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.Preview(RikiPath.Application.Requests.LearningPath.PreviewLearningPathRequest,System.Threading.CancellationToken)">
+            <summary>Xem trước thay đổi cấp độ mà không thay thế lộ trình đang ACTIVE.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.Confirm(System.Int32,System.Threading.CancellationToken)">
+            <summary>Xác nhận preview và kích hoạt atomically; retry cùng ID trả lại bản ACTIVE.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.Cancel(System.Int32,System.Threading.CancellationToken)">
+            <summary>Hủy preview; không thay đổi lộ trình hiện tại.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LearningPathController.Generate(RikiPath.Application.Requests.LearningPath.GenerateLearningPathRequest,System.Threading.CancellationToken)">
+            <summary>
+            Tạo đề xuất lộ trình học cá nhân hóa bằng AI cho người dùng.
+            </summary>
+            <remarks>
+            Màn hình sử dụng: Màn hình tạo lộ trình học cá nhân (Learning Path) trên app Learner.
+            
+            Luồng xử lý: API gọi dịch vụ AI ngầm để sinh đề xuất dựa trên trình độ/mục tiêu của người học (theo ngày, tích hợp tùy chọn từ vựng, kanji, ngữ pháp), lưu vào CSDL và trả về kết quả.
+            
+            Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). AI lập một chặng ôn tối đa 7 ngày; FE cần hiển thị trạng thái đang tạo.
+            </remarks>
+            <param name="request">Loại chứng chỉ/cấp độ, ngày thi, số phút cố định hoặc min/max và horizon; trường bỏ trống dùng hồ sơ hiện tại.</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về lộ trình học tập được thiết kế bởi AI.</response>
+            <response code="400">Yêu cầu không hợp lệ: Thiếu thông tin profile hoặc định dạng JSON không đúng.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="429">Bị từ chối do vượt quá hạn ngạch gọi AI (Too Many Requests / Quota Exceeded).</response>
+            <response code="500">Lỗi server hoặc dịch vụ AI không phản hồi.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LessonProgressController.SearchTopics(System.String,System.Int32,System.Threading.CancellationToken)">
+            <summary>Tìm chủ đề có bài học đã công bố để luyện nói hoặc viết, không cần chọn cấp JLPT.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LessonProgressController.GetTopicLessons(System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>Lấy bài học và Kanji, ngữ pháp, từ vựng thuộc chủ đề.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LessonProgressController.GetLessons(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy danh sách bài học khả dụng và tiến độ của Learner theo cấp độ JLPT.
+            </summary>
+            <remarks>
+            Dùng ID cấp độ thật từ catalog Backend. Kết quả được sắp xếp theo SortOrder rồi Id.
+            Catalog bài học rỗng vẫn trả 200 với danh sách rỗng; không thay bằng dữ liệu mẫu.
+            </remarks>
+            <param name="certificateLevelId">ID CertificateLevel JLPT (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Danh sách bài học và tiến độ hiện tại của Learner.</response>
+            <response code="400">ID cấp độ không hợp lệ.</response>
+            <response code="401">Thiếu Bearer Token.</response>
+            <response code="403">Token không có role Learner.</response>
+            <response code="404">Cấp độ JLPT không khả dụng.</response>
+            <response code="500">Không thể truy vấn nội dung học.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LessonProgressController.GetLessonDetail(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy chi tiết tiến độ và nội dung bài học cho user tại lessonId.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Trang lesson detail trong app Learner (video, transcript, exercises).
+            - Luồng xử lý: Truy vấn tiến độ, playback position, điểm hoàn thành; không gọi AI. Có thể cập nhật xem lần cuối.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Trả về thông tin playback, completed, resources; FE nên lazy-load media URL.
+            </remarks>
+            <param name="lessonId">ID bài học (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về chi tiết bài học và trạng thái tiến độ của user.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="404">Không tìm thấy lesson này.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LessonProgressController.UpdatePlaybackPosition(System.Int32,RikiPath.Application.Requests.Lessons.UpdatePlaybackPositionRequest,System.Threading.CancellationToken)">
+            <summary>
+            Cập nhật vị trí phát (playback position) của user trong lesson.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Khi người dùng xem video/lesson, FE gọi để lưu checkpoint.
+            - Luồng xử lý: Cập nhật vị trí phát vào CSDL/Cache để resume sau; không gây tác động lớn khác.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Gọi thường xuyên (throttling) nên FE nên gửi không quá tần suất cao (ví dụ mỗi vài giây tối thiểu).
+            </remarks>
+            <param name="lessonId">ID lesson (Required).</param>
+            <param name="request">UpdatePlaybackPositionRequest: PositionInSeconds (Required), Duration (Optional).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Vị trí phát đã được lưu.</response>
+            <response code="400">Dữ liệu không hợp lệ: position âm hoặc vượt quá duration.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="404">Không tìm thấy lesson.</response>
+            <response code="500">Lỗi server khi lưu tiến độ.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.LessonProgressController.CompleteLesson(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Đánh dấu bài học đã hoàn thành cho Learner hiện tại.
+            </summary>
+            <remarks>
+            Identity lấy từ JWT, request không nhận userId. Gọi lại cùng lesson là idempotent
+            và không tạo thêm LessonProgress trùng.
+            </remarks>
+            <param name="lessonId">ID bài học khả dụng (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Đã hoàn thành hoặc bài học đã được hoàn thành trước đó.</response>
+            <response code="401">Thiếu Bearer Token.</response>
+            <response code="403">Token không có role Learner.</response>
+            <response code="404">Bài học không tồn tại hoặc không khả dụng.</response>
+            <response code="500">Không thể lưu trạng thái hoàn thành.</response>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.MentorKpiController">
+            <summary>
+            API Chấm công, thời lượng giảng dạy và KPI của Cố vấn (không chứa dữ liệu lương/thù lao).
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorKpiController.#ctor(RikiPath.Application.IServices.IMentorKpiService)">
+            <summary>
+            API Chấm công, thời lượng giảng dạy và KPI của Cố vấn (không chứa dữ liệu lương/thù lao).
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Controllers.MentorKpiDashboardController">
+            <summary>
+            Chấm công &amp; KPI Giáo viên theo tháng (Mentor cá nhân, Admin toàn trung tâm/từng Giáo viên) và Chính sách chấm công &amp; KPI.
+            Mọi kiểm tra quyền được thực thi lại trong service (không dựa vào việc ẩn nút ở giao diện).
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorKpiDashboardController.#ctor(RikiPath.Application.IServices.IMentorKpiDashboardService,RikiPath.Application.IServices.IMentorKpiPolicyService)">
+            <summary>
+            Chấm công &amp; KPI Giáo viên theo tháng (Mentor cá nhân, Admin toàn trung tâm/từng Giáo viên) và Chính sách chấm công &amp; KPI.
+            Mọi kiểm tra quyền được thực thi lại trong service (không dựa vào việc ẩn nút ở giao diện).
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorProfileController.UploadVerificationDocument(Microsoft.AspNetCore.Http.IFormFile,System.Threading.CancellationToken)">
+            <summary>Tải chứng chỉ vào kho riêng tư cho hồ sơ ứng tuyển của chính mình.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorProfileController.GetVerificationDocument(RikiPath.Application.IUnitOfWork,RikiPath.Application.IServices.IClaimService,RikiPath.Application.IServices.IFileStorageService,System.Threading.CancellationToken)">
+            <summary>Lấy liên kết ngắn hạn để xem chứng chỉ thuộc tài khoản hiện tại.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorProfileController.ReadVerificationDocument(RikiPath.Application.IUnitOfWork,RikiPath.Application.IServices.IClaimService,RikiPath.Application.IServices.IFileStorageService,System.Threading.CancellationToken)">
+            <summary>Đọc chứng chỉ của chính mình qua phiên xác thực hiện tại.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MentorScheduleManagementController.PreviewTeachingConflicts(RikiPath.Application.Requests.MentorScheduling.TeachingConflictPreviewRequest,System.Threading.CancellationToken)">
+            <summary>
+            Mentor xem trước xung đột lịch dạy của chính mình (trùng giờ, thời gian nghỉ, giới hạn buổi/ngày và buổi/tuần)
+            cho các khung giờ dự kiến. Chỉ mang tính tham khảo; hệ thống vẫn kiểm tra lại khi ghi lịch.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetStatus(System.Threading.CancellationToken)">
+            <summary>
+            Lấy trạng thái bài đánh giá năng lực (placement) của học viên.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình chính / onboarding, để quyết định có hiển thị bài placement hay không.
+            - Luồng xử lý: Truy vấn trạng thái placement hiện tại của user; không gọi AI.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner).
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về trạng thái placement.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.SkipPlacement(System.Threading.CancellationToken)">
+            <summary>
+            Bỏ qua bài đánh giá năng lực (skip placement).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Nút "Bỏ qua" ở màn hình giới thiệu bài placement.
+            - Luồng xử lý: Cập nhật trạng thái placement của user thành đã bỏ qua.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Response trả về trạng thái placement mới.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về trạng thái placement sau khi bỏ qua.</response>
+            <response code="400">Không thể bỏ qua (ví dụ đã hoàn thành placement).</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="500">Lỗi server khi cập nhật trạng thái.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetPlacementTest(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy bài đánh giá năng lực (mock test) theo cấp độ chứng chỉ, kèm toàn bộ thông tin: sections, câu hỏi và các option.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Sau khi học viên chọn chứng chỉ và cấp độ, hiển thị bài đánh giá năng lực của cấp độ đó.
+            - Luồng xử lý: Nhận certificateLevelId, trả về 1 đề thuộc cấp độ đó cùng các section, câu hỏi và option; không trả đáp án đúng; không gọi AI.
+            - Lưu ý cho FE: Gọi API chứng chỉ và API cấp độ theo chứng chỉ trước để có certificateLevelId. Để làm bài và lưu đáp án, gọi placement/start rồi dùng attemptId trả về.
+            </remarks>
+            <param name="certificateLevelId">Id của cấp độ chứng chỉ (CertificateLevel) (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về chi tiết bài đánh giá năng lực.</response>
+            <response code="400">certificateLevelId không hợp lệ.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="404">Không tìm thấy cấp độ chứng chỉ hoặc chưa có bài đánh giá cho cấp độ này.</response>
+            <response code="500">Lỗi hệ thống.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetActiveAttempt(System.Threading.CancellationToken)">
+            <summary>
+            Lấy attempt placement đang làm dở (nếu có) để học viên làm tiếp.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Khi vào lại trang làm bài sau khi tắt web / mất điện giữa chừng.
+            - Luồng xử lý: Truy vấn attempt chưa nộp của user, kèm snapshot câu hỏi và các đáp án đã autosave.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Data = null nghĩa là không có attempt đang làm dở.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về snapshot attempt đang làm hoặc null.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.StartPlacementTest(RikiPath.Application.Requests.PlacementTests.StartPlacementTestRequest,System.Threading.CancellationToken)">
+            <summary>
+            Bắt đầu một lần làm bài đánh giá năng lực (placement).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình Start Placement Test.
+            - Luồng xử lý: Tạo attempt và snapshot bộ câu hỏi; không gọi AI.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Body là tùy chọn (có thể bỏ trống). QuestionId/OptionId trong response là ID Backend phải dùng khi lưu đáp án và submit.
+            </remarks>
+            <param name="request">StartPlacementTestRequest (Optional).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về attemptId, thời gian và bộ câu hỏi/options.</response>
+            <response code="400">Dữ liệu không hợp lệ hoặc không thể bắt đầu bài placement.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Token không có role Learner.</response>
+            <response code="500">Lỗi server khi tạo attempt.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.SavePlacementAnswer(System.Int32,RikiPath.Application.Requests.MockTests.SavePlacementAnswerRequest,System.Threading.CancellationToken)">
+            <summary>
+            Autosave một câu trả lời ngay khi học viên chọn đáp án.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Trang làm bài placement, gọi mỗi khi học viên chọn/đổi đáp án.
+            - Luồng xử lý: Lưu đáp án của một câu để nếu mất điện/tắt web thì quay lại vẫn còn tiến độ.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Nên debounce và không chặn UI khi gọi.
+            </remarks>
+            <param name="attemptId">ID attempt (Required).</param>
+            <param name="request">SavePlacementAnswerRequest: câu hỏi và đáp án đã chọn (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về xác nhận đã lưu.</response>
+            <response code="400">Dữ liệu không hợp lệ hoặc attempt đã kết thúc.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: attempt không thuộc user.</response>
+            <response code="404">Không tìm thấy attempt.</response>
+            <response code="500">Lỗi server khi lưu đáp án.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.SavePlacementAnswers(System.Int32,RikiPath.Application.Requests.PlacementTests.SubmitPlacementTestRequest,System.Threading.CancellationToken)">
+            <summary>
+            Lưu hàng loạt đáp án của attempt (không nộp bài).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Trang làm bài placement, dùng khi cần đồng bộ nhiều đáp án một lần (ví dụ khi có mạng trở lại).
+            - Luồng xử lý: Lưu danh sách đáp án; chưa tính điểm và không kết thúc attempt.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Để kết thúc bài, gọi API submit.
+            </remarks>
+            <param name="attemptId">ID attempt (Required).</param>
+            <param name="request">SubmitPlacementTestRequest: danh sách đáp án (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về xác nhận đã lưu.</response>
+            <response code="400">Dữ liệu không hợp lệ hoặc attempt đã kết thúc.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: attempt không thuộc user.</response>
+            <response code="404">Không tìm thấy attempt.</response>
+            <response code="500">Lỗi server khi lưu đáp án.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.SubmitPlacementTest(System.Int32,RikiPath.Application.Requests.PlacementTests.SubmitPlacementTestRequest,System.Threading.CancellationToken)">
+            <summary>
+            Nộp bài đánh giá năng lực (submit placement).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Nút Submit trên trang làm bài placement.
+            - Luồng xử lý: Tính điểm, xác định trình độ và lưu kết quả; có thể mất thêm thời gian nếu có bước chấm tự động.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Nên hiển thị loading khi chờ response.
+            </remarks>
+            <param name="attemptId">ID attempt (Required).</param>
+            <param name="request">SubmitPlacementTestRequest: danh sách đáp án (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về kết quả placement.</response>
+            <response code="400">Dữ liệu không hợp lệ: answers thiếu hoặc sai format.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: attempt không thuộc user.</response>
+            <response code="404">Không tìm thấy attempt.</response>
+            <response code="409">Attempt đã được nộp trước đó hoặc không hợp lệ.</response>
+            <response code="500">Lỗi server khi tính điểm.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetPlacementTestResult(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy kết quả bài đánh giá năng lực của một attempt.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Trang kết quả placement.
+            - Luồng xử lý: Truy vấn kết quả đã lưu; không gọi AI.
+            - Lưu ý cho FE: Yêu cầu Bearer Token.
+            </remarks>
+            <param name="attemptId">ID attempt (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về kết quả placement.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: attempt không thuộc user.</response>
+            <response code="404">Không tìm thấy attempt.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.StartAttempt(System.Int32,System.Boolean,RikiPath.Application.Requests.MockTests.StartMockTestAttemptRequest,System.Threading.CancellationToken)">
+            <summary>
+            Bắt đầu một lần làm bài kiểm tra (practice test / mock test) cho user.
+            </summary>
+            <param name="practiceTestId">ID practice test (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+        </member>
+        <!-- Badly formed XML comment ignored for member "M:RikiPath.WebApi.Controllers.MockTestController.PauseAttempt(System.Int32,RikiPath.Application.Requests.MockTests.SubmitAttemptRequest,System.Threading.CancellationToken)" -->
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetActiveMockAttempt(System.Int32,System.Threading.CancellationToken)">
+            <summary>Khôi phục lượt thi thử đang làm của học viên cho đề đã chọn.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.SubmitAttempt(System.Int32,RikiPath.Application.Requests.MockTests.SubmitAttemptRequest,System.Threading.CancellationToken)">
+            <summary>
+            Nộp kết quả một lần làm bài (submit attempt).
+            </summary>
+            <param name="attemptId">ID attempt (Required).</param>
+            <param name="request">SubmitAttemptRequest: Answers (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.SaveAttemptAnswer(System.Int32,RikiPath.Application.Requests.MockTests.AnswerSubmissionItem,System.Threading.CancellationToken)">
+            <summary>Lưu đáp án của một câu trong lượt thi thử đang làm.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.FinalizeExpiredAttempt(System.Int32,System.Threading.CancellationToken)">
+            <summary>Kết thúc lượt thi thử hết giờ bằng các đáp án đã lưu trên máy chủ.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetAttemptResult(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy kết quả tóm tắt của một attempt.
+            </summary>
+            <param name="attemptId">ID attempt (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetTestsByLevel(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy danh sách practice tests theo JLPT level.
+            </summary>
+            <param name="jlptLevelId">JLPT level ID (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetPlacementTests(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy bài đánh giá năng lực theo cấp độ chứng chỉ.
+            </summary>
+            <param name="certificateLevelId">Id của cấp độ chứng chỉ (CertificateLevel).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetDetailedResult(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy kết quả chi tiết của một attempt (per-question breakdown, feedback).
+            </summary>
+            <param name="attemptId">ID attempt (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.MockTestController.GetWrongQuestionsReviewSession(System.Nullable{System.Int32},System.Threading.CancellationToken)">
+            <summary>
+            Lấy danh sách câu hỏi sai để ôn tập lại (Quizlet Review Mode).
+            </summary>
+            <param name="practiceTestId">ID đề thi tùy chọn để lọc câu hỏi sai.</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.GetTree(System.Threading.CancellationToken)">
+            <summary>Lấy toàn bộ cây điều hướng Sổ tay cá nhân (Folder -> File -> Page) kèm thống kê tổng quan.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.GetFolders(System.Threading.CancellationToken)">
+            <summary>Lấy danh sách Thư mục của học viên hiện tại.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.CreateFolder(RikiPath.Application.Requests.Notebook.CreateNotebookFolderRequest,System.Threading.CancellationToken)">
+            <summary>Tạo Thư mục ghi chú mới.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.UpdateFolder(System.Int32,RikiPath.Application.Requests.Notebook.UpdateNotebookFolderRequest,System.Threading.CancellationToken)">
+            <summary>Đổi tên Thư mục ghi chú (có kiểm tra ExpectedRevision khi cung cấp).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.DeleteFolder(System.Int32,System.Boolean,System.Threading.CancellationToken)">
+            <summary>Xóa mềm Thư mục (yêu cầu cascade=true nếu bên trong còn tệp ghi chú; luôn giữ nguyên thẻ SRS).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.GetFile(System.Int32,System.Threading.CancellationToken)">
+            <summary>Lấy chi tiết một Tệp ghi chú cùng danh sách các Trang bên trong.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.CreateFile(RikiPath.Application.Requests.Notebook.CreateNotebookFileRequest,System.Threading.CancellationToken)">
+            <summary>Tạo Tệp ghi chú mới bên trong một Thư mục (không yêu cầu upload tệp vật lý).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.UpdateFile(System.Int32,RikiPath.Application.Requests.Notebook.UpdateNotebookFileRequest,System.Threading.CancellationToken)">
+            <summary>Đổi tên hoặc di chuyển Tệp ghi chú sang Thư mục khác.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.DeleteFile(System.Int32,System.Boolean,System.Threading.CancellationToken)">
+            <summary>Xóa mềm Tệp ghi chú (yêu cầu cascade=true nếu còn trang; không xóa thẻ SRS).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.GetPage(System.Int32,System.Threading.CancellationToken)">
+            <summary>Lấy chi tiết Trang ghi chú (nội dung soạn thảo + mục đã lưu thuộc trang).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.CreatePage(RikiPath.Application.Requests.Notebook.CreateNotebookPageRequest,System.Threading.CancellationToken)">
+            <summary>Tạo Trang ghi chú mới trong Tệp ghi chú.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.UpdatePage(System.Int32,RikiPath.Application.Requests.Notebook.UpdateNotebookPageRequest,System.Threading.CancellationToken)">
+            <summary>Cập nhật tiêu đề, nội dung rich text (autosave), di chuyển tệp cha hoặc đồng bộ yêu thích với kiểm soát xung đột Revision.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.TogglePageFavorite(System.Int32,RikiPath.Application.Requests.Notebook.TogglePageFavoriteRequest,System.Threading.CancellationToken)">
+            <summary>Bật/tắt đánh dấu yêu thích cho Trang ghi chú.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.DeletePage(System.Int32,System.Threading.CancellationToken)">
+            <summary>Xóa mềm Trang ghi chú (ẩn các mục đã lưu thuộc trang nhưng giữ nguyên mọi thẻ SRS đã tạo).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.GetFavoritePages(System.Threading.CancellationToken)">
+            <summary>Smart View: danh sách Trang yêu thích (không nhân bản dữ liệu).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.GetSavedItems(System.String,System.String,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Nullable{System.Int32},System.Nullable{System.Boolean},System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>Smart View: danh sách toàn bộ Mục đã lưu (hỗ trợ tìm kiếm, lọc loại, sắp xếp và phân trang phía server).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.Search(System.String,System.Int32,System.Threading.CancellationToken)">
+            <summary>Tìm kiếm thống nhất trên Thư mục, Tệp ghi chú, Trang và Mục đã lưu.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.QuickSave(RikiPath.Application.Requests.Notebook.QuickSaveNotebookRequest,System.Threading.CancellationToken)">
+            <summary>Lưu nhanh đoạn văn bản/từ vựng từ Smart Text Selection vào một Trang (mặc định Sổ tay chung nếu chưa chọn).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.CreateList(RikiPath.Application.Requests.Notebook.CreateLearnerNoteRequest,System.Threading.CancellationToken)">
+            <summary>Tạo Tệp ghi chú mới (tên endpoint legacy /lists).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.GetMyLists(System.Threading.CancellationToken)">
+            <summary>Lấy danh sách Tệp ghi chú của học viên.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.UpdateList(System.Int32,RikiPath.Application.Requests.Notebook.UpdateLearnerNoteRequest,System.Threading.CancellationToken)">
+            <summary>Cập nhật Tệp ghi chú.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.DeleteList(System.Int32,System.Threading.CancellationToken)">
+            <summary>Xóa mềm Tệp ghi chú.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.GetListEntries(System.Int32,System.Threading.CancellationToken)">
+            <summary>Lấy các mục đã lưu thuộc một Tệp ghi chú.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.BookmarkVocabulary(RikiPath.Application.Requests.Notebook.BookmarkVocabularyRequest,System.Threading.CancellationToken)">
+            <summary>Lưu Từ vựng từ ngân hàng chung vào Sổ tay (chỉ thêm SRS khi EnrollSrs=true).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.BookmarkKanji(RikiPath.Application.Requests.Notebook.BookmarkKanjiRequest,System.Threading.CancellationToken)">
+            <summary>Lưu Kanji từ ngân hàng chung vào Sổ tay (chỉ thêm SRS khi EnrollSrs=true).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.BookmarkGrammar(System.Int32,System.Threading.CancellationToken)">
+            <summary>Thêm trực tiếp một điểm ngữ pháp vào hàng chờ ôn tập SRS.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.AddManualEntry(RikiPath.Application.Requests.Notebook.AddManualEntryRequest,System.Threading.CancellationToken)">
+            <summary>Thêm mục đã lưu vào Tệp / Trang ghi chú.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.UpdateEntry(System.Int32,RikiPath.Application.Requests.Notebook.UpdateNotebookEntryRequest,System.Threading.CancellationToken)">
+            <summary>Cập nhật nội dung mục đã lưu hoặc di chuyển mục sang trang ghi chú khác.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.EnrollEntryToSrs(System.Int32,System.Threading.CancellationToken)">
+            <summary>Chủ động đưa một mục đã lưu từ Sổ tay vào hàng chờ ôn tập SRS.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.NotebookController.RemoveEntry(System.Int32,System.Threading.CancellationToken)">
+            <summary>Xóa mềm mục đã lưu khỏi Sổ tay (không tự xóa thẻ SRS đã tạo).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PaymentController.PayOsWebhook(System.Threading.CancellationToken)">
+            <summary>
+            Webhook endpoint PayOS gọi về sau khi giao dịch có update (thanh toán thành công/failed/...)
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: N/A (webhook).
+            - Luồng xử lý: đọc body gốc, verify chữ ký trên đúng object <c>data</c> PayOS gửi (mọi field, sắp xếp alphabet),
+              đối chiếu đơn hàng (mã liên kết, số tiền, tiền tệ) rồi kích hoạt quyền lợi đúng một lần.
+            - Lưu ý cho FE/PayOS: Đây là endpoint công khai; PayOS sẽ gửi POST. Webhook giả mạo bị từ chối (400);
+              lỗi tạm thời trả 5xx để PayOS gửi lại.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Đã nhận webhook (có hoặc không có thay đổi đơn hàng).</response>
+            <response code="400">Payload không hợp lệ hoặc chữ ký sai.</response>
+            <response code="500">Lỗi tạm thời khi xử lý webhook — PayOS sẽ gửi lại.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PlacementTestController.GetStatus(System.Nullable{System.Int32},System.String,System.Threading.CancellationToken)">
+            <summary>
+            Kiểm tra trạng thái hoàn thành bài kiểm tra đánh giá năng lực đầu vào (Placement Test), quota và mức độ sẵn sàng tạo lộ trình.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PlacementTestController.Skip(System.Threading.CancellationToken)">
+            <summary>Ghi nhận Learner bỏ qua Placement lúc này; không tạo lượt thi hoặc điểm giả.</summary>
+            <remarks>Có thể làm Placement sau khi bỏ qua. Kết quả thật mới chuyển quyết định thành COMPLETED.</remarks>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PlacementTestController.GetActiveAttempt(System.Threading.CancellationToken)">
+            <summary>
+            Khôi phục lượt làm bài kiểm tra đánh giá năng lực đầu vào đang diễn ra (chưa hết hạn).
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PlacementTestController.SavePlacementAnswers(System.Int32,RikiPath.Application.Requests.PlacementTests.SubmitPlacementTestRequest,System.Threading.CancellationToken)">
+            <summary>Lưu tự động các lựa chọn mới nhất trong lượt Placement đang làm.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PlacementTestController.StartPlacementTest(RikiPath.Application.Requests.PlacementTests.StartPlacementTestRequest,System.Threading.CancellationToken)">
+            <summary>
+            Bắt đầu hoặc khôi phục bài đánh giá theo mục tiêu JLPT và ngày thi đã lưu.
+            </summary>
+            <remarks>Tối đa hai lượt bắt đầu cho mỗi cấp. Gửi RetakeTargetAssessment = true để làm lượt thứ hai sau khi đã có kết quả.</remarks>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PlacementTestController.SubmitPlacementTest(System.Int32,RikiPath.Application.Requests.PlacementTests.SubmitPlacementTestRequest,System.Threading.CancellationToken)">
+            <summary>
+            Nộp bài kiểm tra đánh giá năng lực đầu vào, tính điểm theo cấp độ JLPT từ snapshot bất biến và đề xuất cấp độ mục tiêu.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PlacementTestController.GetPlacementTestResult(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Xem kết quả bài kiểm tra đánh giá năng lực đầu vào đã hoàn thành.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PracticeSubmissionController.Submit(RikiPath.Application.Requests.Practice.SubmitPracticeRequest,System.Threading.CancellationToken)">
+            <summary>
+            Nộp bài luyện tập (bài tự luận hoặc ảnh) để lưu và (nếu có) yêu cầu chấm tự động.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình nộp bài luyện tập (Practice / Submission) trong ứng dụng Learner.
+            - Luồng nghiệp vụ: API lưu bản ghi nộp bài vào CSDL, sau đó có thể gọi ngầm dịch vụ chấm (AI grading) để trả về điểm và phản hồi. Có thể cập nhật tiến trình học hoặc lịch sử làm bài của người dùng.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Gọi có thể mất 1-5s nếu có chấm AI; hiển thị spinner/đang xử lý. Body là JSON, trường bắt buộc tối thiểu: PracticeId và (TextContent hoặc ImageUrl). Các enum/định dạng file phải theo tài liệu schema của SubmitPracticeRequest.
+            </remarks>
+            <param name="request">Yêu cầu nộp bài. Required: PracticeId (int), ít nhất phải có TextContent (string) hoặc ImageUrl (string). Optional: Attachment, Metadata.</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về kết quả nộp bài và (nếu có) kết quả chấm/feedback.</response>
+            <response code="400">Dữ liệu không hợp lệ: Thiếu PracticeId hoặc không có nội dung nộp.</response>
+            <response code="401">Chưa xác thực: Thiếu hoặc sai Bearer Token.</response>
+            <response code="403">Không có quyền: Tài khoản không có role Learner.</response>
+            <response code="422">Bị từ chối do giới hạn (ví dụ hết quota AI cho ngày hôm nay).</response>
+            <response code="500">Lỗi server hoặc lỗi dịch vụ chấm (AI) bên thứ ba.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PracticeSubmissionController.GetById(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy chi tiết một bài nộp theo ID.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình xem chi tiết nộp bài hoặc modal chi tiết kết quả chấm.
+            - Luồng nghiệp vụ: Trả về thông tin nộp bài, điểm chấm, feedback, trạng thái chấm, và metadata liên quan. Không gọi AI nữa — chỉ đọc từ CSDL.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Nếu bài không thuộc người dùng và user không phải admin, trả 403/404 tuỳ chính sách.
+            </remarks>
+            <param name="submissionId">ID của bài nộp (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về chi tiết bài nộp (including grading, feedback).</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền truy cập bài này (nếu bài thuộc user khác).</response>
+            <response code="404">Không tìm thấy bài nộp với submissionId này.</response>
+            <response code="500">Lỗi server khi đọc dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PracticeSubmissionController.GetMyHistory(System.Threading.CancellationToken)">
+            <summary>
+            Lấy lịch sử nộp bài của người dùng hiện tại.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Màn hình Lịch sử luyện tập / My Submissions.
+            - Luồng nghiệp vụ: Truy vấn danh sách các nộp bài của user, có phân trang/lọc nếu cần (FE nên gọi kèm tham số phân trang nếu endpoint hỗ trợ).
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Kết quả có thể lớn, nên FE cần hỗ trợ lazy-loading/pagination; response thường trả nhanh (&lt;200ms) nếu có index trên DB.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về danh sách nộp bài (có thể kèm metadata phân trang).</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="500">Lỗi server khi truy vấn lịch sử.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.PracticeSubmissionController.Regrade(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Yêu cầu chấm lại một nộp bài (regrade) bởi hệ thống/AI.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Tính năng Regrade trên chi tiết nộp bài (Learner).
+            - Luồng nghiệp vụ: Gửi yêu cầu chấm lại; API có thể enqueue job hoặc gọi trực tiếp dịch vụ chấm AI. Có thể cập nhật trạng thái chấm và gửi thông báo khi xong.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Thao tác có thể mất vài giây (nếu chấm đồng bộ) hoặc trả nhanh + gửi thông báo khi hoàn tất (nếu chấm bất đồng bộ). FE nên hiển thị trạng thái "Đang chấm lại" sau khi gọi.
+            </remarks>
+            <param name="submissionId">ID của bài nộp cần chấm lại (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Yêu cầu chấm lại đã được nhận/hoàn tất: Trả về trạng thái mới hoặc kết quả.</response>
+            <response code="400">Dữ liệu không hợp lệ: submissionId không hợp lệ hoặc bài chưa trong trạng thái cho phép regrade.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="403">Không có quyền: Người dùng không sở hữu bài hoặc không được phép regrade.</response>
+            <response code="404">Không tìm thấy bài nộp tương ứng.</response>
+            <response code="429">Bị giới hạn: Regrade bị chặn do quota hoặc giới hạn tốc độ.</response>
+            <response code="500">Lỗi server hoặc lỗi dịch vụ chấm (AI) bên thứ ba.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SharedBankController.SearchVocabulary(RikiPath.Application.Requests.SharedBanks.VocabularySearchFilter,System.Threading.CancellationToken)">
+            <summary>
+            Tìm kiếm từ vựng trong shared bank theo bộ lọc.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Search / Lookup từ vựng trong app (FE có thể gọi khi user tra cứu từ).
+            - Luồng xử lý: Truy vấn chỉ mục/DB theo filter (text, jlpt level, tags); không gọi AI.
+            - Lưu ý cho FE: Thường không cần Bearer Token (tùy policy). Gửi filter trong body; FE nên debounce input để tránh spam API.
+            </remarks>
+            <param name="filter">VocabularySearchFilter: Query (Optional), JlptLevel (Optional), Page (Optional).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về danh sách từ vựng phù hợp với filter.</response>
+            <response code="400">Dữ liệu không hợp lệ: filter sai định dạng.</response>
+            <response code="500">Lỗi server khi truy vấn chỉ mục/DB.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SharedBankController.GetVocabularyDetail(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy chi tiết một từ vựng theo ID.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Detail panel hoặc modal khi user click vào từ.
+            - Luồng xử lý: Truy vấn DB/ELK để lấy định nghĩa, ví dụ, JLPT level.
+            - Lưu ý cho FE: Thường không cần Bearer Token. Xử lý trường hợp 404 nếu không tìm thấy.
+            </remarks>
+            <param name="id">ID của từ vựng (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về chi tiết từ vựng.</response>
+            <response code="404">Không tìm thấy từ vựng với ID này.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SharedBankController.SearchKanji(RikiPath.Application.Requests.SharedBanks.KanjiSearchFilter,System.Threading.CancellationToken)">
+            <summary>
+            Tìm kiếm Kanji theo bộ lọc.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Tra cứu Kanji / Search Kanji.
+            - Luồng xử lý: Truy vấn DB theo filter (character, strokes, jlpt level).
+            - Lưu ý cho FE: Thường không cần Bearer Token. FE nên debounce input và hỗ trợ pagination.
+            </remarks>
+            <param name="filter">KanjiSearchFilter: Query (Optional), Strokes (Optional), Page (Optional).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về danh sách Kanji khớp filter.</response>
+            <response code="400">Filter sai định dạng.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SharedBankController.GetKanjiDetail(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy chi tiết Kanji theo ID.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Detail Kanji view.
+            - Luồng xử lý: Truy vấn DB/ELK để lấy onyomi, kunyomi, meanings, examples.
+            - Lưu ý cho FE: Thường không cần Bearer Token. Xử lý trường hợp 404.
+            </remarks>
+            <param name="id">ID Kanji (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về chi tiết Kanji.</response>
+            <response code="404">Không tìm thấy Kanji.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SharedBankController.SearchGrammar(RikiPath.Application.Requests.SharedBanks.GrammarSearchFilter,System.Threading.CancellationToken)">
+            <summary>
+            Tìm kiếm điểm ngữ pháp theo bộ lọc.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Tra cứu grammar trong app.
+            - Luồng xử lý: Truy vấn DB theo keyword, JLPT level hoặc tags.
+            - Lưu ý cho FE: Thường không cần Bearer Token. FE nên debounce input và xử lý pagination.
+            </remarks>
+            <param name="filter">GrammarSearchFilter: Query (Optional), JlptLevel (Optional), Page (Optional).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về danh sách grammar khớp filter.</response>
+            <response code="400">Filter sai định dạng.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SharedBankController.GetGrammarDetail(System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Lấy chi tiết điểm ngữ pháp theo ID.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Detail grammar view.
+            - Luồng xử lý: Truy vấn DB để trả về định nghĩa, ví dụ, tầm dùng.
+            - Lưu ý cho FE: Thường không cần Bearer Token. Xử lý 404 nếu không tìm thấy.
+            </remarks>
+            <param name="id">ID grammar (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về chi tiết grammar.</response>
+            <response code="404">Không tìm thấy grammar.</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SpeechController.GetToken(System.Threading.CancellationToken)">
+            <summary>Issues a temporary Azure token for compatible streaming clients.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SpeechController.Transcribe(Microsoft.AspNetCore.Http.IFormFile,System.Threading.CancellationToken)">
+            <summary>Save audio to S3 and transcribe Japanese with the dedicated AwsAudio configuration.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.SpeechController.CreateStreamingSession(System.Threading.CancellationToken)">
+            <summary>Creates a short-lived Japanese PCM streaming session for Amazon Transcribe.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StandardRoadmapController.Get(System.Threading.CancellationToken)">
+            <summary>Lộ trình JLPT tiêu chuẩn từ cấp độ Learner tự chọn; không gọi AI và không yêu cầu Placement.</summary>
+            <remarks>Danh sách rỗng là trạng thái nội dung hợp lệ. Tiến độ lấy từ LessonProgress của JWT owner.</remarks>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StandardRoadmapController.GetAssessmentRoadmap(System.Threading.CancellationToken)">
+            <summary>Lộ trình tự học thích ứng theo mục tiêu, điểm mạnh/yếu từng kỹ năng và tiến độ học tập.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StandardRoadmapController.Activate(System.Threading.CancellationToken)">
+            <summary>Khởi tạo / kích hoạt Lộ trình tiêu chuẩn một cách idempotent sau khi đã đủ điều kiện tiên quyết.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.SaveSessionAttendance(System.Int32,System.Int32,RikiPath.Application.Requests.StudyCourses.SaveClassAttendance,System.Threading.CancellationToken)">
+            <summary>Lưu điểm danh (một phần hoặc toàn bộ) cho buổi học của lớp. Buổi đang diễn ra: lưu/cập nhật nhiều lần;
+            buổi đã hoàn thành: chỉ bổ sung học viên chưa có kết quả và khóa ngay.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.Cohorts(System.Nullable{System.Int32},System.String,System.String,System.Nullable{System.Int32},System.String,System.String,System.Nullable{System.Int32},System.Threading.CancellationToken)">
+            <summary>Danh sách lớp nhóm; lọc tùy chọn theo Mentor, cấp độ, tần suất học (số buổi/tuần hoặc cường độ),
+            thứ (0=Chủ nhật..6) và giờ bắt đầu buổi học "HH:mm" (giờ Việt Nam).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortSchedulePreview(RikiPath.Application.Requests.StudyCourses.CohortSchedulePreviewRequest,System.Threading.CancellationToken)">
+            <summary>
+            Admin xem trước xung đột lịch dạy của Mentor (trùng giờ, thời gian nghỉ, giới hạn ngày/tuần) cho các khung giờ đã chọn.
+            Chỉ mang tính tham khảo; khi lưu/công bố lớp hệ thống vẫn kiểm tra lại trong giao dịch.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.ReconcilePayment(System.Int32,System.Threading.CancellationToken)">
+            <summary>Đối soát trạng thái thanh toán đơn khóa học với PayOS (truy vấn server-to-server; redirect phía client không phải bằng chứng). Học viên: đơn của mình; Admin: mọi đơn.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortAttachment(System.Int32,System.Int32,RikiPath.Application.IServices.IFileStorageService,System.Net.Http.IHttpClientFactory,System.Boolean,System.Threading.CancellationToken)">
+            <summary>Tải hoặc xem tài liệu giới thiệu / đề cương gắn với lớp nhóm (đã kiểm tra quyền theo vai trò).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortAttachmentPreview(System.Int32,System.Int32,RikiPath.Application.IServices.IFileStorageService,System.Net.Http.IHttpClientFactory,System.Threading.CancellationToken)">
+            <summary>Xem trước cấu trúc tài liệu giới thiệu / đề cương gắn với lớp nhóm.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.PreviewMentorReplacement(System.Int32,System.Int32,System.Nullable{System.Int32},System.Threading.CancellationToken)">
+            <summary>Xem trước điều kiện thay mentor cho các buổi còn lại của lớp.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.ReplaceCohortMentor(System.Int32,RikiPath.Application.Requests.StudyCourses.ReplaceCohortMentorRequest,System.Threading.CancellationToken)">
+            <summary>Admin gửi lời mời mentor mới; mentor xác nhận trước khi thay các buổi còn lại.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.MentorAssignments(System.Int32,System.Threading.CancellationToken)">
+            <summary>Lịch sử phân công cố vấn chính của lớp.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CreateCohortScheduleRequest(System.Int32,RikiPath.Application.Requests.StudyCourses.CreateCohortScheduleRequest,System.Threading.CancellationToken)">
+            <summary>
+            Mentor chính của lớp (hoặc Admin) gửi yêu cầu dời toàn bộ lịch lớp chưa có học viên thêm N tuần (giữ nguyên thứ/giờ và số buổi)
+            hoặc hủy lớp trống. Gửi lại cùng mã chống trùng trả về đúng yêu cầu cũ; mỗi lớp chỉ có một yêu cầu đang chờ.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortScheduleRequests(System.Int32,System.Threading.CancellationToken)">
+            <summary>Lịch sử yêu cầu dời/hủy của một lớp kèm xem trước hiện tại (Admin hoặc Mentor chính của lớp).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortScheduleRequestQueue(System.String,System.Threading.CancellationToken)">
+            <summary>Hàng đợi yêu cầu dời/hủy lớp cho Admin, lọc theo trạng thái (Pending/Approved/Rejected/Withdrawn).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortShiftPreview(System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Xem trước việc dời toàn bộ lớp thêm N tuần: điều kiện (mã lỗi), giao dịch chặn, giờ mới của từng buổi,
+            báo cáo trùng lịch dạy chuẩn của Mentor và hạn đăng ký mới. Không ghi dữ liệu.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.ApproveCohortScheduleRequest(System.Int32,RikiPath.Application.Requests.StudyCourses.ApproveCohortScheduleRequest,System.Threading.CancellationToken)">
+            <summary>Admin duyệt yêu cầu dời/hủy lớp; kiểm tra lại toàn bộ điều kiện và trùng lịch trong một giao dịch.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.RejectCohortScheduleRequest(System.Int32,RikiPath.Application.Requests.StudyCourses.RejectCohortScheduleRequest,System.Threading.CancellationToken)">
+            <summary>Admin từ chối yêu cầu dời/hủy lớp (bắt buộc nhập lý do).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.WithdrawCohortScheduleRequest(System.Int32,System.Threading.CancellationToken)">
+            <summary>Người gửi rút yêu cầu dời/hủy lớp đang chờ.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.MentorCancelRecruitingCohort(System.Int32,RikiPath.Application.Requests.StudyCourses.CancelCohortEnrollmentRequest,System.Threading.CancellationToken)">
+            <summary>Giáo viên tự hủy lớp đang tuyển sinh khi chưa có học viên xác nhận và không có giữ chỗ thanh toán đang hoạt động.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CreateCohortMentorReview(System.Int32,RikiPath.Application.Requests.StudyCourses.CreateCohortMentorReviewRequest,System.Threading.CancellationToken)">
+            <summary>Học viên đánh giá cố vấn của khóa học sau khi đã có ít nhất một buổi học được ghi nhận có mặt.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.UpdateCohortMentorReview(System.Int32,System.Int32,RikiPath.Application.Requests.StudyCourses.UpdateCohortMentorReviewRequest,System.Threading.CancellationToken)">
+            <summary>Học viên cập nhật đánh giá cố vấn của chính mình trong khóa học.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.MentorReviewPrompts(System.Threading.CancellationToken)">
+            <summary>Danh sách đánh giá cố vấn của một khóa học (Học viên sở hữu, Admin hoặc Cố vấn tham gia giảng dạy).</summary>
+            <summary>Lớp đã hoàn thành mà Học viên còn có thể đánh giá Giáo viên (CTA tùy chọn ở "Lớp của tôi").</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortClassMentorReviews(System.Int32,System.Threading.CancellationToken)">
+            <summary>Tổng hợp điểm trung bình, số lượt đánh giá và tối đa 20 nhận xét công khai gần nhất của cố vấn (ẩn danh tính học viên).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CreateCohortComplaint(System.Int32,System.String,System.String,System.Guid,System.Nullable{System.Int32},System.Boolean,System.String,System.Nullable{System.Int32},Microsoft.AspNetCore.Http.IFormFile,System.Threading.CancellationToken)">
+            <summary>Học viên gửi khiếu nại kèm minh chứng tùy chọn cho khóa học hoặc đơn thanh toán cần xem xét.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortComplaints(System.String,System.Threading.CancellationToken)">
+            <summary>Danh sách khiếu nại khóa học theo phạm vi người dùng (Admin: toàn bộ; Học viên: của mình; Cố vấn: nhắm tới mình, ẩn thông tin thanh toán).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortComplaintDetail(System.Int32,System.Threading.CancellationToken)">
+            <summary>Chi tiết khiếu nại khóa học theo phạm vi người dùng (trả về 404 nếu ngoài phạm vi).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.RespondCohortComplaint(System.Int32,RikiPath.Application.Requests.StudyCourses.RespondCohortComplaintRequest,System.Threading.CancellationToken)">
+            <summary>Cố vấn được nêu trong khiếu nại gửi phản hồi (không áp dụng cho khiếu nại thanh toán/ghi danh).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.DecideCohortComplaint(System.Int32,RikiPath.Application.Requests.StudyCourses.DecideCohortComplaintRequest,System.Threading.CancellationToken)">
+            <summary>Admin ra quyết định giải quyết hoặc từ chối khiếu nại (bắt buộc nhập nội dung quyết định).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CohortComplaintEvidence(System.Int32,System.Boolean,System.Threading.CancellationToken)">
+            <summary>Tải tệp minh chứng riêng tư của khiếu nại khóa học (Admin hoặc Học viên sở hữu; không lưu cache).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.StudyCoursesController.CourseCompletionSummary(System.Int32,System.Threading.CancellationToken)">
+            <summary>Báo cáo tổng kết quá trình học và hoàn thành khóa học nội bộ (không phải chứng chỉ JLPT chính thức).</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.GetSetupState(System.Threading.CancellationToken)">
+            <summary>
+            Trạng thái thiết lập mục tiêu JLPT, đánh giá năng lực và quyền mở lộ trình chuẩn/AI của học viên.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.GetProfile(System.Threading.CancellationToken)">
+            <summary>
+            Lấy thông tin hồ sơ (profile) của người dùng hiện tại.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Trang Profile / Settings của Learner.
+            - Luồng xử lý: Truy vấn hồ sơ từ CSDL, bao gồm tên, email, avatar, progress, JLPT goal.
+            - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Response nhanh; FE nên hiển thị skeleton khi chờ.
+            </remarks>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về thông tin profile của user.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="404">Không tìm thấy profile (hiếm).</response>
+            <response code="500">Lỗi server khi truy vấn dữ liệu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.UpdateProfile(RikiPath.Application.Requests.Profile.UpdateProfileRequest,System.Threading.CancellationToken)">
+            <summary>
+            Cập nhật thông tin hồ sơ của user (name, bio, locale,...).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Profile edit form.
+            - Luồng xử lý: Validate và cập nhật các trường trong CSDL.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Trường email nếu thay đổi có thể cần xác thực lại.
+            </remarks>
+            <param name="request">UpdateProfileRequest: FullName (Required).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Profile đã được cập nhật.</response>
+            <response code="400">Dữ liệu không hợp lệ.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="500">Lỗi server khi cập nhật profile.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.UpdateAvatar(Microsoft.AspNetCore.Http.IFormFile,System.Threading.CancellationToken)">
+            <summary>
+            Cập nhật avatar của người dùng (upload file hình ảnh).
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Profile -> Change Avatar.
+            - Luồng xử lý: Upload file (FileStorage) và cập nhật URL avatar trong profile.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Gửi multipart/form-data với key `avatarFile`. File size/format nên tuân theo giới hạn server.
+            </remarks>
+            <param name="avatarFile">File ảnh avatar (Required) — multipart/form-data.</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Trả về URL avatar mới.</response>
+            <response code="400">Dữ liệu không hợp lệ: file không phải ảnh hoặc quá lớn.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="500">Lỗi server khi upload hoặc cập nhật profile.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.SetJlptGoal(RikiPath.Application.Requests.Profile.SetJlptGoalRequest,System.Threading.CancellationToken)">
+            <summary>
+            Thiết lập mục tiêu JLPT cho người dùng.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Profile -> JLPT Goal setting.
+            - Luồng xử lý: Lưu mục tiêu vào profile cho lần lập lộ trình tiếp theo; không thay đổi lộ trình đang hoạt động.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Gửi TargetCertificateLevelId (hoặc TargetJlptLevelId cũ), CertificateTypeId và thời gian cố định hoặc khoảng 15–480 phút.
+            </remarks>
+            <param name="request">SetJlptGoalRequest: CertificateTypeId, TargetCertificateLevelId; DailyStudyMinutes hoặc DailyStudyMinutesMin/Max; TargetExamDate (tùy chọn, sau hôm nay). ClearTargetExamDate để xóa ngày thi.</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Mục tiêu JLPT được lưu.</response>
+            <response code="400">Dữ liệu không hợp lệ.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="500">Lỗi server khi cập nhật mục tiêu.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.SetStudyLevel(RikiPath.Application.Requests.Profile.SetStudyLevelRequest,System.Threading.CancellationToken)">
+            <summary>Xác nhận cấp độ đang học cho Standard Roadmap, độc lập mục tiêu JLPT.</summary>
+            <remarks>Chuyển mode về STANDARD; không xóa lộ trình AI, ngày thi hoặc tiến độ cũ.</remarks>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.SetRoadmapMode(RikiPath.Application.Requests.Profile.SetRoadmapModeRequest,System.Threading.CancellationToken)">
+            <summary>Chuyển chế độ hiển thị lộ trình giữa STANDARD và AI_PERSONALIZED, giữ nguyên toàn bộ tiến độ.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.SetLearningGoal(RikiPath.Application.Requests.Profile.SetLearningGoalRequest,System.Threading.CancellationToken)">
+            <summary>Atomically saves the complete learner goal, including the self-declared JLPT certificate.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Controllers.UserProfileController.UpdateNotificationSettings(RikiPath.Application.Requests.Profile.UpdateNotificationSettingsRequest,System.Threading.CancellationToken)">
+            <summary>
+            Cập nhật cài đặt thông báo (notification settings) cho user.
+            </summary>
+            <remarks>
+            - Màn hình sử dụng: Profile -> Notification Settings.
+            - Luồng xử lý: Lưu các tuỳ chọn thông báo (email/push/in-app) vào CSDL.
+            - Lưu ý cho FE: Yêu cầu Bearer Token. Thao tác nhanh; FE nên cập nhật UI ngay sau khi nhận 200.
+            </remarks>
+            <param name="request">UpdateNotificationSettingsRequest: EmailEnabled (Optional), PushEnabled (Optional), InAppEnabled (Optional).</param>
+            <param name="cancellationToken">Token hủy request (Optional).</param>
+            <response code="200">Thành công: Cài đặt đã được cập nhật.</response>
+            <response code="400">Dữ liệu không hợp lệ.</response>
+            <response code="401">Chưa xác thực: Thiếu Bearer Token.</response>
+            <response code="500">Lỗi server khi lưu cài đặt.</response>
+        </member>
+        <member name="M:RikiPath.WebApi.Hubs.MentorMeetingHub.GroupName(System.Guid)">
+            <summary>SignalR group of a meeting room (used by the API to close a room after "Kết thúc buổi học").</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Infrastructure.ClassRecordSource">
+            <summary>Which route value identifies the class whose learning records an action writes.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Infrastructure.ClassRecordWriteAttribute">
+            <summary>
+            Refuses learning-record writes (homework, quiz, attendance, schedule) for a completed class, for every role,
+            whatever client sent the request. Critical write paths also re-check under the class lock in their transaction.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Infrastructure.ClassRecordWriteAttribute.#ctor(RikiPath.WebApi.Infrastructure.ClassRecordSource,System.String)">
+            <summary>
+            Refuses learning-record writes (homework, quiz, attendance, schedule) for a completed class, for every role,
+            whatever client sent the request. Critical write paths also re-check under the class lock in their transaction.
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Infrastructure.SlowDbCommandInterceptor">
+            <summary>
+            Logs slow EF Core SQL queries (> 500 ms) safely without logging parameter values or sensitive data.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Infrastructure.SlowDbCommandInterceptor.#ctor(Microsoft.Extensions.Logging.ILogger{RikiPath.WebApi.Infrastructure.SlowDbCommandInterceptor})">
+            <summary>
+            Logs slow EF Core SQL queries (> 500 ms) safely without logging parameter values or sensitive data.
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Middleware.GlobalApiExceptionHandler">
+            <summary>
+            Chuyển mọi exception chưa xử lý thành <see cref="T:RikiPath.Application.Responses.ApiResponse`1"/> JSON chuẩn.
+            Không bao giờ trả về nội dung exception, stack trace hoặc câu lệnh SQL cho client.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Middleware.GlobalApiExceptionHandler.#ctor(Microsoft.Extensions.Logging.ILogger{RikiPath.WebApi.Middleware.GlobalApiExceptionHandler})">
+            <summary>
+            Chuyển mọi exception chưa xử lý thành <see cref="T:RikiPath.Application.Responses.ApiResponse`1"/> JSON chuẩn.
+            Không bao giờ trả về nội dung exception, stack trace hoặc câu lệnh SQL cho client.
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Middleware.RequestObservabilityAndSecurityMiddleware">
+            <summary>
+            Attaches correlation ID, hardens HTTP security headers, monitors request duration,
+            and logs security/error status codes (401/403/429/5xx) without ever logging tokens, query secrets, or passwords.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Middleware.RequestObservabilityAndSecurityMiddleware.#ctor(Microsoft.AspNetCore.Http.RequestDelegate,Microsoft.Extensions.Logging.ILogger{RikiPath.WebApi.Middleware.RequestObservabilityAndSecurityMiddleware})">
+            <summary>
+            Attaches correlation ID, hardens HTTP security headers, monitors request duration,
+            and logs security/error status codes (401/403/429/5xx) without ever logging tokens, query secrets, or passwords.
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Services.DatabaseSchemaReadinessService">
+            <summary>
+            Strict read-only runtime readiness verifier for `/health/ready`.
+            Verifies database connectivity and critical table/migration parity WITHOUT ever executing DDL,
+            calling Database.Migrate(), or leaking connection strings / raw exceptions.
+            </summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Services.DatabaseSchemaReadinessService.#ctor(RikiPath.Infrastructure.AppDbContext,Microsoft.Extensions.Logging.ILogger{RikiPath.WebApi.Services.DatabaseSchemaReadinessService})">
+            <summary>
+            Strict read-only runtime readiness verifier for `/health/ready`.
+            Verifies database connectivity and critical table/migration parity WITHOUT ever executing DDL,
+            calling Database.Migrate(), or leaking connection strings / raw exceptions.
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Services.LocalDevMediaStorageService">
+            <summary>Kho media cô lập chỉ dành cho Development/QA để không chạm Shared Supabase hoặc S3 dùng chung.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Services.LocalQaFileStorageService">
+            <summary>Kho chứng chỉ riêng tư chỉ dành cho môi trường MentorQA cô lập.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Services.MentorAiClassContentService">
+            <summary>Mentor-only AI drafts for one assigned class; nothing is published by generation.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Services.MentorAiClassContentService.#ctor(RikiPath.Application.IUnitOfWork,RikiPath.Application.IServices.IClaimService,RikiPath.Application.IClients.IAiContentAuthoringClient,RikiPath.Application.IServices.ICohortSessionLearningMaterialsService)">
+            <summary>Mentor-only AI drafts for one assigned class; nothing is published by generation.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Services.ProposalAttachmentStreamHelper">
+            <summary>
+            Đọc, kiểm tra nội dung thực tế, tạo bản xem trước chỉ đọc và stream tài liệu đính kèm có phân quyền,
+            tuyệt đối bảo toàn tệp gốc và tên tệp Unicode (tiếng Việt, tiếng Nhật...).
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Services.ZipExcelImportService">
+            <summary>ZIP-only adapter. The existing Excel preview/confirm services are left untouched.</summary>
+        </member>
+        <member name="M:RikiPath.WebApi.Services.ZipExcelImportService.#ctor(RikiPath.Application.IServices.IFileStorageService,RikiPath.Application.IServices.IContentAudioTranscriptionService,Microsoft.AspNetCore.DataProtection.IDataProtectionProvider,System.Collections.Generic.IEnumerable{RikiPath.Application.Handlers.ISheetImportHandler})">
+            <summary>ZIP-only adapter. The existing Excel preview/confirm services are left untouched.</summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Swagger.CanonicalApiDocumentFilter">
+            <summary>
+            Đồng bộ và loại bỏ các nhóm tag mồ côi khỏi tài liệu OpenAPI sau khi gộp operation theo nhóm nghiệp vụ.
+            </summary>
+        </member>
+        <member name="T:RikiPath.WebApi.Swagger.CanonicalApiOperationFilter">
+            <summary>
+            Chuẩn hóa operationId, nhóm tag nghiệp vụ và bảo mật Swagger từ metadata Controller/OpenAPI.
+            </summary>
+        </member>
+        <member name="M:RikiPath.Api.Controllers.ContentApprovalController.SubmitImportRequests">
+            <summary>
+            Gửi danh sách dòng dữ liệu đã xem trước vào hàng chờ phê duyệt (Biên tập viên / Admin).
+            </summary>
+        </member>
+        <member name="M:RikiPath.Api.Controllers.ContentApprovalController.GetMine(System.Threading.CancellationToken)">
+            <summary>
+            Lấy danh sách các yêu cầu đang chờ phê duyệt kèm thông tin Diff chi tiết (Dành cho Admin).
+            </summary>
+        </member>
+        <member name="M:RikiPath.Api.Controllers.ContentApprovalController.ReviewRequest(System.Int32,RikiPath.Application.Requests.Content.ReviewContentRequest,System.Threading.CancellationToken)">
+            <summary>
+            Admin thực hiện Phê duyệt (Approve) hoặc Từ chối (Reject) một yêu cầu cụ thể.
+            </summary>
+        </member>
+        <member name="M:RikiPath.Api.Controllers.ContentApprovalController.ReviewBatch(RikiPath.Application.Requests.Content.BulkReviewRequest,System.Threading.CancellationToken)">
+            <summary>
+            Admin thực hiện Phê duyệt hoặc Từ chối hàng loạt yêu cầu cùng lúc.
+            </summary>
+        </member>
+        <member name="M:RikiPath.Api.Controllers.ContentImportController.Preview(Microsoft.AspNetCore.Http.IFormFile,System.Nullable{RikiPath.Domain.Enums.ImportEntityType},System.Threading.CancellationToken,System.Collections.Generic.List{Microsoft.AspNetCore.Http.IFormFile},System.Collections.Generic.List{Microsoft.AspNetCore.Http.IFormFile})">
+            <summary>
+            Upload file Excel để xem trước (Preview) sự thay đổi và kiểm tra lỗi trước khi nhập chính thức.
+            </summary>
+            <param name="file">File Excel (.xlsx, .xls)</param>
+            <param name="entityType">Tùy chọn: Chọn loại nội dung cụ thể nếu chỉ muốn đọc 1 sheet duy nhất</param>
+            <param name="audioFiles">Không sử dụng trong Preview; tải media bằng endpoint riêng trước.</param>
+            <param name="imageFiles">Không sử dụng trong Preview; tải media bằng endpoint riêng trước.</param>
+            <param name="cancellationToken"></param>
+        </member>
+        <member name="M:RikiPath.Api.Controllers.ContentImportController.Confirm(RikiPath.Application.Requests.Content.ConfirmImportRequest,System.Threading.CancellationToken)">
+            <summary>
+            Lưu các dòng hợp lệ từ bản xem trước thành bản nháp của tác giả. Với file lớn,
+            gửi các nhóm dòng tuần tự cùng BatchId; chỉ gửi duyệt khi mọi nhóm đã lưu xong.
+            </summary>
+            <param name="request">Danh sách dòng New/Modified do Frontend gửi lên</param>
+            <param name="cancellationToken"></param>
+        </member>
+        <member name="M:RikiPath.Api.Controllers.ContentImportController.GetCurrentUserId">
+            <summary>
+            Trích xuất UserId của người dùng hiện tại từ Claims/Token JWT
+            </summary>
+        </member>
+    </members>
+</doc>
