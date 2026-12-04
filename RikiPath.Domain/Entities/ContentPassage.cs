@@ -31,10 +31,14 @@ namespace RikiPath.Domain.Entities
         public int? MockTestSectionId { get; set; }
         public MockTestSection? MockTestSection { get; set; }
 
+        public int? PracticeExerciseId { get; set; }
+        public PracticeExercise? PracticeExercise { get; set; }
+
         public int Version { get; set; } = 1;
         public int? ParentPassageId { get; set; }
         public bool IsArchivedVersion { get; set; }
 
         public List<MockQuestion>? Questions { get; set; }
+        public List<PracticeQuestion>? PracticeQuestions { get; set; }
     }
 }

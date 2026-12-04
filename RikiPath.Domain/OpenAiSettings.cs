@@ -10,6 +10,7 @@ public class OpenAiSettings
     public string ContentModel { get; set; } = "gpt-4.1-mini";
     public string ReviewModel { get; set; } = "gpt-4.1-mini";
     public string GradingModel { get; set; } = "gpt-4.1";
+    public string SpeakingAudioModel { get; set; } = "gpt-audio-1.5";
     public string OcrModel { get; set; } = "gpt-4.1-mini";
     public string TranscriptionModel { get; set; } = "gpt-4o-mini-transcribe";
     public int TimeoutSeconds { get; set; } = 180;

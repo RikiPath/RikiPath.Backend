@@ -10,7 +10,9 @@ namespace RikiPath.Infrastructure.Configuration
         {
             builder.HasKey(x => x.Id);
             builder.Property(x => x.CertificateLevelId).HasColumnName("CertificationLevelId");
+            builder.Property(x => x.CertificateLevelId).IsRequired(false);
             builder.Property(x => x.LanguageSkillId).HasColumnName("SkillId");
+            builder.Property(x => x.LanguageSkillId).IsRequired(false);
             builder.Property(x => x.Title).IsRequired().HasMaxLength(300);
 
             builder.HasOne(x => x.CertificateLevel)

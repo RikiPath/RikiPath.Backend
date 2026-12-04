@@ -169,7 +169,8 @@ public class ContentAuthorService(
     private async Task<ContentReviewStatusResponse> SaveStagedAsync(ContentEntityType type, int? id, AuthorContentRequest r, CancellationToken ct)
     {
         var importType = ContentStagingMap.ToImportType(type);
-        var level = await RequireLevelAsync(Required(r.CertificateLevelId, nameof(r.CertificateLevelId)), ct);
+        var level = type == ContentEntityType.Lesson && r.CertificateLevelId is null
+            ? null : await RequireLevelAsync(Required(r.CertificateLevelId, nameof(r.CertificateLevelId)), ct);
         var userId = claimService.GetUserClaim().Id;
 
         string rowKey;
@@ -178,10 +179,13 @@ public class ContentAuthorService(
         {
             case ContentEntityType.Lesson:
                 {
-                    var languageSkillId = Required(r.LanguageSkillId, nameof(r.LanguageSkillId));
-                    var skill = await unitOfWork.LanguageSkills.GetByIdAsync(languageSkillId, ct);
-                    if (skill is null || skill.IsDeleted)
-                        throw new InvalidOperationException($"LanguageSkillId {languageSkillId} không tồn tại hoặc đã bị xóa.");
+                    var languageSkillId = r.LanguageSkillId;
+                    if (languageSkillId is int skillId)
+                    {
+                        var skill = await unitOfWork.LanguageSkills.GetByIdAsync(skillId, ct);
+                        if (skill is null || skill.IsDeleted)
+                            throw new InvalidOperationException($"LanguageSkillId {skillId} không tồn tại hoặc đã bị xóa.");
+                    }
                     var title = Required(r.Title, nameof(r.Title));
                     rowKey = title;
                     payload = new LessonImportPayloadResponse
@@ -189,8 +193,8 @@ public class ContentAuthorService(
                         Title = title,
                         Description = r.Description,
                         SortOrder = r.SortOrder ?? 0,
-                        CertificateLevelId = level.Id,
-                        CertificateLevelCode = level.Code,
+                        CertificateLevelId = level?.Id,
+                        CertificateLevelCode = level?.Code ?? string.Empty,
                         LanguageSkillId = languageSkillId,
                     };
                     break;
@@ -390,8 +394,14 @@ public class ContentAuthorService(
         LessonId = e.LessonId,
         LanguageSkillId = e.LanguageSkillId,
         SortOrder = e.SortOrder,
+        PassingScorePercent = e.PassingScorePercent,
+        PracticePassages = e.Passages?.Where(p => !p.IsDeleted).OrderBy(p => p.SortOrder).Select(p => new PracticePassagePayloadResponse
+        { PassageCode = p.PassageCode, Title = p.Title, PassageText = p.PassageText, Instructions = p.Instructions,
+          AudioUrl = p.AudioUrl, AudioTranscript = p.AudioTranscript, ImageUrl = p.ImageUrl, SortOrder = p.SortOrder }).ToList(),
         PracticeQuestions = e.Questions?.Where(q => !q.IsDeleted).OrderBy(q => q.SortOrder).Select(q => new AuthorPracticeQuestionDetails
-        { Id = q.Id, QuestionText = q.QuestionText, Explanation = q.Explanation, SortOrder = q.SortOrder, Options = q.Options?.Where(o => !o.IsDeleted).OrderBy(o => o.SortOrder).Select(ToOption).ToList() ?? [] }).ToList()
+        { Id = q.Id, QuestionText = q.QuestionText, Explanation = q.Explanation, SortOrder = q.SortOrder,
+          Points = q.Points, PassageCode = q.ContentPassage?.PassageCode,
+          Options = q.Options?.Where(o => !o.IsDeleted).OrderBy(o => o.SortOrder).Select(ToOption).ToList() ?? [] }).ToList()
     };
 
     private static AuthorOptionDetails ToOption(MockQuestionOption o) => new() { Id = o.Id, OptionText = o.OptionText, ImageUrl = o.ImageUrl, Explanation = o.Explanation, IsCorrect = o.IsCorrect, SortOrder = o.SortOrder };

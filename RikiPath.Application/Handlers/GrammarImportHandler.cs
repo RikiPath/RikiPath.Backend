@@ -82,7 +82,10 @@ namespace RikiPath.Application.Handlers
             // ---- Validate ----
             if (string.IsNullOrWhiteSpace(title)) diff.Errors.Add("Thiếu cột Title.");
             if (string.IsNullOrWhiteSpace(structure)) diff.Errors.Add("Thiếu cột Structure.");
-            ImportHandlerSupport.CheckLevel(levelCode, levelsByCode, ambiguousLevelCodes, diff.Errors);
+            if (!string.IsNullOrWhiteSpace(levelCode))
+                ImportHandlerSupport.CheckLevel(levelCode, levelsByCode, ambiguousLevelCodes, diff.Errors);
+            else if (string.IsNullOrWhiteSpace(lessonTitle))
+                diff.Errors.Add("Cần Certificate Level Code hoặc Lesson Title để liên kết ngữ pháp.");
 
             // ---- Kiểm tra "đã có chưa" ngoài dữ liệu của chính dòng ----
             if (!string.IsNullOrWhiteSpace(title))
@@ -110,8 +113,8 @@ namespace RikiPath.Application.Handlers
                 UsageNotes = usageNotes,
                 ExampleSentence = exampleSentence,
                 ExampleSentenceMeaning = exampleSentenceMeaning,
-                CertificateLevelCode = levelCode!,
-                CertificateLevelId = levelsByCode[levelCode!],
+                CertificateLevelCode = levelCode ?? string.Empty,
+                CertificateLevelId = string.IsNullOrWhiteSpace(levelCode) ? 0 : levelsByCode[levelCode],
                 LessonTitle = lessonTitle,
             };
 

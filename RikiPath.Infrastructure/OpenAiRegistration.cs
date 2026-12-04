@@ -31,6 +31,7 @@ public static class OpenAiRegistration
         services.AddHttpClient<OpenAiClient>(http => http.Timeout = Timeout.InfiniteTimeSpan);
         services.AddScoped<IAiLearningPathClient, OpenAiLearningPathClient>();
         services.AddScoped<IAiGradingClient, OpenAiGradingClient>();
+        services.AddScoped<ISpeakingAudioFeedbackClient, OpenAiSpeakingAudioFeedbackClient>();
         services.AddScoped<IAiMockTestExplanationClient, OpenAiMockTestExplanationClient>();
         services.AddScoped<IAiContentAuthoringClient, OpenAiContentAuthoringClient>();
         services.AddScoped<IAiEssayGradingClient, OpenAiEssayGradingClient>();

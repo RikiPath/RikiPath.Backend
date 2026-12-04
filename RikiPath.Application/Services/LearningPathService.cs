@@ -34,7 +34,6 @@ namespace RikiPath.Application.Services
         private const int MaxNotebookWords = 50;
         private const int MaxLessonProgressItems = 30;
         private const int MaxCatalogLessons = 60;      // Giữ prompt vừa giới hạn token, vẫn trải đều kỹ năng và cấp độ.
-        private const double MinimumPracticePassPercent = LessonPracticeProgress.PassingScore;
         private const double CompletedPercent = 100;
         private static readonly ConcurrentDictionary<int, SemaphoreSlim> UserGenerateLocks = new();
         private static readonly JsonSerializerOptions StoredPathJsonOptions =
@@ -686,7 +685,7 @@ namespace RikiPath.Application.Services
                         !await LessonPracticeProgress.AllClearedAsync(unitOfWork, userId,
                             daySchedule.LessonIds.Distinct().ToArray(), cancellationToken))
                         return ApiResponse<LearningPathResponse>.Fail(
-                            $"Hãy đạt Practice Exercise của từng lesson trong ngày này với điểm tối thiểu {MinimumPracticePassPercent:0}% để mở ngày tiếp theo.",
+                            "Hãy đạt điểm yêu cầu do tác giả hoặc quản trị viên đặt cho bài luyện tập của từng lesson trong ngày này để mở ngày tiếp theo.",
                             HttpStatusCode.Conflict, errorCode: "LEARNING_PATH_PRACTICE_PASS_REQUIRED");
 
                     daySchedule.IsCompleted = true;
@@ -1053,8 +1052,8 @@ namespace RikiPath.Application.Services
                         levelLessons = await unitOfWork.Lessons.GetByCertificateLevelAsync(level.Id);
                         loadedLevels[level.Id] = levelLessons;
                     }
-                    var matchingLessons = levelLessons.Where(lesson =>
-                        skillGroupById.GetValueOrDefault(lesson.LanguageSkillId) == assessment.Group);
+                    var matchingLessons = levelLessons.Where(lesson => lesson.LanguageSkillId is int skillId &&
+                        skillGroupById.GetValueOrDefault(skillId) == assessment.Group);
 
                     catalog.AddRange(matchingLessons.Select(lesson => new CatalogLesson(
                         lesson.Id, lesson.Title, level.Code,

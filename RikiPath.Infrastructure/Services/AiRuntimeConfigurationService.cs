@@ -221,7 +221,7 @@ public sealed class AiRuntimeConfigurationService(
                  || !ValidUrl(settings.Gemini.BaseUrl, "generativelanguage.googleapis.com", "/v1beta/models/", prefix: true))
             error = "URL provider AI phải là endpoint HTTPS chính thức.";
         else if (new[] { settings.OpenAi.LearningPathModel, settings.OpenAi.ContentModel,
-                     settings.OpenAi.ReviewModel, settings.OpenAi.GradingModel, settings.OpenAi.OcrModel,
+                     settings.OpenAi.ReviewModel, settings.OpenAi.GradingModel, settings.OpenAi.SpeakingAudioModel, settings.OpenAi.OcrModel,
                      settings.OpenAi.TranscriptionModel, settings.OpenRouter.Model }
                  .Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 150 || x.Any(char.IsControl)))
             error = "Tên model AI phải có từ 1 đến 150 ký tự.";

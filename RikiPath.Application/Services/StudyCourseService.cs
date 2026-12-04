@@ -25,7 +25,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     IEmailTemplateService? emailTemplates = null,
     ILogger<StudyCourseService>? logger = null,
     ICohortEnrollmentDeadlineService? enrollmentDeadlines = null,
-    ISidebarCounterNotifier? sidebarNotifier = null) : IStudyCourseService
+    ISidebarCounterNotifier? sidebarNotifier = null,
+    SupabaseFileStorageService? preparationStorage = null) : IStudyCourseService
 {
     private ClaimDTO Actor => claims.GetUserClaim();
     private Task NotifyAdminsCounterAsync(string reason, CancellationToken ct)

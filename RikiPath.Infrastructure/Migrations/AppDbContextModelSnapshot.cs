@@ -2172,6 +2172,9 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("PlaybackPolicyJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<int?>("PracticeExerciseId")
+                        .HasColumnType("integer");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
@@ -2194,6 +2197,8 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("MockTestSectionId");
 
                     b.HasIndex("PassageIdentity");
+
+                    b.HasIndex("PracticeExerciseId");
 
                     b.ToTable("ContentPassages");
                 });
@@ -5182,7 +5187,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AudioUrl")
                         .HasColumnType("text");
 
-                    b.Property<int>("CertificateLevelId")
+                    b.Property<int?>("CertificateLevelId")
                         .HasColumnType("integer")
                         .HasColumnName("CertificationLevelId");
 
@@ -5206,7 +5211,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("LanguageSkillId")
+                    b.Property<int?>("LanguageSkillId")
                         .HasColumnType("integer")
                         .HasColumnName("SkillId");
 
@@ -9061,9 +9066,7 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasColumnType("timestamp without time zone");
 
                     b.Property<double>("PassingScorePercent")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("double precision")
-                        .HasDefaultValue(70.0);
+                        .HasColumnType("double precision");
 
                     b.Property<string>("Scope")
                         .IsRequired()
@@ -9164,6 +9167,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("ContentPassageId")
+                        .HasColumnType("integer");
+
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
@@ -9185,6 +9191,11 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<DateTime?>("ModifiedDate")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<double>("Points")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("double precision")
+                        .HasDefaultValue(1.0);
+
                     b.Property<int>("PracticeExerciseId")
                         .HasColumnType("integer");
 
@@ -9196,6 +9207,8 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ContentPassageId");
 
                     b.HasIndex("PracticeExerciseId");
 
@@ -10975,9 +10988,6 @@ namespace RikiPath.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
-                    b.Property<int?>("CertificateLevelId")
-                        .HasColumnType("integer");
-
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
@@ -10990,10 +11000,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<string>("LearningObjectives")
-                        .HasMaxLength(1000)
-                        .HasColumnType("character varying(1000)");
-
                     b.Property<Guid?>("ModifiedBy")
                         .HasColumnType("uuid");
 
@@ -11003,18 +11009,12 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
-                    b.Property<string>("StageCode")
-                        .HasMaxLength(60)
-                        .HasColumnType("character varying(60)");
-
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("CertificateLevelId", "SortOrder");
 
                     b.ToTable("Topics");
                 });
@@ -12335,7 +12335,14 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasForeignKey("MockTestSectionId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("RikiPath.Domain.Entities.PracticeExercise", "PracticeExercise")
+                        .WithMany("Passages")
+                        .HasForeignKey("PracticeExerciseId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.Navigation("MockTestSection");
+
+                    b.Navigation("PracticeExercise");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.CourseAuditEntry", b =>
@@ -12723,14 +12730,12 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
                         .WithMany("Lessons")
                         .HasForeignKey("CertificateLevelId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
                         .WithMany("Lessons")
                         .HasForeignKey("LanguageSkillId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("RikiPath.Domain.Entities.Lesson", "PrerequisiteLesson")
                         .WithMany()
@@ -13868,11 +13873,18 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.PracticeQuestion", b =>
                 {
+                    b.HasOne("RikiPath.Domain.Entities.ContentPassage", "ContentPassage")
+                        .WithMany("PracticeQuestions")
+                        .HasForeignKey("ContentPassageId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("RikiPath.Domain.Entities.PracticeExercise", "PracticeExercise")
                         .WithMany("Questions")
                         .HasForeignKey("PracticeExerciseId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("ContentPassage");
 
                     b.Navigation("PracticeExercise");
                 });
@@ -14258,16 +14270,6 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("CertificateLevel");
                 });
 
-            modelBuilder.Entity("RikiPath.Domain.Entities.Topic", b =>
-                {
-                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
-                        .WithMany()
-                        .HasForeignKey("CertificateLevelId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.Navigation("CertificateLevel");
-                });
-
             modelBuilder.Entity("RikiPath.Domain.Entities.UserAccount", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "AssessedCertificateLevel")
@@ -14413,6 +14415,8 @@ namespace RikiPath.Infrastructure.Migrations
 
             modelBuilder.Entity("RikiPath.Domain.Entities.ContentPassage", b =>
                 {
+                    b.Navigation("PracticeQuestions");
+
                     b.Navigation("Questions");
                 });
 
@@ -14586,6 +14590,8 @@ namespace RikiPath.Infrastructure.Migrations
             modelBuilder.Entity("RikiPath.Domain.Entities.PracticeExercise", b =>
                 {
                     b.Navigation("Attempts");
+
+                    b.Navigation("Passages");
 
                     b.Navigation("Questions");
                 });

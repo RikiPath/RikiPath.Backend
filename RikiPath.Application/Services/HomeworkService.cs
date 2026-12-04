@@ -87,7 +87,7 @@ public sealed partial class HomeworkService(
             .ThenBy(lesson => lesson.SortOrder).ThenBy(lesson => lesson.Id)
             .Skip((Math.Clamp(page, 1, 10000) - 1) * pageSize).Take(pageSize)
             .Select(lesson => new HomeworkLesson(lesson.Id, lesson.Title, lesson.CertificateLevel.Code,
-                lesson.LanguageSkill.Name)).ToListAsync(ct);
+                lesson.LanguageSkill == null ? string.Empty : lesson.LanguageSkill.Name)).ToListAsync(ct);
         var lessonIds = items.Select(lesson => lesson.Id).ToArray();
         var exercises = await UsableExercises().Where(exercise => exercise.LessonId.HasValue && lessonIds.Contains(exercise.LessonId.Value))
             .OrderBy(exercise => exercise.SortOrder).ThenBy(exercise => exercise.Id)
@@ -401,8 +401,8 @@ public sealed partial class HomeworkService(
             item.DueAt,
             item.Status,
             item.HomeworkAssignmentLessons.OrderBy(link => link.Lesson.SortOrder).ThenBy(link => link.LessonId)
-                .Select(link => new HomeworkLesson(link.LessonId, link.Lesson.Title, link.Lesson.CertificateLevel.Code,
-                    link.Lesson.LanguageSkill.Name)).ToList(),
+                .Select(link => new HomeworkLesson(link.LessonId, link.Lesson.Title, link.Lesson.CertificateLevel?.Code ?? string.Empty,
+                    link.Lesson.LanguageSkill?.Name ?? string.Empty)).ToList(),
             item.Exercises.OrderBy(link => link.PracticeExercise.SortOrder).ThenBy(link => link.PracticeExerciseId)
                 .Select(link => new HomeworkExercise(link.PracticeExerciseId, link.PracticeExercise.Title,
                     link.PracticeExercise.Description, questionCounts.GetValueOrDefault(link.PracticeExerciseId),
@@ -736,7 +736,7 @@ public sealed partial class HomeworkService(
             : item.LearnerId == user.Id));
 
     private IQueryable<Lesson> VisibleLessons() => unit.Lessons.Query().Where(lesson => !lesson.IsDeleted &&
-        !lesson.LanguageSkill.IsDeleted && !lesson.CertificateLevel.IsDeleted &&
+        (lesson.LanguageSkillId == null || !lesson.LanguageSkill!.IsDeleted) && !lesson.CertificateLevel.IsDeleted &&
         SupportedLevels.Contains(lesson.CertificateLevel.Code) && lesson.CertificateLevel.CertificateType.Name == "JLPT" &&
         lesson.CertificateLevel.CertificateType.IsActive && !lesson.CertificateLevel.CertificateType.IsDeleted);
 

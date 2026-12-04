@@ -7,7 +7,7 @@ namespace RikiPath.Application.Responses.Content
         public string? Description { get; set; }
         public int SortOrder { get; set; }
         public string Scope { get; set; } = "LessonQuickCheck";
-        public double PassingScorePercent { get; set; } = 70;
+        public double PassingScorePercent { get; set; }
 
         public string LessonTitle { get; set; } = string.Empty;
 
@@ -24,6 +24,7 @@ namespace RikiPath.Application.Responses.Content
         public int LanguageSkillId { get; set; }
         public string LanguageSkillName { get; set; } = string.Empty;
         public List<PracticeQuestionPayloadResponse> Questions { get; set; } = [];
+        public List<PracticePassagePayloadResponse> Passages { get; set; } = [];
     }
 
 }

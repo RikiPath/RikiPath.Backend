@@ -10,5 +10,10 @@ namespace RikiPath.Application.Responses.Content
 
         /// <summary>Mỗi sheet tìm thấy trong file trả về 1 phần tử. Sheet không có trong file (single upload, hoặc bulk thiếu sheet) thì không xuất hiện ở đây.</summary>
         public List<SheetImportResponse> Sheets { get; set; } = new();
+
+        /// <summary>Các sheet gốc đã đọc, kể cả sheet chỉ có tiêu đề cột.</summary>
+        public List<ImportSourceSheetResponse> SourceSheets { get; set; } = new();
     }
+
+    public sealed record ImportSourceSheetResponse(string SheetName, int DataRows);
 }

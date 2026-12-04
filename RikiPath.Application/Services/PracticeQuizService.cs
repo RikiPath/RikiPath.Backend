@@ -17,7 +17,19 @@ public class PracticeQuizService(
     ILearningPathService learningPathService,
     IStandardRoadmapService? standardRoadmapService = null) : IPracticeQuizService
 {
-    public const double MinimumPassingScorePercent = LessonPracticeProgress.PassingScore;
+
+    private static List<PracticePassageResponse> MapPassages(PracticeExercise exercise) =>
+        (exercise.Passages ?? []).Where(p => !p.IsDeleted).OrderBy(p => p.SortOrder)
+            .Select(p => new PracticePassageResponse
+            {
+                PassageCode = p.PassageCode,
+                Title = p.Title,
+                PassageText = p.PassageText,
+                Instructions = p.Instructions,
+                AudioUrl = p.AudioUrl,
+                ImageUrl = p.ImageUrl,
+                SortOrder = p.SortOrder,
+            }).ToList();
 
     public Task<ApiResponse<IReadOnlyList<PracticeExerciseSummaryResponse>>> GetLessonExercisesAsync(
         int lessonId, CancellationToken cancellationToken)
@@ -46,11 +58,11 @@ public class PracticeQuizService(
                 .Select(e => new PracticeExerciseSummaryResponse
                 {
                     Id = e.Id,
-                    MinimumPassingScorePercent = e.PassingScorePercent > 0 ? e.PassingScorePercent : MinimumPassingScorePercent,
+                    MinimumPassingScorePercent = e.PassingScorePercent,
                     Passed = unitOfWork.PracticeExerciseAttempts.Query().Any(a =>
                         !a.IsDeleted && a.UserId == userId && a.HomeworkAssignmentId == null &&
                         a.IsCompleted && a.PracticeExerciseId == e.Id &&
-                        a.ScorePercent >= (e.PassingScorePercent > 0 ? e.PassingScorePercent : MinimumPassingScorePercent)),
+                        a.ScorePercent >= e.PassingScorePercent),
                     LessonId = e.LessonId ?? 0,
                     TopicId = e.TopicId,
                     CertificateLevelId = e.CertificateLevelId,
@@ -117,7 +129,7 @@ public class PracticeQuizService(
             await unitOfWork.PracticeExerciseAttempts.AddAsync(attempt, cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var passingScore = exercise.PassingScorePercent > 0 ? exercise.PassingScorePercent : MinimumPassingScorePercent;
+            var passingScore = exercise.PassingScorePercent;
             return ApiResponse<PracticeExerciseAttemptResponse>.Success(new PracticeExerciseAttemptResponse
             {
                 AttemptId = attempt.Id,
@@ -129,12 +141,15 @@ public class PracticeQuizService(
                 TopicId = exercise.TopicId,
                 CertificateLevelId = exercise.CertificateLevelId,
                 PassingScorePercent = passingScore,
+                Passages = MapPassages(exercise),
                 Questions = questions.Select(question => new PracticeExerciseQuestionResponse
                 {
                     QuestionId = question.Id,
                     QuestionText = question.QuestionText,
                     ImageUrl = question.ImageUrl,
                     SortOrder = question.SortOrder,
+                    Points = question.Points,
+                    PassageCode = question.ContentPassage?.PassageCode,
                     Options = (question.Options ?? []).Where(option => !option.IsDeleted)
                         .OrderBy(option => option.SortOrder)
                         .Select(option => new PracticeExerciseOptionResponse
@@ -192,12 +207,12 @@ public class PracticeQuizService(
                 .Select(exercise => new PracticeExerciseSummaryResponse
                 {
                     Id = exercise.Id,
-                    MinimumPassingScorePercent = exercise.PassingScorePercent > 0 ? exercise.PassingScorePercent : MinimumPassingScorePercent,
+                    MinimumPassingScorePercent = exercise.PassingScorePercent,
                     Passed = unitOfWork.PracticeExerciseAttempts.Query().Any(attempt =>
                         !attempt.IsDeleted && attempt.UserId == userId && attempt.HomeworkAssignmentId == null &&
                         attempt.IsCompleted &&
                         attempt.PracticeExerciseId == exercise.Id &&
-                        attempt.ScorePercent >= (exercise.PassingScorePercent > 0 ? exercise.PassingScorePercent : MinimumPassingScorePercent)),
+                        attempt.ScorePercent >= exercise.PassingScorePercent),
                     LessonId = exercise.LessonId ?? 0,
                     TopicId = exercise.TopicId,
                     CertificateLevelId = exercise.CertificateLevelId,
@@ -275,10 +290,12 @@ public class PracticeQuizService(
             }
             else if (!assignmentId.HasValue && fromCatalog && lesson is not null)
             {
-                if (skill is not null && (skill is not ("Reading" or "Listening") || lesson.LanguageSkill.Name != skill))
+                if (lesson.CertificateLevelId is not int catalogLevelId)
+                    return ApiResponse<PracticeExerciseAttemptResponse>.Fail("Bài học này không thuộc danh mục JLPT.", HttpStatusCode.Conflict);
+                if (skill is not null && (skill is not ("Reading" or "Listening") || lesson.LanguageSkill?.Name != skill))
                     return ApiResponse<PracticeExerciseAttemptResponse>.Fail("Kỹ năng ôn luyện không hợp lệ.");
                 var catalog = await unitOfWork.Lessons.GetLearnerVisibleByLevelAsync(
-                    lesson.CertificateLevelId, userId, cancellationToken);
+                    catalogLevelId, userId, cancellationToken);
                 var preceding = catalog.Where(item => skill is null || item.LanguageSkill.Name == skill)
                     .TakeWhile(item => item.Id != lesson.Id).Select(item => item.Id).ToArray();
                 if (!await LessonPracticeProgress.AllClearedAsync(unitOfWork, userId, preceding, cancellationToken))
@@ -330,7 +347,7 @@ public class PracticeQuizService(
                 await unitOfWork.SaveChangesAsync(cancellationToken);
             }
 
-            var passingScore = exercise.PassingScorePercent > 0 ? exercise.PassingScorePercent : MinimumPassingScorePercent;
+            var passingScore = exercise.PassingScorePercent;
             return ApiResponse<PracticeExerciseAttemptResponse>.Success(new PracticeExerciseAttemptResponse
             {
                 AttemptId = attempt.Id,
@@ -342,12 +359,15 @@ public class PracticeQuizService(
                 TopicId = exercise.TopicId,
                 CertificateLevelId = exercise.CertificateLevelId,
                 PassingScorePercent = passingScore,
+                Passages = MapPassages(exercise),
                 Questions = questions.Select(question => new PracticeExerciseQuestionResponse
                 {
                     QuestionId = question.Id,
                     QuestionText = question.QuestionText,
                     ImageUrl = question.ImageUrl,
                     SortOrder = question.SortOrder,
+                    Points = question.Points,
+                    PassageCode = question.ContentPassage?.PassageCode,
                     Options = (question.Options ?? []).Where(option => !option.IsDeleted)
                         .OrderBy(option => option.SortOrder)
                         .Select(option => new PracticeExerciseOptionResponse
@@ -460,6 +480,7 @@ public class PracticeQuizService(
 
             var answerMap = suppliedAnswers.ToDictionary(answer => answer.QuestionId);
             var correctCount = 0;
+            var earnedPoints = 0d;
             var persistedAnswers = new List<LearnerPracticeAnswer>(questions.Count);
             var questionResults = new List<PracticeQuestionReviewResponse>(questions.Count);
 
@@ -473,7 +494,11 @@ public class PracticeQuizService(
                     : null;
                 var correctOpt = visibleOptions.FirstOrDefault(o => o.IsCorrect);
                 var isCorrect = selectedOpt is not null && selectedOpt.IsCorrect;
-                if (isCorrect) correctCount++;
+                if (isCorrect)
+                {
+                    correctCount++;
+                    earnedPoints += question.Points;
+                }
 
                 persistedAnswers.Add(new LearnerPracticeAnswer
                 {
@@ -487,6 +512,8 @@ public class PracticeQuizService(
                 {
                     QuestionId = question.Id,
                     SortOrder = question.SortOrder,
+                    Points = question.Points,
+                    EarnedPoints = isCorrect ? question.Points : 0,
                     QuestionText = question.QuestionText,
                     SelectedOptionId = selectedOptionId,
                     SelectedOptionText = selectedOpt?.OptionText,
@@ -497,7 +524,10 @@ public class PracticeQuizService(
                 });
             }
 
-            var scorePercent = Math.Round(correctCount * 100d / questions.Count, 2);
+            var totalPoints = questions.Sum(question => question.Points);
+            if (totalPoints <= 0 || questions.Any(question => !double.IsFinite(question.Points) || question.Points <= 0))
+                return ApiResponse<PracticeExerciseAttemptResultResponse>.Fail("Điểm câu hỏi không hợp lệ.", HttpStatusCode.Conflict);
+            var scorePercent = Math.Round(earnedPoints * 100d / totalPoints, 2);
             attempt.ScorePercent = scorePercent;
             attempt.SubmittedAt = DateTime.UtcNow;
             attempt.IsCompleted = true;
@@ -505,7 +535,7 @@ public class PracticeQuizService(
             await unitOfWork.LearnerPracticeAnswers.AddRangeAsync(persistedAnswers, cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var passingScore = exercise.PassingScorePercent > 0 ? exercise.PassingScorePercent : MinimumPassingScorePercent;
+            var passingScore = exercise.PassingScorePercent;
             var passed = scorePercent >= passingScore;
             var unlockedNextDay = false;
             if (passed && !assignmentId.HasValue && !fromAssessmentRoadmap && !isCheckpoint && exercise.LessonId is int completedLessonId)

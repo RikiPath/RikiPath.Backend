@@ -18,6 +18,7 @@ namespace RikiPath.WebApi.Controllers;
 [Authorize(Roles = "Admin")]
 public class AdminOperationsController(IUnitOfWork uow, IClaimService claimService) : ControllerBase
 {
+    private const string DefaultStaffPassword = "12345678";
     /// <summary>Lấy danh sách tài khoản, có thể lọc theo role và tùy chọn bao gồm tài khoản đã vô hiệu hóa.</summary>
     [HttpGet("users")]
     public async Task<IActionResult> GetUsers(
@@ -49,17 +50,14 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
         return user is null ? NotFound(new { errorMessage = "Không tìm thấy người dùng." }) : Ok(UserDto(user));
     }
 
-    /// <summary>Tạo tài khoản người dùng và tạo password hash/salt.</summary>
-    /// <remarks>Không cho phép tạo thêm tài khoản Admin vì hệ thống chỉ có một Admin.</remarks>
+    /// <summary>Tạo tài khoản Giáo viên hoặc Content Author với mật khẩu mặc định.</summary>
     [HttpPost("users")]
     public async Task<IActionResult> CreateUser([FromBody] AdminCreateUserRequest r, CancellationToken ct)
     {
-        if (!ModelState.IsValid || string.IsNullOrWhiteSpace(r.Email) || string.IsNullOrWhiteSpace(r.Password) || r.Password.Length < 6)
-            return BadRequest(new { errorMessage = "Email và mật khẩu (ít nhất 6 ký tự) là bắt buộc." });
-        if (!Enum.IsDefined(r.Role))
-            return BadRequest(new { error = "Vai trò không hợp lệ.", errorMessage = "Vai trò không hợp lệ." });
-        if (r.Role == Role.Admin)
-            return BadRequest(new { error = "Không thể tạo thêm tài khoản Quản trị viên.", errorMessage = "Không thể tạo thêm tài khoản Quản trị viên." });
+        if (!ModelState.IsValid || string.IsNullOrWhiteSpace(r.Email))
+            return BadRequest(new { errorMessage = "Email hợp lệ là bắt buộc." });
+        if (r.Role is not (Role.Mentor or Role.ContentAuthor))
+            return BadRequest(new { error = "Chỉ được tạo tài khoản Giáo viên hoặc Content Author.", errorMessage = "Chỉ được tạo tài khoản Giáo viên hoặc Content Author." });
 
         var email = r.Email.Trim().ToLowerInvariant();
         if (await uow.UserAccounts.AnyAsync(x => x.Email != null && x.Email.ToLower() == email, ct))
@@ -73,12 +71,12 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
         {
             Email = email,
             PasswordSalt = hmac.Key,
-            PasswordHash = hmac.ComputeHash(Encoding.UTF8.GetBytes(r.Password)),
+            PasswordHash = hmac.ComputeHash(Encoding.UTF8.GetBytes(DefaultStaffPassword)),
             FirstName = firstName,
             LastName = lastName,
             PhoneNumber = r.PhoneNumber?.Trim(),
             Role = r.Role,
-            IsEmailVerified = r.IsEmailVerified,
+            IsEmailVerified = true,
             CreatedDate = now,
         };
 
@@ -272,12 +270,10 @@ public sealed class AdminCreateUserRequest
 {
     [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.EmailAddress]
     public string Email { get; set; } = string.Empty;
-    public string Password { get; set; } = string.Empty;
     [System.ComponentModel.DataAnnotations.MaxLength(200)]
     public string? FullName { get; set; }
     public string? PhoneNumber { get; set; }
     public Role Role { get; set; } = Role.Learner;
-    public bool IsEmailVerified { get; set; }
 }
 
 public sealed class AdminUpdateUserRequest
