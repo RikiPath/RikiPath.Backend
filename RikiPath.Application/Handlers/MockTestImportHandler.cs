@@ -24,10 +24,12 @@ namespace RikiPath.Application.Handlers
             var existingTests = await unitOfWork.MockTests.Query()
                 .Include(t => t.CertificateLevel)
                 .Include(t => t.Sections).ThenInclude(s => s.Questions).ThenInclude(q => q.Options)
-                .Where(t => !t.IsDeleted && titles.Contains(t.Title))
+                .Where(t => !t.IsDeleted && !t.IsArchivedVersion && titles.Contains(t.Title)
+                    && (t.ExamKind == ExamKind.FullMockTest || t.ExamKind == ExamKind.Placement))
                 .ToListAsync(cancellationToken);
             var (existingByKey, ambiguousKeys) = ImportHandlerSupport.IndexByKey(
-                existingTests, t => NaturalKey(t.Title, t.CertificateLevelId));
+                existingTests, t => NaturalKey(t.Title, t.CertificateLevelId,
+                    t.ExamKind == ExamKind.Placement));
 
             var (levelsByCode, ambiguousLevelCodes) = await ImportHandlerSupport.LoadLevelsAsync(unitOfWork, cancellationToken);
 
@@ -47,7 +49,7 @@ namespace RikiPath.Application.Handlers
                 certSectionsByCode, ambiguousSectionCodes, certSections.ToDictionary(s => s.Id, s => s.Code),
                 certSections, openRowKeys);
 
-            // Gộp theo tên đề + mã cấp độ; cùng tên ở N5 và N4 là hai đề khác nhau.
+            // Gộp theo tên, cấp độ và loại đề; placement không trộn với mock test cùng tên.
             var groups = new List<List<ExcelRow>>();
             var byExam = new Dictionary<string, List<ExcelRow>>(StringComparer.Ordinal);
             foreach (var row in rows)
@@ -55,7 +57,8 @@ namespace RikiPath.Application.Handlers
                 var title = ImportHandlerSupport.Clean(row.Get("MockTestTitle"));
                 if (title is null) { groups.Add([row]); continue; }
                 var levelCode = ImportHandlerSupport.Clean(row.Get("CertificateLevelCode"))?.ToUpperInvariant();
-                var examKey = $"{title}\u001f{levelCode}";
+                var placement = ImportHandlerSupport.Clean(row.Get("IsPlacementAssessment"))?.ToLowerInvariant();
+                var examKey = $"{title}\u001f{levelCode}\u001f{placement}";
                 if (!byExam.TryGetValue(examKey, out var list)) { byExam[examKey] = list = []; groups.Add(list); }
                 list.Add(row);
             }
@@ -72,7 +75,8 @@ namespace RikiPath.Application.Handlers
             return result;
         }
 
-        private static string NaturalKey(string title, int certificateLevelId) => $"{title}|{certificateLevelId}";
+        private static string NaturalKey(string title, int certificateLevelId, bool placement) =>
+            $"{title}|{certificateLevelId}|{(placement ? "placement" : "mock")}";
 
         private sealed record DiffContext(
             Dictionary<string, Domain.Entities.MockTest> ExistingByKey,
@@ -129,7 +133,9 @@ namespace RikiPath.Application.Handlers
             else if (!int.TryParse(timeRaw, out timeLimit) || timeLimit <= 0)
                 errors.Add($"{P(first)}TimeLimitMinutes phải là số nguyên dương.");
 
-            var rowKey = title is not null && levelCode is not null ? $"{title} / {levelCode}" : title ?? $"(dòng {first.RowNumber})";
+            var rowKey = title is not null && levelCode is not null
+                ? $"{title} / {levelCode}" + (isPlacement ? " / Placement" : string.Empty)
+                : title ?? $"(dòng {first.RowNumber})";
             if (title is not null && levelCode is not null && ctx.OpenRowKeys.Contains(rowKey))
                 errors.Add($"{P(first)}Đề thi '{title}' ({levelCode}) đang có bản nháp chờ Quản trị viên duyệt, chưa thể nhập lại.");
 
@@ -328,7 +334,8 @@ namespace RikiPath.Application.Handlers
                 });
             }
 
-            var coverageError = ImportHandlerSupport.ValidateMockTestCoverage(levelCode, sectionPayloads, ctx.SkillNameById);
+            var coverageError = isPlacement ? null :
+                ImportHandlerSupport.ValidateMockTestCoverage(levelCode, sectionPayloads, ctx.SkillNameById);
             if (coverageError is not null) errors.Add(P(first) + coverageError);
             foreach (var section in sectionPayloads)
             foreach (var question in section.Questions)
@@ -346,7 +353,7 @@ namespace RikiPath.Application.Handlers
             }
 
             var levelId = ctx.LevelsByCode[levelCode!];
-            var key = NaturalKey(title!, levelId);
+            var key = NaturalKey(title!, levelId, isPlacement);
             if (ctx.AmbiguousKeys.Contains(key))
             {
                 diff.Errors.Add($"Có nhiều đề thi '{title}' ({levelCode}) trùng nhau trong hệ thống, cần dọn dữ liệu trước khi import.");

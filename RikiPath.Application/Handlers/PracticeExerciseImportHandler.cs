@@ -32,6 +32,8 @@ namespace RikiPath.Application.Handlers
 
             var existingExercises = await unitOfWork.PracticeExercises.Query()
                 .Include(e => e.Questions).ThenInclude(q => q.Options)
+                .Include(e => e.Questions).ThenInclude(q => q.ContentPassage)
+                .Include(e => e.Passages)
                 .Where(e => !e.IsDeleted && titles.Contains(e.Title))
                 .ToListAsync(cancellationToken);
 
@@ -123,11 +125,13 @@ namespace RikiPath.Application.Handlers
             CancellationToken cancellationToken)
         {
             var dbLessons = await unitOfWork.Lessons.Query()
-                .Where(l => !l.IsDeleted && !l.CertificateLevel.IsDeleted
-                    && l.CertificateLevel.CertificateType.IsActive && !l.CertificateLevel.CertificateType.IsDeleted)
-                .Select(l => new { l.Id, l.Title, l.CertificateLevelId, Code = l.CertificateLevel.Code })
+                .Where(l => !l.IsDeleted && (l.CertificateLevelId == null ||
+                    !l.CertificateLevel!.IsDeleted && l.CertificateLevel.CertificateType.IsActive &&
+                    !l.CertificateLevel.CertificateType.IsDeleted))
+                .Select(l => new { l.Id, l.Title, l.CertificateLevelId,
+                    Code = l.CertificateLevel == null ? string.Empty : l.CertificateLevel.Code })
                 .ToListAsync(cancellationToken);
-            var candidates = dbLessons.Select(l => new LessonRef(l.Id, l.Title, l.CertificateLevelId, l.Code)).ToList();
+            var candidates = dbLessons.Select(l => new LessonRef(l.Id, l.Title, l.CertificateLevelId ?? 0, l.Code)).ToList();
 
             var authorId = claims?.GetUserClaim().Id;
             var pendingPayloads = await unitOfWork.ContentApprovalRequests.Query()
@@ -143,17 +147,19 @@ namespace RikiPath.Application.Handlers
                 LessonImportPayloadResponse? p;
                 try { p = JsonSerializer.Deserialize<LessonImportPayloadResponse>(json); }
                 catch (JsonException) { continue; }
-                if (p is null || string.IsNullOrWhiteSpace(p.Title) || p.CertificateLevelId <= 0) continue;
-                if (candidates.Any(c => c.Title == p.Title && c.CertificateLevelId == p.CertificateLevelId)) continue;
-                candidates.Add(new LessonRef(null, p.Title, p.CertificateLevelId, p.CertificateLevelCode));
+                if (p is null || string.IsNullOrWhiteSpace(p.Title)) continue;
+                var levelId = p.CertificateLevelId ?? 0;
+                if (candidates.Any(c => c.Title == p.Title && c.CertificateLevelId == levelId)) continue;
+                candidates.Add(new LessonRef(null, p.Title, levelId, p.CertificateLevelCode));
             }
 
             foreach (var lesson in workbookLessons)
             {
-                if (string.IsNullOrWhiteSpace(lesson.Title) || lesson.CertificateLevelId <= 0) continue;
+                if (string.IsNullOrWhiteSpace(lesson.Title)) continue;
+                var levelId = lesson.CertificateLevelId ?? 0;
                 if (candidates.Any(candidate => candidate.Title == lesson.Title
-                    && candidate.CertificateLevelId == lesson.CertificateLevelId)) continue;
-                candidates.Add(new LessonRef(null, lesson.Title, lesson.CertificateLevelId, lesson.CertificateLevelCode));
+                    && candidate.CertificateLevelId == levelId)) continue;
+                candidates.Add(new LessonRef(null, lesson.Title, levelId, lesson.CertificateLevelCode));
             }
 
             return candidates.GroupBy(c => c.Title).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
@@ -164,24 +170,24 @@ namespace RikiPath.Application.Handlers
             CancellationToken cancellationToken)
         {
             var dbTopics = await unitOfWork.Topics.Query()
-                .Include(t => t.CertificateLevel)
+                .Include(t => t.Lessons).ThenInclude(l => l.CertificateLevel)
                 .Where(t => !t.IsDeleted)
                 .ToListAsync(cancellationToken);
 
             var candidates = dbTopics
-                .Select(t => new TopicRef(
-                    t.Id,
-                    t.Title,
-                    t.CertificateLevelId ?? 0,
-                    t.CertificateLevel?.Code ?? string.Empty))
+                .SelectMany(t => t.Lessons.Where(l => !l.IsDeleted && l.CertificateLevelId.HasValue && !l.CertificateLevel!.IsDeleted)
+                    .Select(l => new TopicRef(t.Id, t.Title, l.CertificateLevelId!.Value, l.CertificateLevel!.Code))
+                    .Distinct()
+                    .DefaultIfEmpty(new TopicRef(t.Id, t.Title, 0, string.Empty)))
+                .Distinct()
                 .ToList();
 
             foreach (var lesson in workbookLessons)
             {
-                if (string.IsNullOrWhiteSpace(lesson.TopicTitle) || lesson.CertificateLevelId <= 0) continue;
+                if (string.IsNullOrWhiteSpace(lesson.TopicTitle) || lesson.CertificateLevelId is not int levelId || levelId <= 0) continue;
                 var tt = lesson.TopicTitle.Trim();
-                if (candidates.Any(c => c.Title == tt && c.CertificateLevelId == lesson.CertificateLevelId)) continue;
-                candidates.Add(new TopicRef(null, tt, lesson.CertificateLevelId, lesson.CertificateLevelCode));
+                if (candidates.Any(c => c.Title == tt && c.CertificateLevelId == levelId)) continue;
+                candidates.Add(new TopicRef(null, tt, levelId, lesson.CertificateLevelCode));
             }
 
             return candidates.GroupBy(t => t.Title).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
@@ -290,8 +296,10 @@ namespace RikiPath.Application.Handlers
                 else errors.Add($"{P(first)}Exercise Sort Order phải là số nguyên không âm.");
             }
 
-            double passingScore = 70;
-            if (passRaw is not null)
+            double passingScore = 0;
+            if (passRaw is null)
+                errors.Add($"{P(first)}Thiếu cột Passing Score Percent.");
+            else
             {
                 if (double.TryParse(passRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedPass) && parsedPass is >= 1 and <= 100)
                     passingScore = parsedPass;
@@ -323,6 +331,7 @@ namespace RikiPath.Application.Handlers
             };
 
             var questions = new List<PracticeQuestionPayloadResponse>();
+            var passages = new Dictionary<string, PracticePassagePayloadResponse>(StringComparer.OrdinalIgnoreCase);
             var seenSortOrders = new Dictionary<int, int>();
 
             foreach (var row in group)
@@ -345,17 +354,62 @@ namespace RikiPath.Application.Handlers
 
                 var options = ImportHandlerSupport.ParseOptions(row, OptionHeaders, "Correct Option Number", rp, errors, includeImages: true);
 
+                var pointsRaw = ImportHandlerSupport.Clean(row.Get("Question Points"));
+                var points = 0d;
+                if (pointsRaw is null || !double.TryParse(pointsRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out points)
+                    || !double.IsFinite(points) || points <= 0)
+                    errors.Add($"{rp}Question Points phải là số lớn hơn 0.");
+
+                var passageCode = ImportHandlerSupport.Clean(row.Get("Passage Code"));
+                if (passageCode is not null)
+                {
+                    var passageTitle = ImportHandlerSupport.Clean(row.Get("Passage Title"));
+                    if (passageTitle is not null)
+                    {
+                        var passage = new PracticePassagePayloadResponse
+                        {
+                            PassageCode = passageCode,
+                            Title = passageTitle,
+                            PassageText = ImportHandlerSupport.Clean(row.Get("Passage Text")),
+                            AudioUrl = ImportHandlerSupport.CheckUrl(row.Get("Passage AudioUrl"), "Passage AudioUrl", rp, errors),
+                            AudioTranscript = ImportHandlerSupport.Clean(row.Get("Passage AudioTranscript")),
+                            ImageUrl = ImportHandlerSupport.CheckUrl(row.Get("Passage ImageUrl"), "Passage ImageUrl", rp, errors),
+                            SortOrder = passages.Count + 1,
+                        };
+                        if (passages.TryGetValue(passageCode, out var existingPassage))
+                        {
+                            if (existingPassage.Title != passage.Title
+                                || (passage.PassageText is not null && existingPassage.PassageText is not null && existingPassage.PassageText != passage.PassageText)
+                                || (passage.AudioUrl is not null && existingPassage.AudioUrl is not null && existingPassage.AudioUrl != passage.AudioUrl)
+                                || (passage.ImageUrl is not null && existingPassage.ImageUrl is not null && existingPassage.ImageUrl != passage.ImageUrl))
+                                errors.Add($"{rp}Passage Code '{passageCode}' có nội dung không nhất quán.");
+                            existingPassage.PassageText ??= passage.PassageText;
+                            existingPassage.AudioUrl ??= passage.AudioUrl;
+                            existingPassage.AudioTranscript ??= passage.AudioTranscript;
+                            existingPassage.ImageUrl ??= passage.ImageUrl;
+                        }
+                        else passages.Add(passageCode, passage);
+                    }
+                }
+
                 if (errors.Count > before || (text is null && imageUrl is null) || options is null) continue;
 
                 questions.Add(new PracticeQuestionPayloadResponse
                 {
                     SortOrder = qSort,
+                    Points = points,
+                    PassageCode = passageCode,
                     QuestionText = text ?? string.Empty,
                     ImageUrl = imageUrl,
                     Explanation = ImportHandlerSupport.Clean(row.Get("Explanation")),
                     Options = options,
                 });
             }
+
+            foreach (var question in questions.Where(q => q.PassageCode is not null && !passages.ContainsKey(q.PassageCode)))
+                errors.Add($"Không tìm thấy Passage Title/nội dung cho mã '{question.PassageCode}'.");
+            foreach (var passage in passages.Values.Where(p => string.IsNullOrWhiteSpace(p.PassageText) && p.AudioUrl is null && p.ImageUrl is null))
+                errors.Add($"Passage '{passage.PassageCode}' cần nội dung, âm thanh hoặc hình ảnh.");
 
             if (errors.Count > 0)
             {
@@ -391,6 +445,7 @@ namespace RikiPath.Application.Handlers
                 LanguageSkillId = skill!.Id,
                 LanguageSkillName = skill.Name,
                 Questions = questions.OrderBy(q => q.SortOrder).ToList(),
+                Passages = passages.Values.ToList(),
             };
 
             if (existing is null)
@@ -415,16 +470,23 @@ namespace RikiPath.Application.Handlers
             foreach (var q in (existing.Questions ?? []).Where(q => !q.IsDeleted))
             {
                 var opts = (q.Options ?? []).Where(o => !o.IsDeleted).OrderBy(o => o.SortOrder).Select(o => (o.OptionText + "\u001e" + o.ImageUrl, o.IsCorrect));
-                oldQuestions[q.SortOrder] = ImportHandlerSupport.QuestionSignature("", q.QuestionText, q.Explanation, null, q.ImageUrl, opts);
+                oldQuestions[q.SortOrder] = ImportHandlerSupport.QuestionSignature("", q.QuestionText, q.Explanation, null, q.ImageUrl, opts)
+                    + $"|{q.Points}|{q.ContentPassage?.PassageCode}";
             }
 
             var newQuestions = payload.Questions.ToDictionary(
                 q => q.SortOrder,
                 q => ImportHandlerSupport.QuestionSignature("", q.QuestionText, q.Explanation, null, q.ImageUrl,
-                    q.Options.Select(o => (o.OptionText + "\u001e" + o.ImageUrl, o.IsCorrect))));
+                    q.Options.Select(o => (o.OptionText + "\u001e" + o.ImageUrl, o.IsCorrect)))
+                    + $"|{q.Points}|{q.PassageCode}");
 
             var questionSummary = ImportHandlerSupport.QuestionDiffSummary(oldQuestions, newQuestions);
             if (questionSummary is not null) changed["questions"] = questionSummary;
+            var oldPassages = (existing.Passages ?? []).Where(p => !p.IsDeleted).OrderBy(p => p.SortOrder)
+                .Select(p => $"{p.PassageCode}|{p.Title}|{p.PassageText}|{p.AudioUrl}|{p.AudioTranscript}|{p.ImageUrl}");
+            var newPassages = payload.Passages.OrderBy(p => p.SortOrder)
+                .Select(p => $"{p.PassageCode}|{p.Title}|{p.PassageText}|{p.AudioUrl}|{p.AudioTranscript}|{p.ImageUrl}");
+            if (!oldPassages.SequenceEqual(newPassages)) changed["passages"] = "Nội dung đoạn đọc/nghe thay đổi";
 
             if (changed.Count == 0)
             {

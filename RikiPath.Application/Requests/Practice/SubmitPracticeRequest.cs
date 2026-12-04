@@ -1,4 +1,6 @@
 using RikiPath.Domain.Enums;
+using System.Text.Json.Serialization;
+using RikiPath.Application.IClients;
 
 namespace RikiPath.Application.Requests.Practice
 {
@@ -24,5 +26,12 @@ namespace RikiPath.Application.Requests.Practice
         /// <summary>Tùy chọn: đề bài/chủ đề học viên đã viết, giúp AI chấm đúng ngữ cảnh hơn
         /// (vd: "Hãy viết về kỳ nghỉ hè của bạn"). Không có cũng chấm được, chỉ là kém ngữ cảnh hơn.</summary>
         public string? Topic { get; set; }
+
+        // Set only by the trusted Speech endpoint after a server-to-server Azure assessment.
+        [JsonIgnore]
+        public PronunciationAssessmentResult? PronunciationAssessment { get; set; }
+
+        [JsonIgnore]
+        public SpeakingAudioFeedback? SpeakingAudioFeedback { get; set; }
     }
 }

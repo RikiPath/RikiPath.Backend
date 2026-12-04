@@ -5,6 +5,12 @@ namespace RikiPath.Application.IServices;
 
 public interface ICohortPreparationZipService
 {
+    Task<ApiResponse<IReadOnlyList<LevelPreparationZipStatusResponse>>> ListLevelsAsync(
+        CancellationToken ct = default);
+    Task<ApiResponse<LevelPreparationZipStatusResponse>> UploadLevelAsync(string level, Stream content,
+        CancellationToken ct = default);
+    Task<ApiResponse<LevelPreparationZipDownloadResponse>> GetLevelAsync(string level,
+        CancellationToken ct = default);
     Task<ApiResponse<CohortPreparationZipResponse>> UploadAsync(int cohortId, Stream content,
         CancellationToken ct = default);
     Task<ApiResponse<CohortPreparationZipResponse>> GetAsync(int cohortId, CancellationToken ct = default);

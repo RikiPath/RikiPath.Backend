@@ -525,7 +525,9 @@ public class SrsCardTemplateService(
             var lesson = await unitOfWork.Lessons.GetByIdAsync(request.LessonId.Value, cancellationToken);
             if (lesson is null || lesson.IsDeleted)
                 return ApiResponse<ResolvedTemplateFields>.NotFound("Không tìm thấy bài học liên kết.");
-            var level = await unitOfWork.CertificateLevels.GetByIdAsync(lesson.CertificateLevelId, cancellationToken);
+            var level = lesson.CertificateLevelId is int levelId
+                ? await unitOfWork.CertificateLevels.GetByIdAsync(levelId, cancellationToken)
+                : null;
             jlptLevel ??= SrsSchedulingHelper.NormalizeSupportedJlptLevel(level?.Code);
         }
 

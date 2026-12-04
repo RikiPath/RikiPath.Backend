@@ -13,6 +13,28 @@ namespace RikiPath.WebApi.Controllers
     [Authorize(Roles = "Learner")]
     public class LessonProgressController(ILessonProgressService lessonProgressService) : ControllerBase
     {
+        /// <summary>Tìm chủ đề có bài học đã công bố để luyện nói hoặc viết, không cần chọn cấp JLPT.</summary>
+        [HttpGet("topics")]
+        [RequireFeature(FeatureCodes.LessonsContent)]
+        [ProducesResponseType(typeof(ApiResponse<LearnerTopicSearchResponse>), StatusCodes.Status200OK)]
+        public async Task<IActionResult> SearchTopics(
+            [FromQuery] string? query, [FromQuery] int page = 1, CancellationToken cancellationToken = default)
+        {
+            var result = await lessonProgressService.SearchTopicsAsync(query, page, cancellationToken);
+            return StatusCode((int)result.StatusCode, result);
+        }
+
+        /// <summary>Lấy bài học và Kanji, ngữ pháp, từ vựng thuộc chủ đề.</summary>
+        [HttpGet("topics/{topicId:int}/lessons")]
+        [RequireFeature(FeatureCodes.LessonsContent)]
+        [ProducesResponseType(typeof(ApiResponse<LearnerTopicLessonsResponse>), StatusCodes.Status200OK)]
+        public async Task<IActionResult> GetTopicLessons(
+            int topicId, [FromQuery] int page = 1, CancellationToken cancellationToken = default)
+        {
+            var result = await lessonProgressService.GetTopicLessonsAsync(topicId, page, cancellationToken);
+            return StatusCode((int)result.StatusCode, result);
+        }
+
         /// <summary>
         /// Lấy danh sách bài học khả dụng và tiến độ của Learner theo cấp độ JLPT.
         /// </summary>

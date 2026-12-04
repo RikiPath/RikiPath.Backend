@@ -22,10 +22,19 @@ namespace RikiPath.Application.Services
         public async Task<RecordedSpeechResult> ConvertAndSaveAudioAsync(
             IFormFile audioFile, CancellationToken cancellationToken = default)
         {
+            if (speechClient is null)
+                throw new InvalidOperationException("Dịch vụ nhận dạng audio AWS chưa được cấu hình.");
+            var audioUrl = await SaveAudioAsync(audioFile, cancellationToken);
+            var result = await speechClient.TranscribeFromUrlAsync(audioUrl, cancellationToken);
+            return new(result.TranscribedText, audioUrl);
+        }
+
+        public async Task<string> SaveAudioAsync(IFormFile audioFile, CancellationToken cancellationToken = default)
+        {
             if (audioFile.Length == 0 || audioFile.Length > 25 * 1024 * 1024)
                 throw new ArgumentException("File audio phải có dữ liệu và không vượt quá 25MB.");
-            if (fileStorage is null || claims is null || speechClient is null)
-                throw new InvalidOperationException("Dịch vụ lưu và nhận dạng audio AWS chưa được cấu hình.");
+            if (fileStorage is null || claims is null)
+                throw new InvalidOperationException("Dịch vụ lưu audio chưa được cấu hình.");
             string? contentType;
             await using (var input = audioFile.OpenReadStream())
             {
@@ -37,8 +46,7 @@ namespace RikiPath.Application.Services
             await using var stream = audioFile.OpenReadStream();
             var uploaded = await fileStorage.UploadPrivateVerificationAsync(
                 stream, contentType, claims.GetUserClaim().Id, cancellationToken);
-            var result = await speechClient.TranscribeFromUrlAsync(uploaded.Url, cancellationToken);
-            return new(result.TranscribedText, uploaded.Url);
+            return uploaded.Url;
         }
 
 

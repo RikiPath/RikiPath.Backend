@@ -8,7 +8,7 @@ public class AuthorContentRequest
     public string? VideoUrl { get; set; }
     public int? DurationSeconds { get; set; }
     public int? SortOrder { get; set; }
-    public int CertificateLevelId { get; set; }
+    public int? CertificateLevelId { get; set; }
     public int? LanguageSkillId { get; set; }
 
     public string? Character { get; set; }

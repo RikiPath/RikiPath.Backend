@@ -16,6 +16,8 @@ namespace RikiPath.Domain.Entities
         public int CertificateSectionId { get; set; }
         public CertificateSection CertificateSection { get; set; } = null!;
         public int? DurationMinutes { get; set; }
+        public double MaxScore { get; set; } = 60;
+        public double? PassingScore { get; set; }
         public string? Instructions { get; set; }
         public string? SectionPolicyJson { get; set; }
         public List<ContentPassage>? Passages { get; set; }

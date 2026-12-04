@@ -29,7 +29,8 @@ namespace RikiPath.Api.Controllers
         [Consumes("multipart/form-data")]
         [RequestSizeLimit(260L * 1024 * 1024)]
         [RequestFormLimits(MultipartBodyLengthLimit = 260L * 1024 * 1024)]
-        public async Task<IActionResult> PrepareZipExcel(IFormFile? file, CancellationToken ct)
+        public async Task<IActionResult> PrepareZipExcel(IFormFile? file,
+            [FromQuery] double? passingScorePercent, [FromQuery] double? questionPoints, CancellationToken ct)
         {
             if (zipExcel is null)
                 return StatusCode(503, ApiResponse<object>.Fail("Dịch vụ nhập ZIP chưa sẵn sàng."));
@@ -39,7 +40,8 @@ namespace RikiPath.Api.Controllers
             try
             {
                 await using var stream = file.OpenReadStream();
-                var result = await zipExcel.PrepareAsync(stream, GetCurrentUserId() ?? 0, ct);
+                var result = await zipExcel.PrepareAsync(stream, GetCurrentUserId() ?? 0, ct,
+                    passingScorePercent, questionPoints);
                 return Ok(ApiResponse<PreparedZipExcelImport>.Success(result));
             }
             catch (InvalidDataException ex) { return BadRequest(ApiResponse<object>.Fail(ex.Message)); }

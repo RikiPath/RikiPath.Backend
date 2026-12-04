@@ -46,13 +46,17 @@ namespace RikiPath.Application.Services
             """;
 
         private const string SpeakingGradingSystemPrompt = """
-            Bạn chấm kỹ năng nói tiếng Nhật theo tiêu chí luyện nói của RikiPath, dựa trên bản chép lời.
+            Bạn chấm kỹ năng nói tiếng Nhật theo tiêu chí luyện nói của RikiPath, dựa trên bản chép lời
+            và kết quả đo phát âm Azure khi được cung cấp.
             Mã cấp độ chỉ dùng để điều chỉnh kỳ vọng về kỹ năng nói.
             Không quy đổi điểm sang điểm thi JLPT hoặc suy luận khả năng đỗ.
             Đối chiếu câu mẫu hoặc đề bài nếu được cung cấp. Chấm mỗi tiêu chí từ 0-10:
             Mức độ đáp ứng đề, Ngữ pháp, Từ vựng, Tính mạch lạc, Cách diễn đạt.
             overallScore là trung bình điểm 5 tiêu chí nhân 10, trong khoảng 0-100.
-            Chỉ đánh giá nội dung thể hiện trong văn bản. Không suy đoán phát âm, ngữ điệu hoặc tốc độ nói.
+            Điểm phát âm/độ trôi chảy chỉ được nhận xét theo số đo Azure. Nếu có từ điểm thấp,
+            chỉ ra từ đó, đưa cách đọc bằng kana và hướng dẫn chia nhịp, luyện đọc lại bằng tiếng Việt.
+            Không tự suy đoán lỗi âm vị, cao độ
+            hay ngữ điệu khi Azure không cung cấp dữ liệu; ProsodyScore không có cho ja-JP.
             Viết phản hồi tiếng Việt và trả một JSON object đúng cấu trúc:
             { "overallScore": number, "criteria": [ { "name": string, "score": number, "comment": string } ],
               "strengths": string[], "improvements": string[],
@@ -108,7 +112,27 @@ namespace RikiPath.Application.Services
                 }
 
                 var (grading, gradingNote) = await GradeAsync(
-                    userId, submission.Type, submission.TextContent!, level.Code, request.Topic, cancellationToken);
+                    userId, submission.Type, submission.TextContent!, level.Code, request.Topic,
+                    request.PronunciationAssessment, cancellationToken);
+
+                if (request.PronunciationAssessment is { } assessment)
+                {
+                    grading ??= new GradingResultResponse
+                    {
+                        OverallScore = assessment.PronunciationScore,
+                        Criteria =
+                        [
+                            new() { Name = "Phát âm", Score = assessment.AccuracyScore / 10, Comment = "Điểm đo bởi Azure Speech." },
+                            new() { Name = "Độ trôi chảy", Score = assessment.FluencyScore / 10, Comment = "Điểm đo bởi Azure Speech." },
+                        ],
+                        Improvements = ["Nghe lại bản thu và luyện đọc các từ có điểm phát âm thấp."],
+                        GradedAt = DateTime.UtcNow,
+                    };
+                    grading.Pronunciation = assessment;
+                }
+
+                if (grading is not null)
+                    grading.SpeakingAudioFeedback = request.SpeakingAudioFeedback;
 
                 if (grading is not null)
                 {
@@ -239,9 +263,17 @@ namespace RikiPath.Application.Services
                     return ApiResponse<SubmitPracticeResponse>.Fail(
                         $"Loại bài {submission.Type} chưa hỗ trợ chấm tự động.", HttpStatusCode.BadRequest);
 
+                var previousGrading = DeserializeGrading(submission.GradingResult);
+                var savedAssessment = previousGrading?.Pronunciation;
                 var (grading, gradingNote) = await GradeAsync(
                     userId, submission.Type, submission.TextContent!, submission.CertificateLevel?.Code ?? string.Empty,
-                    topic: null, cancellationToken);
+                    topic: savedAssessment?.ReferenceText, savedAssessment, cancellationToken);
+
+                if (grading is not null)
+                {
+                    grading.Pronunciation = savedAssessment;
+                    grading.SpeakingAudioFeedback = previousGrading?.SpeakingAudioFeedback;
+                }
 
                 if (grading is not null)
                 {
@@ -289,11 +321,22 @@ namespace RikiPath.Application.Services
         // =====================================================================
         private async Task<(GradingResultResponse? Grading, string? Note)> GradeAsync(
             int userId, SubmissionType type, string essayText, string certificateLevelCode, string? topic,
-            CancellationToken cancellationToken)
+            PronunciationAssessmentResult? assessment, CancellationToken cancellationToken)
         {
             var systemPrompt = type == SubmissionType.Speaking
                 ? SpeakingGradingSystemPrompt : EssayGradingSystemPrompt;
             var userPrompt = BuildGradingUserPrompt(essayText, certificateLevelCode, topic);
+            if (type == SubmissionType.Speaking && assessment is not null)
+                userPrompt += "\n[KẾT QUẢ ĐO TỪ AZURE SPEECH; chỉ nhận xét theo dữ liệu này]\n"
+                    + JsonSerializer.Serialize(new
+                    {
+                        assessment.AccuracyScore,
+                        assessment.FluencyScore,
+                        assessment.CompletenessScore,
+                        assessment.PronunciationScore,
+                        weakWords = assessment.Words.Where(w => w.AccuracyScore < 75 || w.ErrorType is not (null or "None"))
+                            .Take(20).Select(w => new { w.Text, w.AccuracyScore, w.ErrorType }),
+                    });
             string? lastError = null;
 
             for (var attempt = 1; attempt <= MaxAiAttempts; attempt++)

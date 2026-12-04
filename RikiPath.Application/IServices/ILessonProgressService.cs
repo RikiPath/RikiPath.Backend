@@ -11,6 +11,12 @@ namespace RikiPath.Application.IServices
             int certificateLevelId,
             CancellationToken cancellationToken);
 
+        Task<ApiResponse<LearnerTopicSearchResponse>> SearchTopicsAsync(
+            string? query, int page, CancellationToken cancellationToken);
+
+        Task<ApiResponse<LearnerTopicLessonsResponse>> GetTopicLessonsAsync(
+            int topicId, int page, CancellationToken cancellationToken);
+
         Task<ApiResponse<LessonDetailResponse>> GetLessonDetailAsync(int lessonId, CancellationToken cancellationToken);
 
         Task<ApiResponse<LessonDetailResponse>> RecordInteractionAsync(int lessonId, CancellationToken cancellationToken);

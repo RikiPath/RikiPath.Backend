@@ -61,14 +61,21 @@ namespace RikiPath.Application.Services
                 if (fileStream is null || fileStream.Length == 0)
                     return ApiResponse<ImportPreviewResponse>.Fail("File rỗng hoặc không đọc được.");
 
-                using var workbook = new XLWorkbook(fileStream);
-
                 var allHandlers = handlers.ToList();
+                using var sourceWorkbook = new XLWorkbook(fileStream);
+                using var normalizedWorkbook = ZipExcelWorkbookNormalizer.NeedsNormalization(sourceWorkbook)
+                    ? ZipExcelWorkbookNormalizer.Combine([(fileName, sourceWorkbook)], allHandlers,
+                        passingScorePercent: null, questionPoints: null, requireContent: false)
+                    : null;
+                var workbook = normalizedWorkbook ?? sourceWorkbook;
                 var targetHandlers = (onlyType is null
                     ? allHandlers
                     : allHandlers.Where(h => h.EntityType == onlyType.Value)).ToList();
 
                 var response = new ImportPreviewResponse { PreviewId = Guid.NewGuid(), FileName = fileName };
+                response.SourceSheets = sourceWorkbook.Worksheets
+                    .Select(sheet => new ImportSourceSheetResponse(sheet.Name, ExcelSheetReader.ReadRows(sheet).Count))
+                    .ToList();
                 var media = new WorkbookMediaPreparation();
 
                 // Resolve Lesson rows first, even when only Practice Exercise was requested.
@@ -97,6 +104,12 @@ namespace RikiPath.Application.Services
                                 catch (JsonException) { /* the Lesson preview already reports invalid rows */ }
                             }
                         }
+                        else if (targetHandlers.Contains(lessonHandler))
+                            lessonPreview = new SheetImportResponse
+                            {
+                                EntityType = ImportEntityType.Lesson,
+                                SheetName = lessonHandler.SheetName,
+                            };
                     }
                 }
 
@@ -108,20 +121,33 @@ namespace RikiPath.Application.Services
                     cancellationToken.ThrowIfCancellationRequested();
                     if (ReferenceEquals(handler, lessonHandler)) continue;
 
-                    var sheet = ExcelSheetReader.FindSheet(workbook, handler.SheetName);
-                    if (sheet is null) continue; // Single upload chỉ 1 sheet; Bulk upload cho phép thiếu sheet
+                    var names = handler.EntityType == ImportEntityType.MockTest
+                        ? new[] { handler.SheetName, "Placement Test" }
+                        : [handler.SheetName];
+                    foreach (var name in names)
+                    {
+                        var sheet = ExcelSheetReader.FindSheet(workbook, name);
+                        if (sheet is null) continue;
+                        var rows = ToExcelRows(ExcelSheetReader.ReadRows(sheet));
+                        if (rows.Count == 0)
+                        {
+                            response.Sheets.Add(new SheetImportResponse
+                            {
+                                EntityType = handler.EntityType,
+                                SheetName = name,
+                            });
+                            continue;
+                        }
 
-                    var rows = ToExcelRows(ExcelSheetReader.ReadRows(sheet));
-                    if (rows.Count == 0) continue;
-
-                    await media.PrepareAsync(rows, cancellationToken);
-
-                    var sheetResult = handler is IWorkbookLessonAwareImportHandler lessonAwareHandler
-                        ? await lessonAwareHandler.BuildDiffAsync(rows, workbookLessons, cancellationToken)
-                        : await handler.BuildDiffAsync(rows, cancellationToken);
-                    if (handler.EntityType == ImportEntityType.MockTest)
-                        MockTestWorkbookRelations.Enrich(workbook, sheetResult);
-                    response.Sheets.Add(sheetResult);
+                        await media.PrepareAsync(rows, cancellationToken);
+                        var sheetResult = handler is IWorkbookLessonAwareImportHandler lessonAwareHandler
+                            ? await lessonAwareHandler.BuildDiffAsync(rows, workbookLessons, cancellationToken)
+                            : await handler.BuildDiffAsync(rows, cancellationToken);
+                        sheetResult.SheetName = name;
+                        if (handler.EntityType == ImportEntityType.MockTest)
+                            MockTestWorkbookRelations.Enrich(workbook, sheetResult, name == "Placement Test");
+                        response.Sheets.Add(sheetResult);
+                    }
                 }
 
                 if (response.Sheets.Count == 0)
@@ -242,7 +268,12 @@ namespace RikiPath.Application.Services
                 if (row.RowKey.Length > 500 || !Enum.IsDefined(row.EntityType))
                     return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: thông tin học liệu không hợp lệ.");
                 var info = ManualContentService.ReadListInfo(row.PayloadJson);
-                if (info?.CertificateLevelId is not int levelId || !levelCodes.TryGetValue(levelId, out _))
+                var levelId = info?.CertificateLevelId ?? 0;
+                var allowsNoLevel = row.EntityType == ImportEntityType.Lesson ||
+                    row.EntityType is ImportEntityType.Kanji or ImportEntityType.Vocabulary or ImportEntityType.Grammar
+                    && !string.IsNullOrWhiteSpace(info?.LessonTitle) ||
+                    row.EntityType == ImportEntityType.PracticeExercise && !string.IsNullOrWhiteSpace(info?.LessonTitle);
+                if (levelId > 0 ? !levelCodes.ContainsKey(levelId) : !allowsNoLevel)
                     return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: hãy chọn cấp độ hợp lệ.");
                 if (!seen.Add((row.EntityType, row.RowKey, row.EntityType == ImportEntityType.PracticeExercise ? levelId : null))) continue;
                 if (row.EntityType == ImportEntityType.MockTest)
@@ -390,7 +421,7 @@ namespace RikiPath.Application.Services
                     return $"Phần '{section.Title}', câu số {question.SortOrder}: {formatError}";
             }
             }
-            return requireFullCoverage
+            return requireFullCoverage && !payload.IsPlacementAssessment
                 ? ImportHandlerSupport.ValidateMockTestCoverage(levelCode, payload.Sections, skillNames)
                 : null;
         }

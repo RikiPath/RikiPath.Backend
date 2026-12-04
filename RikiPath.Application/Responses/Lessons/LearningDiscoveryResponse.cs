@@ -19,7 +19,7 @@ namespace RikiPath.Application.Responses.Lessons
         public string Title { get; init; } = string.Empty;
         public string? Description { get; init; }
         public int SortOrder { get; init; }
-        public int LanguageSkillId { get; init; }
+        public int? LanguageSkillId { get; init; }
         public string LanguageSkillName { get; init; } = string.Empty;
         public int ProgressPercent { get; init; }
         public int ResumePositionSeconds { get; init; }

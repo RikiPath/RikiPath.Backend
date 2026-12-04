@@ -316,13 +316,42 @@ namespace RikiPath.Application.Services
         private static string CohortPreparationPath(int cohortId)
             => $"cohort-preparation/{cohortId}/materials.zip";
 
+        private static string LevelPreparationPath(string level)
+        {
+            if (!RikiPath.Domain.MentorScheduling.MentorSlotPolicy.IsSupportedClassLevel(level))
+                throw new ArgumentException("Cấp độ lớp không hợp lệ.", nameof(level));
+            return $"level-preparation/{level.Trim().ToUpperInvariant()}/materials.zip";
+        }
+
+        public Task<string> UploadLevelPreparationZipAsync(string level, Stream contentStream,
+            CancellationToken cancellationToken)
+            => UploadPrivatePreparationZipAsync(LevelPreparationPath(level), contentStream, cancellationToken);
+
+        public Task<bool> LevelPreparationZipExistsAsync(string level, CancellationToken cancellationToken)
+            => PrivatePreparationZipExistsAsync(LevelPreparationPath(level), cancellationToken);
+
+        public async Task<string?> GetLevelPreparationZipDownloadUrlAsync(string level,
+            CancellationToken cancellationToken)
+        {
+            var objectPath = LevelPreparationPath(level);
+            if (!await PrivatePreparationZipExistsAsync(objectPath, cancellationToken)) return null;
+            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
+            return await SignObjectAsync(bucket, objectPath, cancellationToken);
+        }
+
         public async Task<string> UploadCohortPreparationZipAsync(int cohortId, Stream contentStream,
             CancellationToken cancellationToken)
         {
-            EnsureConfigured();
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
+            return await UploadPrivatePreparationZipAsync(CohortPreparationPath(cohortId), contentStream,
+                cancellationToken);
+        }
+
+        private async Task<string> UploadPrivatePreparationZipAsync(string objectPath, Stream contentStream,
+            CancellationToken cancellationToken)
+        {
+            EnsureConfigured();
             var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
-            var objectPath = CohortPreparationPath(cohortId);
             using var content = new StreamContent(contentStream);
             content.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
             using var request = new HttpRequestMessage(HttpMethod.Post,
@@ -337,17 +366,25 @@ namespace RikiPath.Application.Services
         public async Task<string?> GetCohortPreparationZipDownloadUrlAsync(int cohortId,
             CancellationToken cancellationToken)
         {
-            EnsureConfigured();
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
-            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
             var objectPath = CohortPreparationPath(cohortId);
+            if (!await PrivatePreparationZipExistsAsync(objectPath, cancellationToken)) return null;
+            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
+            return await SignObjectAsync(bucket, objectPath, cancellationToken);
+        }
+
+        private async Task<bool> PrivatePreparationZipExistsAsync(string objectPath,
+            CancellationToken cancellationToken)
+        {
+            EnsureConfigured();
+            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
             using var info = new HttpRequestMessage(HttpMethod.Head,
                 $"/storage/v1/object/info/{Uri.EscapeDataString(bucket)}/{objectPath}");
             using var response = await httpClient.SendAsync(info, cancellationToken);
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return false;
             if (!response.IsSuccessStatusCode)
                 throw new InvalidOperationException($"Không thể kiểm tra ZIP tài liệu lớp trên Supabase (HTTP {(int)response.StatusCode}).");
-            return await SignObjectAsync(bucket, objectPath, cancellationToken);
+            return true;
         }
 
         public async Task<string> SignCohortPreparationZipAsync(int cohortId, CancellationToken cancellationToken)

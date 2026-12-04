@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -109,7 +111,9 @@ namespace RikiPath.Application.Services
                 if (requests.Count == 0)
                     return ApiResponse<PagedResult<PendingApprovalItemResponse>>.Success(new()
                     {
-                        Page = page, PageSize = pageSize, TotalCount = total,
+                        Page = page,
+                        PageSize = pageSize,
+                        TotalCount = total,
                     });
 
                 var builderDict = diffBuilders.ToDictionary(b => b.EntityType);
@@ -158,7 +162,9 @@ namespace RikiPath.Application.Services
                     .ToDictionary(pair => pair.Id, pair => pair.index);
                 return ApiResponse<PagedResult<PendingApprovalItemResponse>>.Success(new()
                 {
-                    Page = page, PageSize = pageSize, TotalCount = total,
+                    Page = page,
+                    PageSize = pageSize,
+                    TotalCount = total,
                     Items = responseList.OrderBy(item => requestOrder[item.RequestId]).ToList(),
                 });
             }
@@ -308,6 +314,7 @@ namespace RikiPath.Application.Services
                     if (string.IsNullOrWhiteSpace(title)) continue;
                     if (string.IsNullOrWhiteSpace(code)
                         && doc.RootElement.TryGetProperty("CertificateLevelId", out var relatedLevelNode)
+                        && relatedLevelNode.ValueKind == JsonValueKind.Number
                         && relatedLevelNode.TryGetInt32(out var relatedLevelId))
                         code = lessons.Values.FirstOrDefault(x => x.CertificateLevelId == relatedLevelId && x.Title == title)?.CertificateLevelCode;
                     if (string.IsNullOrWhiteSpace(code)) continue;
@@ -375,7 +382,9 @@ namespace RikiPath.Application.Services
                     dbLessonIds.Contains(exercise.LessonId.Value))
                 .Select(exercise => new
                 {
-                    exercise.LessonId, exercise.Title, exercise.Description,
+                    exercise.LessonId,
+                    exercise.Title,
+                    exercise.Description,
                     QuestionCount = exercise.Questions!.Count(question => !question.IsDeleted)
                 })
                 .ToListAsync(cancellationToken);
@@ -561,7 +570,7 @@ namespace RikiPath.Application.Services
                             if (doc.RootElement.TryGetProperty("LessonTitle", out var titleNode)
                                 && titleNode.GetString() == payload.Title
                                 && doc.RootElement.TryGetProperty("CertificateLevelId", out var levelNode)
-                                && levelNode.GetInt32() == payload.CertificateLevelId)
+                                && LevelMatches(levelNode, payload.CertificateLevelId))
                                 group.Add(candidate);
                         }
                         catch (JsonException) { }
@@ -829,13 +838,13 @@ namespace RikiPath.Application.Services
             IsMissingPassagePublishStatus(exception)
                 ? "Database vẫn bắt buộc ContentPassages.PublishStatus nhưng model hiện tại không ghi cột này. Cần đồng bộ schema database."
                 : GetSqlState(exception) switch
-        {
-            "23503" => "Không thể lưu đề thi vì cấp độ, kỹ năng hoặc dữ liệu tham chiếu không hợp lệ.",
-            "23505" => "Không thể lưu vì dữ liệu đề thi trùng với bản ghi đã có.",
-            "23502" => "Không thể lưu đề thi vì thiếu dữ liệu bắt buộc.",
-            "22001" => "Không thể lưu đề thi vì một trường văn bản vượt quá độ dài cho phép.",
-            _ => "Database từ chối lưu nội dung. Vui lòng liên hệ quản trị viên với mã yêu cầu duyệt."
-        };
+                {
+                    "23503" => "Không thể lưu đề thi vì cấp độ, kỹ năng hoặc dữ liệu tham chiếu không hợp lệ.",
+                    "23505" => "Không thể lưu vì dữ liệu đề thi trùng với bản ghi đã có.",
+                    "23502" => "Không thể lưu đề thi vì thiếu dữ liệu bắt buộc.",
+                    "22001" => "Không thể lưu đề thi vì một trường văn bản vượt quá độ dài cho phép.",
+                    _ => "Database từ chối lưu nội dung. Vui lòng liên hệ quản trị viên với mã yêu cầu duyệt."
+                };
 
         public async Task<ApiResponse<List<ContentApprovalListItemResponse>>> GetMyApprovalsAsync(CancellationToken cancellationToken)
         {
@@ -1161,8 +1170,9 @@ namespace RikiPath.Application.Services
             }
         }
 
-        private async Task<Lesson?> FindLessonAsync(string title, int levelId, CancellationToken cancellationToken) =>
-            await unitOfWork.Lessons.FirstOrDefaultAsync(l => !l.IsDeleted && l.Title == title && l.CertificateLevelId == levelId, cancellationToken);
+        private async Task<Lesson?> FindLessonAsync(string title, int? levelId, CancellationToken cancellationToken) =>
+            await unitOfWork.Lessons.FirstOrDefaultAsync(l => !l.IsDeleted && l.Title == title &&
+                l.CertificateLevelId == (levelId > 0 ? levelId : null), cancellationToken);
 
         private static LessonImportPayloadResponse ReadLessonPayload(ContentApprovalRequest request) =>
             JsonSerializer.Deserialize<LessonImportPayloadResponse>(request.PayloadJson, JsonOptions)
@@ -1266,7 +1276,7 @@ namespace RikiPath.Application.Services
                 if (prereq is not null && prereq.Id != lesson.Id)
                     lesson.PrerequisiteLessonId = prereq.Id;
             }
-            lesson.CertificateLevelId = p.CertificateLevelId;
+            lesson.CertificateLevelId = p.CertificateLevelId is > 0 ? p.CertificateLevelId : null;
             lesson.LanguageSkillId = p.LanguageSkillId;
             lesson.Status = ContentStatus.Published;
             lesson.UnpublishedAtUtc = null;
@@ -1296,31 +1306,20 @@ namespace RikiPath.Application.Services
             if (string.IsNullOrEmpty(title)) return null;
 
             var candidates = await topics
-                .Where(x => x.CertificateLevelId == payload.CertificateLevelId || x.CertificateLevelId == null)
-                .OrderByDescending(x => x.CertificateLevelId == payload.CertificateLevelId)
+                .Where(x => x.Lessons.Any(l => !l.IsDeleted && l.CertificateLevelId == payload.CertificateLevelId)
+                    || !x.Lessons.Any(l => !l.IsDeleted))
+                .OrderByDescending(x => x.Lessons.Any(l => !l.IsDeleted && l.CertificateLevelId == payload.CertificateLevelId))
                 .ThenBy(x => x.Id)
                 .ToListAsync(ct);
 
             var match = candidates.Find(x => string.Equals(x.Title.Trim().Normalize(), title, StringComparison.OrdinalIgnoreCase));
             if (match is not null)
-            {
-                if (!match.CertificateLevelId.HasValue) match.CertificateLevelId = payload.CertificateLevelId;
-                if (!string.IsNullOrWhiteSpace(payload.StageCode)) match.StageCode = payload.StageCode;
-                if (!string.IsNullOrWhiteSpace(payload.StageObjectives)) match.LearningObjectives = payload.StageObjectives;
-                if (payload.StageSortOrder.HasValue) match.SortOrder = payload.StageSortOrder.Value;
-                unitOfWork.Topics.Update(match);
                 return match;
-            }
 
-            var nextSort = payload.StageSortOrder
-                ?? ((candidates.Where(x => x.CertificateLevelId == payload.CertificateLevelId).Select(x => x.SortOrder).DefaultIfEmpty(0).Max()) + 1);
             return await unitOfWork.Topics.AddAsync(new Topic
             {
                 Title = title,
-                CertificateLevelId = payload.CertificateLevelId,
-                StageCode = payload.StageCode,
-                LearningObjectives = payload.StageObjectives,
-                SortOrder = nextSort,
+                Description = payload.TopicDescription
             }, ct);
         }
 
@@ -1329,7 +1328,30 @@ namespace RikiPath.Application.Services
             var p = JsonSerializer.Deserialize<PracticeExerciseImportPayloadResponse>(req.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("Payload Practice Exercise rỗng.");
             var scope = PracticeExerciseScopes.Normalize(p.Scope);
-            var passingScore = p.PassingScorePercent > 0 ? p.PassingScorePercent : 70;
+            if (!double.IsFinite(p.PassingScorePercent) || p.PassingScorePercent is <= 0 or > 100)
+                throw new InvalidOperationException("Điểm đạt phải từ 1 đến 100%.");
+            var passingScore = p.PassingScorePercent;
+
+            var passagesByCode = new Dictionary<string, ContentPassage>(StringComparer.OrdinalIgnoreCase);
+            foreach (var passage in p.Passages ?? [])
+            {
+                var code = passage.PassageCode?.Trim();
+                if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(passage.Title)
+                    || !passagesByCode.TryAdd(code, new ContentPassage
+                    {
+                        PassageCode = code,
+                        Title = passage.Title.Trim(),
+                        PassageText = passage.PassageText?.Trim(),
+                        Instructions = passage.Instructions?.Trim(),
+                        AudioUrl = passage.AudioUrl?.Trim(),
+                        AudioTranscript = passage.AudioTranscript?.Trim(),
+                        ImageUrl = passage.ImageUrl?.Trim(),
+                        SortOrder = passage.SortOrder,
+                        ContentFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                            $"{code}|{passage.Title}|{passage.PassageText}|{passage.AudioUrl}|{passage.ImageUrl}"))).ToLowerInvariant(),
+                    }))
+                    throw new InvalidOperationException("Mã đoạn đọc/nghe bị thiếu hoặc trùng.");
+            }
 
             Lesson? lesson = null;
             int? resolvedTopicId = p.TopicId;
@@ -1340,7 +1362,7 @@ namespace RikiPath.Application.Services
                 lesson = await FindLessonAsync(p.LessonTitle, p.CertificateLevelId, cancellationToken)
                     ?? throw new InvalidOperationException($"Không tìm thấy Lesson '{p.LessonTitle}' ({p.CertificateLevelId}) để lưu Practice Exercise.");
                 resolvedTopicId = lesson.TopicId;
-                resolvedLevelId = lesson.CertificateLevelId;
+                resolvedLevelId = lesson.CertificateLevelId ?? 0;
             }
             else if (scope == PracticeExerciseScopes.GroupQuiz)
             {
@@ -1348,14 +1370,14 @@ namespace RikiPath.Application.Services
                 {
                     var normalizedTopic = ManualContentService.NormalizeTopicTitle(p.TopicTitle);
                     var topicRow = await unitOfWork.Topics.Query()
-                        .Where(t => !t.IsDeleted && (t.CertificateLevelId == resolvedLevelId || resolvedLevelId == 0 || t.CertificateLevelId == null))
-                        .OrderByDescending(t => t.CertificateLevelId == resolvedLevelId)
+                        .Where(t => !t.IsDeleted && (t.Lessons.Any(l => !l.IsDeleted && l.CertificateLevelId == resolvedLevelId)
+                            || !t.Lessons.Any(l => !l.IsDeleted)))
+                        .OrderByDescending(t => t.Lessons.Any(l => !l.IsDeleted && l.CertificateLevelId == resolvedLevelId))
                         .ToListAsync(cancellationToken);
                     var matchedTopic = topicRow.FirstOrDefault(t => string.Equals(t.Title.Trim().Normalize(), normalizedTopic, StringComparison.OrdinalIgnoreCase));
                     if (matchedTopic is null)
                         throw new InvalidOperationException($"Không tìm thấy Topic/Chặng '{p.TopicTitle}' để lưu GroupQuiz.");
                     resolvedTopicId = matchedTopic.Id;
-                    resolvedLevelId = matchedTopic.CertificateLevelId ?? resolvedLevelId;
                 }
                 if (!resolvedTopicId.HasValue)
                     throw new InvalidOperationException("GroupQuiz yêu cầu TopicId hoặc TopicTitle.");
@@ -1365,9 +1387,14 @@ namespace RikiPath.Application.Services
                 throw new InvalidOperationException("StageAssessment yêu cầu CertificateLevelId.");
             }
 
-            static List<PracticeQuestion> MapQuestions(IEnumerable<PracticeQuestionPayloadResponse> questions) => questions
+            List<PracticeQuestion> MapQuestions(IEnumerable<PracticeQuestionPayloadResponse> questions) => questions
                 .OrderBy(q => q.SortOrder).Select(q => new PracticeQuestion
                 {
+                    Points = double.IsFinite(q.Points) && q.Points > 0 ? q.Points
+                        : throw new InvalidOperationException("Điểm từng câu phải lớn hơn 0."),
+                    ContentPassage = string.IsNullOrWhiteSpace(q.PassageCode) ? null
+                        : passagesByCode.GetValueOrDefault(q.PassageCode.Trim())
+                            ?? throw new InvalidOperationException("Câu hỏi liên kết đoạn đọc/nghe không tồn tại."),
                     QuestionText = q.QuestionText,
                     ImageUrl = q.ImageUrl,
                     Explanation = q.Explanation,
@@ -1395,6 +1422,7 @@ namespace RikiPath.Application.Services
                     TopicId = resolvedTopicId,
                     CertificateLevelId = resolvedLevelId > 0 ? resolvedLevelId : null,
                     LanguageSkillId = p.LanguageSkillId,
+                    Passages = passagesByCode.Values.ToList(),
                     Questions = MapQuestions(p.Questions)
                 }, cancellationToken);
                 return;
@@ -1412,6 +1440,8 @@ namespace RikiPath.Application.Services
             exercise.TopicId = resolvedTopicId;
             exercise.CertificateLevelId = resolvedLevelId > 0 ? resolvedLevelId : null;
             exercise.LanguageSkillId = p.LanguageSkillId;
+            foreach (var passage in exercise.Passages ?? []) passage.IsDeleted = true;
+            exercise.Passages = (exercise.Passages ?? []).Concat(passagesByCode.Values).ToList();
             foreach (var question in (exercise.Questions ?? []).Where(q => !q.IsDeleted))
             {
                 question.IsDeleted = true;
@@ -1440,7 +1470,7 @@ namespace RikiPath.Application.Services
                 {
                     using var doc = JsonDocument.Parse(related.PayloadJson);
                     if (!doc.RootElement.TryGetProperty("LessonTitle", out var titleNode) || titleNode.GetString() != lessonPayload.Title) continue;
-                    if (!doc.RootElement.TryGetProperty("CertificateLevelId", out var levelNode) || levelNode.GetInt32() != lessonPayload.CertificateLevelId) continue;
+                    if (!doc.RootElement.TryGetProperty("CertificateLevelId", out var levelNode) || !LevelMatches(levelNode, lessonPayload.CertificateLevelId)) continue;
                     matching.Add(related);
                 }
                 catch (JsonException) { throw new InvalidOperationException($"Không đọc được nội dung liên quan #{related.Id}."); }
@@ -1505,7 +1535,12 @@ namespace RikiPath.Application.Services
             request.ReviewedAt = DateTime.UtcNow;
         }
 
-        private async Task LinkKanjiToLessonAsync(Kanji kanji, string lessonTitle, int levelId, CancellationToken cancellationToken)
+        private static bool LevelMatches(JsonElement node, int? expected) =>
+            node.ValueKind == JsonValueKind.Null ? expected is null or 0 :
+            node.ValueKind == JsonValueKind.Number && node.TryGetInt32(out var id) &&
+            (expected is null or 0 ? id == 0 : id == expected);
+
+        private async Task LinkKanjiToLessonAsync(Kanji kanji, string lessonTitle, int? levelId, CancellationToken cancellationToken)
         {
             var lesson = await FindLessonAsync(lessonTitle, levelId, cancellationToken);
             if (lesson is null) return;
@@ -1533,7 +1568,7 @@ namespace RikiPath.Application.Services
         }
 
 
-        private async Task LinkGrammarToLessonAsync(GrammarPattern grammar, string lessonTitle, int levelId, CancellationToken cancellationToken)
+        private async Task LinkGrammarToLessonAsync(GrammarPattern grammar, string lessonTitle, int? levelId, CancellationToken cancellationToken)
         {
             var lesson = await FindLessonAsync(lessonTitle, levelId, cancellationToken);
             if (lesson is null) return;
@@ -1550,7 +1585,7 @@ namespace RikiPath.Application.Services
             }
         }
 
-        private async Task LinkVocabularyToLessonAsync(Vocabulary vocabulary, string lessonTitle, int levelId, CancellationToken cancellationToken)
+        private async Task LinkVocabularyToLessonAsync(Vocabulary vocabulary, string lessonTitle, int? levelId, CancellationToken cancellationToken)
         {
             var lesson = await FindLessonAsync(lessonTitle, levelId, cancellationToken);
             if (lesson is null) return;
@@ -1660,7 +1695,7 @@ namespace RikiPath.Application.Services
                 }
                 var validationError = ExcelContentImportService.ValidateMockTestPayload(req.PayloadJson!, skillNames,
                     new Dictionary<int, string> { [p.CertificateLevelId] = level.Code },
-                    requireFullCoverage: req.EntityType == ImportEntityType.MockTest);
+                    requireFullCoverage: req.EntityType == ImportEntityType.MockTest && !p.IsPlacementAssessment);
                 if (validationError is not null) throw new InvalidOperationException(validationError);
             }
 

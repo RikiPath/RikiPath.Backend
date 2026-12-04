@@ -13,8 +13,10 @@ namespace RikiPath.WebApi.Services;
 public sealed record ZipExcelMediaResult(string ArchivePath, string Url, string Kind, string? TranscriptStatus,
     string? Transcript, string? TranscriptError);
 
+public sealed record ZipExcelSourceWorkbook(string FileName, string WorkbookBase64);
+
 public sealed record PreparedZipExcelImport(string WorkbookFileName, string WorkbookBase64, string TranscriptToken,
-    IReadOnlyList<ZipExcelMediaResult> Media);
+    IReadOnlyList<ZipExcelMediaResult> Media, IReadOnlyList<ZipExcelSourceWorkbook> Workbooks);
 
 public sealed record ZipExcelTranscriptRequest(string WorkbookBase64, string TranscriptToken);
 
@@ -40,9 +42,14 @@ public sealed class ZipExcelImportService(
         List<StoredMedia> Media);
     private sealed record MediaCell(IXLWorksheet Sheet, int Row, int Column, ArchiveMedia Asset);
 
-    public async Task<PreparedZipExcelImport> PrepareAsync(Stream input, int userId, CancellationToken ct)
+    public async Task<PreparedZipExcelImport> PrepareAsync(Stream input, int userId, CancellationToken ct,
+        double? passingScorePercent = null, double? questionPoints = null)
     {
         if (userId <= 0) throw new InvalidDataException("Không xác định được tài khoản nhập nội dung.");
+        if (passingScorePercent.HasValue && (!double.IsFinite(passingScorePercent.Value) || passingScorePercent is <= 0 or > 100))
+            throw new InvalidDataException("PassingScorePercent phải từ 1 đến 100.");
+        if (questionPoints.HasValue && (!double.IsFinite(questionPoints.Value) || questionPoints <= 0))
+            throw new InvalidDataException("Points của câu hỏi phải lớn hơn 0.");
         await using var buffer = new MemoryStream();
         await CopyLimitedAsync(input, buffer, MaxZipBytes, ct);
         buffer.Position = 0;
@@ -54,8 +61,7 @@ public sealed class ZipExcelImportService(
             throw new InvalidDataException($"Gói ZIP có quá nhiều tệp (tối đa {MaxEntries}).");
 
         var media = new List<ArchiveMedia>();
-        byte[]? workbookBytes = null;
-        string? workbookName = null;
+        var workbookFiles = new List<(string Path, string Name, byte[] Bytes)>();
         long total = 0;
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in archive.Entries)
@@ -72,8 +78,8 @@ public sealed class ZipExcelImportService(
             var ext = Path.GetExtension(entry.Name).ToLowerInvariant();
             if (ext is not (".xlsx" or ".mp3" or ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif"))
                 continue;
-            if (ext == ".xlsx" && (workbookBytes is not null || entry.Length > MaxWorkbookBytes))
-                throw new InvalidDataException("ZIP chỉ được chứa một file Excel .xlsx tối đa 20 MB.");
+            if (ext == ".xlsx" && entry.Length > MaxWorkbookBytes)
+                throw new InvalidDataException($"Excel {path} vượt quá 20 MB.");
             if (ext is ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" && entry.Length > ImportImageFiles.MaxImageBytes)
                 throw new InvalidDataException($"Ảnh {path} vượt quá 10 MB.");
             await using var content = new MemoryStream();
@@ -82,8 +88,7 @@ public sealed class ZipExcelImportService(
             var bytes = content.ToArray();
             if (ext == ".xlsx")
             {
-                workbookBytes = bytes;
-                workbookName = entry.Name;
+                workbookFiles.Add((path, entry.Name, bytes));
                 continue;
             }
             if (ext == ".mp3")
@@ -99,22 +104,19 @@ public sealed class ZipExcelImportService(
                 media.Add(new ArchiveMedia(path, entry.Name, "image", type, bytes));
             }
         }
-        if (workbookBytes is null || workbookName is null)
-            throw new InvalidDataException("Gói ZIP cần đúng một file Excel .xlsx.");
+        if (workbookFiles.Count == 0)
+            throw new InvalidDataException("Gói ZIP cần ít nhất một file Excel .xlsx.");
 
-        using var workbookStream = new MemoryStream(workbookBytes, writable: false);
-        XLWorkbook workbook;
-        try { workbook = new XLWorkbook(workbookStream); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        var workbooks = new List<(string Name, XLWorkbook Book)>();
+        try
         {
-            throw new InvalidDataException("File Excel .xlsx trong ZIP không đọc được.", ex);
+            foreach (var file in workbookFiles)
+        {
+            try { workbooks.Add((file.Path, new XLWorkbook(new MemoryStream(file.Bytes, writable: false)))); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { throw new InvalidDataException($"Excel {file.Path} trong ZIP không đọc được.", ex); }
         }
-        using (workbook)
-        {
-        if (!workbook.Worksheets.Any()) throw new InvalidDataException("Excel trong ZIP không có sheet dữ liệu.");
-        if (!handlers.Any(handler => ExcelSheetReader.FindSheet(workbook, handler.SheetName) is not null))
-            throw new InvalidDataException("Excel trong ZIP không có sheet nội dung được hỗ trợ.");
-        var cells = FindMediaCells(workbook, media);
+        var cells = workbooks.SelectMany(source => FindMediaCells(source.Book, media)).ToList();
         var stored = new List<StoredMedia>();
         try
         {
@@ -137,14 +139,27 @@ public sealed class ZipExcelImportService(
                     ?? throw new InvalidOperationException("Không thể xếp hàng nhận dạng MP3 trong ZIP.");
                 stored[stored.FindIndex(candidate => candidate.Path == item.Path)] = item with { Status = transcription.Status };
             }
+            var sourceWorkbooks = new List<ZipExcelSourceWorkbook>();
+            foreach (var source in workbooks)
+            {
+                await using var sourceOutput = new MemoryStream();
+                source.Book.SaveAs(sourceOutput);
+                sourceWorkbooks.Add(new ZipExcelSourceWorkbook(source.Name,
+                    Convert.ToBase64String(sourceOutput.ToArray())));
+            }
+            using var importWorkbook = ZipExcelWorkbookNormalizer.Combine(workbooks, handlers,
+                passingScorePercent, questionPoints);
             await using var output = new MemoryStream();
-            workbook.SaveAs(output);
+            importWorkbook.SaveAs(output);
+            if (output.Length > MaxWorkbookBytes * 2)
+                throw new InvalidDataException("Excel tổng hợp từ ZIP vượt quá 40 MB.");
             var resultBytes = output.ToArray();
             var ticket = new TranscriptTicket(userId, DateTime.UtcNow.AddHours(2), Hash(resultBytes), stored);
-            return new PreparedZipExcelImport(workbookName, Convert.ToBase64String(resultBytes),
+            return new PreparedZipExcelImport(workbookFiles.Count == 1 ? workbookFiles[0].Name : "Noi-dung-ZIP.xlsx",
+                Convert.ToBase64String(resultBytes),
                 protector.Protect(JsonSerializer.Serialize(ticket)),
                 stored.Select(item => new ZipExcelMediaResult(item.Path, item.Url, item.Kind,
-                    item.Status, null, null)).ToList());
+                    item.Status, null, null)).ToList(), sourceWorkbooks);
         }
         catch
         {
@@ -157,6 +172,10 @@ public sealed class ZipExcelImportService(
             }
             throw;
         }
+        }
+        finally
+        {
+            foreach (var source in workbooks) source.Book.Dispose();
         }
     }
 
