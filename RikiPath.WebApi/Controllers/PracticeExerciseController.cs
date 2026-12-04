@@ -2,12 +2,14 @@
 using Microsoft.AspNetCore.Mvc;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.PracticeExercises;
+using RikiPath.Domain.Enums;
 
 namespace RikiPath.WebApi.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
     [Authorize(Roles = "Learner")]
+    [RequireFeature(FeatureCodes.PracticeExercises)]
     public class PracticeExerciseController(
     IPracticeExerciseService practiceExerciseService,
     IClaimService claimService) : ControllerBase

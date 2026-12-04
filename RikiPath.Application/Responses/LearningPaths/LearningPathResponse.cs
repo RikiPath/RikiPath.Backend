@@ -61,6 +61,9 @@ namespace RikiPath.Application.Responses.LearningPaths
         public DateTime? SuggestedExamDate { get; set; }
 
         public List<string> FocusTopics { get; set; } = new();
+
+        /// <summary>true = lộ trình do stub kiểm thử M4E2E sinh ra, không phải đề xuất AI thật.</summary>
+        public bool IsTestFixture { get; set; }
         public List<DailyScheduleResponse> DailySchedules { get; set; } = new();
     }
 }

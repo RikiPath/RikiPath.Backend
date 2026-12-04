@@ -17,9 +17,17 @@ namespace RikiPath.WebApi.Controllers
         ILearningPathService learningPathService,
         SubscriptionAccessService subscriptions,
         IClaimService claimService,
-        ILearnerSetupStateService setupStateService) : ControllerBase
+        ILearnerSetupStateService setupStateService,
+        LearningPathGenerationTracker generationTracker) : ControllerBase
     {
         private static readonly ConcurrentDictionary<int, Task<ApiResponse<LearningPathResponse>>> InFlightGenerations = new();
+
+        /// <summary>
+        /// Server-owned budget for one generation. A plan needs one AI call per 30 days (up to 25 for a
+        /// 730-day plan, each bounded by the provider timeout), so the old fixed 3 minutes cancelled
+        /// most multi-month plans. Leaving the page never shortens this budget.
+        /// </summary>
+        private static readonly TimeSpan GenerationBudget = TimeSpan.FromMinutes(10);
 
         private async Task<IActionResult?> ValidateAiPrerequisiteAsync(
             int userId,
@@ -122,9 +130,54 @@ namespace RikiPath.WebApi.Controllers
                 userId, request?.TargetCertificateLevelId ?? request?.TargetJlptLevelId, cancellationToken);
             if (prereqError is not null) return prereqError;
 
-            var response = await subscriptions.UseAiAsync("learning_path",
-                () => learningPathService.PreviewLearningPathAsync(request!, cancellationToken), cancellationToken);
-            return StatusCode((int)response.StatusCode, response);
+            if (InFlightGenerations.ContainsKey(userId) ||
+                generationTracker.Get(userId).State == LearningPathGenerationStates.Running)
+            {
+                var busy = ApiResponse<LearningPathResponse>.Fail(
+                    "Riki đang tạo lộ trình cho bạn. Vui lòng đợi lần tạo hiện tại hoàn tất.",
+                    System.Net.HttpStatusCode.Conflict, errorCode: "LEARNING_PATH_GENERATION_IN_PROGRESS", retryable: true);
+                return StatusCode((int)busy.StatusCode, busy);
+            }
+
+            // Preview stays bound to the caller's request: leaving the page cancels it and refunds the credit.
+            generationTracker.Start(userId, "preview", continuesWhenClientLeaves: false);
+            var operationStarted = false;
+            try
+            {
+                var response = await subscriptions.UseAiAsync("learning_path",
+                    () =>
+                    {
+                        operationStarted = true;
+                        return learningPathService.PreviewLearningPathAsync(request!, cancellationToken);
+                    },
+                    cancellationToken);
+                RecordOutcome(userId, response, operationStarted);
+                return StatusCode((int)response.StatusCode, response);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // UseAiAsync's refund ran before this exception reached us.
+                generationTracker.Fail(userId, "LEARNING_PATH_CANCELLED",
+                    "Yêu cầu xem trước đã dừng vì bạn rời trang.", creditsPreserved: true);
+                throw;
+            }
+            catch (Exception)
+            {
+                generationTracker.Fail(userId, "LEARNING_PATH_UNEXPECTED_ERROR", UnexpectedErrorMessage, creditsPreserved: null);
+                throw;
+            }
+        }
+
+        /// <summary>Trạng thái thật của lần tạo lộ trình AI gần nhất trên server (dùng để hiển thị tiến trình và khôi phục sau khi tải lại trang).</summary>
+        /// <remarks>
+        /// Chỉ phản ánh công việc server đã thực sự làm: bước hiện tại và số đợt 30 ngày AI đã hoàn tất.
+        /// Trạng thái nằm trong bộ nhớ của API: khởi động lại server sẽ trả về "idle".
+        /// </remarks>
+        [HttpGet("generation-status")]
+        public IActionResult GetGenerationStatus()
+        {
+            var userId = claimService.GetUserClaim().Id;
+            return Ok(ApiResponse<LearningPathGenerationStatusResponse>.Success(generationTracker.Get(userId)));
         }
 
         /// <summary>Xác nhận preview và kích hoạt atomically; retry cùng ID trả lại bản ACTIVE.</summary>
@@ -187,27 +240,59 @@ namespace RikiPath.WebApi.Controllers
                 }
             }
 
+            generationTracker.Start(userId, "generate", continuesWhenClientLeaves: true);
+            var operationStarted = false;
+            // Detach the AI work from the caller's token: closing the tab, a client timeout or a second
+            // coalesced caller never aborts it. The server-owned budget is the only cancellation source.
+            using var serverBudgetCts = new CancellationTokenSource(GenerationBudget);
+            ApiResponse<LearningPathResponse> response;
             try
             {
-                // Detach shared AI generation from caller 1's cancellation token so aborting one tab
-                // never fails coalesced concurrent callers awaiting the same in-flight task.
-                using var serverTimeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-                var response = await subscriptions.UseAiAsync("learning_path",
-                    () => learningPathService.GenerateLearningPathAsync(request!, serverTimeoutCts.Token),
-                    serverTimeoutCts.Token);
-                tcs.TrySetResult(response);
-                var awaitedResponse = await tcs.Task.WaitAsync(cancellationToken);
-                return StatusCode((int)awaitedResponse.StatusCode, awaitedResponse);
+                response = await subscriptions.UseAiAsync("learning_path",
+                    () =>
+                    {
+                        operationStarted = true;
+                        return learningPathService.GenerateLearningPathAsync(request!, serverBudgetCts.Token);
+                    },
+                    serverBudgetCts.Token);
+                RecordOutcome(userId, response, operationStarted);
+            }
+            catch (OperationCanceledException) when (serverBudgetCts.IsCancellationRequested)
+            {
+                // UseAiAsync refunds the reservation in its finally block before this exception reaches us;
+                // a refund failure would have surfaced as a different exception instead.
+                response = ApiResponse<LearningPathResponse>.Fail(
+                    "Riki cần nhiều thời gian hơn dự kiến nên đã dừng lần tạo này. Lộ trình chưa được lưu. Vui lòng thử lại sau ít phút.",
+                    System.Net.HttpStatusCode.GatewayTimeout, errorCode: "LEARNING_PATH_AI_TIMEOUT", retryable: true);
+                generationTracker.Fail(userId, response.ErrorCode, response.ErrorMessage, creditsPreserved: true);
             }
             catch (Exception ex)
             {
+                generationTracker.Fail(userId, "LEARNING_PATH_UNEXPECTED_ERROR", UnexpectedErrorMessage, creditsPreserved: null);
                 tcs.TrySetException(ex);
+                InFlightGenerations.TryRemove(new KeyValuePair<int, Task<ApiResponse<LearningPathResponse>>>(userId, tcs.Task));
                 throw;
             }
-            finally
+
+            tcs.TrySetResult(response);
+            InFlightGenerations.TryRemove(new KeyValuePair<int, Task<ApiResponse<LearningPathResponse>>>(userId, tcs.Task));
+            return StatusCode((int)response.StatusCode, response);
+        }
+
+        private const string UnexpectedErrorMessage = "Đã xảy ra lỗi ngoài dự kiến khi tạo lộ trình. Vui lòng thử lại sau.";
+
+        private void RecordOutcome(int userId, ApiResponse<LearningPathResponse> response, bool operationStarted)
+        {
+            if (response.IsSuccess)
             {
-                InFlightGenerations.TryRemove(new KeyValuePair<int, Task<ApiResponse<LearningPathResponse>>>(userId, tcs.Task));
+                generationTracker.Succeed(userId, response.Result?.PathId);
+                return;
             }
+
+            // operationStarted: a credit was reserved (or the feature is free) and UseAiAsync has already
+            // refunded it before returning this failure. Otherwise no credit was ever taken.
+            generationTracker.Fail(userId, response.ErrorCode, response.ErrorMessage,
+                creditsPreserved: operationStarted ? true : null);
         }
     }
 }

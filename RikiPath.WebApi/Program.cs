@@ -162,7 +162,12 @@ internal class Program
                              ?? builder.Configuration.GetConnectionString("DefaultConnection");
 
             if (string.IsNullOrWhiteSpace(connection))
-                throw new InvalidOperationException("Database connection string not configured. Please set ConnectionStrings:DefaultConnection.");
+            {
+                if (!EF.IsDesignTime)
+                    throw new InvalidOperationException("Database connection string not configured. Please set ConnectionStrings:DefaultConnection.");
+
+                connection = "Host=rikipath-design-only.invalid;Database=rikipath_design_only";
+            }
 
             options.UseNpgsql(connection, npgOptions =>
             {
@@ -342,6 +347,8 @@ internal class Program
 
         builder.Services.AddOpenAiFeatures(configuration);
         builder.Services.AddScoped<RikiPath.Application.Services.SubscriptionAccessService>();
+        // Process-local record of each learner's running AI learning-path generation (real stages only).
+        builder.Services.AddSingleton<RikiPath.Application.Services.LearningPathGenerationTracker>();
         builder.Services.AddScoped<RikiPath.Application.Services.AdaptiveSkillProfileService>();
         builder.Services.AddScoped<RikiPath.Application.Services.MockTestExplanationService>();
         builder.Services.AddScoped<RikiPath.Application.Services.ManualContentService>();
@@ -406,12 +413,21 @@ internal class Program
         // AuthService phát JWT từ AppSettings.SecretToken; không chấp nhận cấu hình
         // dự phòng mà dịch vụ đăng nhập không đọc được (sẽ gây HTTP 500 sau startup).
         var secret = appSettings?.SecretToken?.Value;
+        byte[] keyBytes;
         if (string.IsNullOrWhiteSpace(secret))
         {
-            throw new InvalidOperationException("AppSettings:SecretToken:Value is not configured. Configure JWT secret in appsettings.");
+            if (!EF.IsDesignTime)
+                throw new InvalidOperationException("AppSettings:SecretToken:Value is not configured. Configure JWT secret in appsettings.");
+
+            // Ephemeral design-time bytes only for EF CLI metadata discovery; runtime startup always rejects missing JWT secrets.
+            keyBytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        }
+        else
+        {
+            keyBytes = Encoding.UTF8.GetBytes(secret);
         }
 
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
+        var key = new SymmetricSecurityKey(keyBytes);
 
         builder.Services
             .AddAuthentication(options =>
@@ -550,6 +566,15 @@ internal class Program
             });
         });
         var app = builder.Build();
+
+        if (app.Environment.IsEnvironment("M4E2E"))
+        {
+            // The deterministic stub writes real learning-path rows into whatever database this process
+            // is connected to; make that impossible to miss so stub plans never reach a shared database.
+            app.Logger.LogWarning(
+                "M4E2E environment: AI learning paths come from the deterministic test stub, not a real AI model. " +
+                "Every generated path is test data; run this environment only against a disposable database.");
+        }
 
         // 10. Middleware Pipeline
         app.UseForwardedHeaders();
