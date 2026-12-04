@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.PlacementTests;
+using RikiPath.Domain.Enums;
 
 namespace RikiPath.WebApi.Controllers
 {
@@ -45,6 +46,7 @@ namespace RikiPath.WebApi.Controllers
 
         /// <summary>Lưu tự động các lựa chọn mới nhất trong lượt Placement đang làm.</summary>
         [HttpPut("attempts/{attemptId:int}/answers")]
+        [RequireFeature(FeatureCodes.PlacementTest)]
         public async Task<IActionResult> SavePlacementAnswers(
             int attemptId,
             [FromBody] SubmitPlacementTestRequest request,
@@ -59,6 +61,7 @@ namespace RikiPath.WebApi.Controllers
         /// </summary>
         /// <remarks>Tối đa hai lượt bắt đầu cho mỗi cấp. Gửi RetakeTargetAssessment = true để làm lượt thứ hai sau khi đã có kết quả.</remarks>
         [HttpPost("start")]
+        [RequireFeature(FeatureCodes.PlacementTest)]
         public async Task<IActionResult> StartPlacementTest(
             [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] StartPlacementTestRequest? request,
             CancellationToken cancellationToken = default)
@@ -71,6 +74,7 @@ namespace RikiPath.WebApi.Controllers
         /// Nộp bài kiểm tra đánh giá năng lực đầu vào, tính điểm theo cấp độ JLPT từ snapshot bất biến và đề xuất cấp độ mục tiêu.
         /// </summary>
         [HttpPost("attempts/{attemptId:int}/submit")]
+        [RequireFeature(FeatureCodes.PlacementTest)]
         public async Task<IActionResult> SubmitPlacementTest(
             int attemptId,
             [FromBody] SubmitPlacementTestRequest request,
