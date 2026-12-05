@@ -131,9 +131,13 @@ public sealed class MentorTeachingConflictService(IUnitOfWork uow, IMentorGroupP
         var excludeCohortId = o.ExcludeCohortId ?? 0;
         var excludeProposalId = o.ExcludeProposalId ?? 0;
 
-        // (a) Buổi học chính thức của lớp đang mở hoặc nháp do chính Giáo viên này dạy (loại trừ lớp đã hủy).
+        // (a) Buổi học chính thức của lớp đang mở hoặc lời mời đang chờ xác nhận của chính Giáo viên (loại trừ lớp đã hủy/từ chối).
         var cohortRows = await uow.StudyCohorts.Query().AsNoTracking()
-            .Where(g => (g.Status == "Published" || g.Status == "Draft") && g.Id != excludeCohortId)
+            .Where(g => g.Id != excludeCohortId
+                && (g.Status == "Published"
+                    || (g.Status == "Draft" && uow.StudyCohortMentorInvitations.Query()
+                        .Any(i => i.CohortId == g.Id && i.MentorId == mentorId
+                            && i.Status == StudyCohortMentorInvitation.Pending))))
             .SelectMany(g => g.Sessions
                 .Where(s => s.Availability.MentorId == mentorId && !s.Availability.IsDeleted && s.Availability.RejectedAt == null
                     && s.Availability.StartTime < to && s.Availability.EndTime > from && !excludedIds.Contains(s.AvailabilityId))
@@ -206,7 +210,7 @@ public sealed class MentorTeachingConflictService(IUnitOfWork uow, IMentorGroupP
             .ToListAsync(ct);
         var cancelledAvSet = cancelledCohortAvIds.ToHashSet();
 
-        // (b) Các buổi đã phê duyệt chính thức (từ đề xuất mở lớp khác hoặc slot độc lập đã duyệt).
+        // (b) Các buổi gắn với lớp/chương trình đã phê duyệt (không còn dùng khung giờ tự đăng ký độc lập kiểu Booking cũ).
         var approvedProposalSlots = await uow.MentorAvailabilities.Query().AsNoTracking()
             .Include(a => a.TeachingProposal).ThenInclude(p => p!.CertificateLevel)
             .Where(a => a.MentorId == mentorId
@@ -216,11 +220,11 @@ public sealed class MentorTeachingConflictService(IUnitOfWork uow, IMentorGroupP
                 && a.EndTime > from
                 && a.StartTime < to
                 && !excludedIds.Contains(a.Id)
-                && (a.TeachingProposalId == null
-                    || (a.TeachingProposalId != excludeProposalId
-                        && a.TeachingProposal != null
-                        && (a.TeachingProposal.Status == MentorTeachingProposalStatus.OpenedClass
-                            || a.TeachingProposal.Status == MentorTeachingProposalStatus.Approved))))
+                && a.TeachingProposalId != null
+                && a.TeachingProposalId != excludeProposalId
+                && a.TeachingProposal != null
+                && (a.TeachingProposal.Status == MentorTeachingProposalStatus.OpenedClass
+                    || a.TeachingProposal.Status == MentorTeachingProposalStatus.Approved))
             .Select(a => new
             {
                 a.Id,

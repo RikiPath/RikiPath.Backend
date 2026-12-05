@@ -686,7 +686,7 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
         else if (isReferenced)
         {
             row.CanDelete = false;
-            row.DeleteBlockedReason = "Phiên bản đang được lớp học, lịch dạy, đề xuất hoặc giao dịch tham chiếu.";
+            row.DeleteBlockedReason = "Phiên bản đang được lớp học, lịch dạy hoặc giao dịch tham chiếu.";
         }
         else
         {
@@ -777,8 +777,8 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
         if (requireExpectedCurrentVersion && request.ExpectedCurrentVersion < 1) return "Phiên bản hiện tại không hợp lệ.";
         if (request.MaxLearners is < 1 or > 50)
             return "Sĩ số tối đa mỗi lớp phải từ 1 đến 50 học viên.";
-        if (request.SessionMinutes is < 30 or > 240)
-            return "Thời lượng mỗi buổi học phải từ 30 đến 240 phút.";
+        if (!MentorSlotPolicy.IsAllowedClassSessionMinutes(request.SessionMinutes))
+            return "Thời lượng mặc định mỗi buổi chỉ chấp nhận 90 phút hoặc 120 phút.";
         if (request.RestMinutes is < 0 or > 120)
             return "Khoảng nghỉ giữa hai buổi phải từ 0 đến 120 phút.";
         if (request.MinimumPreparationDays is < 1 or > 90)

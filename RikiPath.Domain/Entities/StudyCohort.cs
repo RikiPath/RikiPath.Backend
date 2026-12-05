@@ -34,6 +34,7 @@ public sealed class StudyCohort
     public int Revision { get; set; } = 1;
     public List<StudyCohortSession> Sessions { get; set; } = [];
     public List<StudyCourse> Enrollments { get; set; } = [];
+    public List<StudyCohortPreparationMaterial> PreparationMaterials { get; set; } = [];
 }
 
 public sealed class StudyCohortSession

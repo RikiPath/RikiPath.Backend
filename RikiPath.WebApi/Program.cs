@@ -184,7 +184,8 @@ internal class Program
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddHttpClient();
         builder.Services.AddScoped<IAzurePronunciationAssessmentClient, AzurePronunciationAssessmentClient>();
-        builder.Services.AddHttpClient<RikiPath.Application.Services.SupabaseFileStorageService>();
+        builder.Services.AddHttpClient<RikiPath.Application.Services.SupabaseFileStorageService>(c =>
+            c.Timeout = TimeSpan.FromMinutes(10));
         var calendarProtection = builder.Services.AddDataProtection().SetApplicationName("RikiPath.MentorCalendar");
         var calendarKeysPath = builder.Configuration["GoogleCalendar:DataProtectionKeysPath"]
             ?? builder.Configuration["AiConfiguration:DataProtectionKeysPath"];
