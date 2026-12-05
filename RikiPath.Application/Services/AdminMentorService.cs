@@ -161,10 +161,12 @@ namespace RikiPath.Application.Services
                 {
                     var now = DateTime.UtcNow;
                     var hasActiveCohorts = await unitOfWork.StudyCohorts.Query()
-                        .AnyAsync(c => c.MentorId == mentorId && (c.Status == "Published" || c.Status == "Draft") && c.EndsAt > now, cancellationToken);
+                        .AnyAsync(c => c.MentorId == mentorId && c.Status == "Published" && c.EndsAt > now, cancellationToken);
+                    var hasPendingInvitations = await unitOfWork.StudyCohortMentorInvitations.Query()
+                        .AnyAsync(i => i.MentorId == mentorId && i.Status == StudyCohortMentorInvitation.Pending && i.Cohort.EndsAt > now, cancellationToken);
                     var hasBookedSlots = await unitOfWork.MentorAvailabilities.Query()
                         .AnyAsync(a => a.MentorId == mentorId && !a.IsDeleted && a.IsApproved && a.BookedCount > 0 && a.StartTime > now, cancellationToken);
-                    if (hasActiveCohorts || hasBookedSlots)
+                    if (hasActiveCohorts || hasPendingInvitations || hasBookedSlots)
                     {
                         return ApiResponse<MentorResponse>.Fail(
                             "Giáo viên đang phụ trách lớp học hoặc lịch đã có học viên đặt. Hãy điều phối thay thế trước khi tạm khóa.",
@@ -664,6 +666,7 @@ namespace RikiPath.Application.Services
             Email = u.Email,
             FullName = UserNameHelper.FormatFullName(u.FirstName, u.LastName),
             PhoneNumber = u.PhoneNumber,
+            AvatarUrl = u.AvatarUrl,
             IsEmailVerified = u.IsEmailVerified,
             IsActive = !u.IsDeleted,
             VerificationStatus = (profile?.VerificationStatus ?? MentorVerificationStatus.Unverified).ToString(),

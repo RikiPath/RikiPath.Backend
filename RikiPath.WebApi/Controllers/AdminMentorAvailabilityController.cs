@@ -11,11 +11,8 @@ namespace RikiPath.WebApi.Controllers;
 public sealed class AdminMentorAvailabilityController(IMentorAvailabilityReviewService reviewService) : ControllerBase
 {
     [HttpPost("{id:int}/split")]
-    public async Task<IActionResult> Split(int id, SplitMentorAvailabilityRequest request, CancellationToken ct)
-    {
-        var response = await reviewService.SplitAsync(id, request.SessionMinutes, ct);
-        return StatusCode(response.StatusCode, response);
-    }
+    public IActionResult Split(int id, SplitMentorAvailabilityRequest request, CancellationToken ct)
+        => Closed();
     [HttpGet("pending")]
     public async Task<IActionResult> GetPendingAvailabilities(CancellationToken cancellationToken)
         => ToActionResult(await reviewService.GetPendingAvailabilitiesAsync(cancellationToken));
@@ -33,27 +30,31 @@ public sealed class AdminMentorAvailabilityController(IMentorAvailabilityReviewS
     }
 
     [HttpPost("review")]
-    public async Task<IActionResult> ReviewAvailabilities(
+    public IActionResult ReviewAvailabilities(
         [FromBody] List<int> ids,
         [FromQuery] bool approve,
         [FromQuery] string? rejectionReason,
         CancellationToken cancellationToken)
-        => ToActionResult(await reviewService.ReviewAvailabilitiesAsync(ids, approve, rejectionReason, cancellationToken));
+        => Closed();
 
     [HttpPost("review-cancel")]
-    public async Task<IActionResult> ReviewCancelAvailabilities(
+    public IActionResult ReviewCancelAvailabilities(
         [FromBody] List<int> ids,
         [FromQuery] bool approve,
         [FromQuery] string? rejectionReason,
         CancellationToken cancellationToken)
-        => ToActionResult(await reviewService.ReviewCancelAvailabilitiesAsync(ids, approve, rejectionReason, cancellationToken));
+        => Closed();
 
     [HttpPost("{id:int}/review")]
-    public async Task<IActionResult> Review(int id, ReviewMentorAvailabilityRequest request, CancellationToken ct)
-    {
-        var response = await reviewService.ReviewAsync(id, request.Approve, request.Reason, ct);
-        return StatusCode(response.StatusCode, response);
-    }
+    public IActionResult Review(int id, ReviewMentorAvailabilityRequest request, CancellationToken ct)
+        => Closed();
+
+    private IActionResult Closed()
+        => Conflict(ApiResponse<object>.Fail(
+            "RikiPath hiện vận hành theo mô hình trung tâm phân công lớp học. Không còn duyệt khung giờ tự đăng ký độc lập.",
+            System.Net.HttpStatusCode.Conflict,
+            "MENTOR_SELF_SCHEDULING_CLOSED"));
+
     private IActionResult ToActionResult<T>(ApiResponse<T> response)
         => StatusCode((int)response.StatusCode, response);
 }

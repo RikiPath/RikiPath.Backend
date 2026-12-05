@@ -237,8 +237,12 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
     {
         var now = DateTime.UtcNow;
         var hasCohorts = await uow.StudyCohorts.Query()
-            .AnyAsync(c => c.MentorId == mentorId && (c.Status == "Published" || c.Status == "Draft") && c.EndsAt > now, ct);
+            .AnyAsync(c => c.MentorId == mentorId && c.Status == "Published" && c.EndsAt > now, ct);
         if (hasCohorts) return true;
+
+        var hasPendingInvitations = await uow.StudyCohortMentorInvitations.Query()
+            .AnyAsync(i => i.MentorId == mentorId && i.Status == StudyCohortMentorInvitation.Pending && i.Cohort.EndsAt > now, ct);
+        if (hasPendingInvitations) return true;
 
         return await uow.MentorAvailabilities.Query()
             .AnyAsync(a => a.MentorId == mentorId && !a.IsDeleted && a.IsApproved && a.BookedCount > 0 && a.StartTime > now, ct);

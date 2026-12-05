@@ -26,7 +26,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     ILogger<StudyCourseService>? logger = null,
     ICohortEnrollmentDeadlineService? enrollmentDeadlines = null,
     ISidebarCounterNotifier? sidebarNotifier = null,
-    SupabaseFileStorageService? preparationStorage = null) : IStudyCourseService
+    SupabaseFileStorageService? preparationStorage = null,
+    ICohortPreparationMaterialService? preparationMaterials = null) : IStudyCourseService
 {
     private ClaimDTO Actor => claims.GetUserClaim();
     private Task NotifyAdminsCounterAsync(string reason, CancellationToken ct)
@@ -283,7 +284,9 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         var nowUtc = DateTime.UtcNow;
         var courses = await Details.Where(x => actor.Role == Role.Admin ||
             (actor.Role == Role.Learner && x.LearnerId == actor.Id)
-            || (actor.Role == Role.Mentor && (x.Cohort != null ? x.Cohort.MentorId == actor.Id : x.MentorId == actor.Id)))
+            || (actor.Role == Role.Mentor && (x.Cohort != null
+                ? x.Cohort.MentorId == actor.Id && x.Cohort.Status != "Draft"
+                : x.MentorId == actor.Id)))
             .OrderByDescending(x => x.Id).ToListAsync(ct);
         var isLearner = actor.Role == Role.Learner;
         var isMentor = actor.Role == Role.Mentor;

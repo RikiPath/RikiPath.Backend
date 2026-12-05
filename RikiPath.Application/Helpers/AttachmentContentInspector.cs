@@ -66,8 +66,11 @@ public static class AttachmentContentInspector
         ".gif" => "image/gif",
         ".doc" => "application/msword",
         ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".ppt" => "application/vnd.ms-powerpoint",
+        ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         ".xls" => "application/vnd.ms-excel",
         ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".zip" => "application/zip",
         ".csv" => "text/csv; charset=utf-8",
         ".txt" => "text/plain; charset=utf-8",
         ".mp3" => "audio/mpeg",
@@ -144,6 +147,99 @@ public static class AttachmentContentInspector
         }
 
         return true;
+    }
+
+    public static bool ValidateCohortPreparationContent(
+        Stream seekableStream,
+        string? fileName,
+        long maxZipExpandedBytes,
+        int maxZipEntries,
+        out string canonicalContentType,
+        out string? errorMessage)
+    {
+        var ext = Path.GetExtension(fileName ?? string.Empty).Trim().ToLowerInvariant();
+        canonicalContentType = ResolveCanonicalContentType(ext);
+        errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(ext) || !seekableStream.CanRead)
+        {
+            errorMessage = "Tệp tải lên chưa hợp lệ. Vui lòng kiểm tra lại định dạng tệp.";
+            return false;
+        }
+
+        if (seekableStream.CanSeek)
+            seekableStream.Position = 0;
+
+        var header = ReadHeader(seekableStream, 4096);
+        if (seekableStream.CanSeek)
+            seekableStream.Position = 0;
+
+        if (header.Length == 0)
+        {
+            errorMessage = "Tệp tải lên đang rỗng.";
+            return false;
+        }
+
+        var valid = ext switch
+        {
+            ".zip" => IsZip(header) && IsSafeZipArchive(seekableStream, maxZipEntries, maxZipExpandedBytes),
+            ".pptx" => IsZip(header) && HasOpenXmlStructure(seekableStream, "ppt/") && !HasVbaProject(seekableStream),
+            ".docx" => IsZip(header) && HasOpenXmlStructure(seekableStream, "word/") && !HasVbaProject(seekableStream),
+            ".xlsx" => IsZip(header) && HasOpenXmlStructure(seekableStream, "xl/") && !HasVbaProject(seekableStream),
+            ".ppt" => IsOle2(header),
+            _ => ValidateUploadContent(seekableStream, fileName, out canonicalContentType, out errorMessage),
+        };
+
+        if (seekableStream.CanSeek)
+            seekableStream.Position = 0;
+
+        if (!valid)
+        {
+            errorMessage ??= "Nội dung tệp không khớp với phần mở rộng hoặc có cấu trúc không an toàn.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsSafeZipArchive(Stream seekableStream, int maxEntries, long maxExpandedBytes)
+    {
+        try
+        {
+            if (seekableStream.CanSeek) seekableStream.Position = 0;
+            using var archive = new ZipArchive(seekableStream, ZipArchiveMode.Read, leaveOpen: true);
+            if (archive.Entries.Count == 0 || archive.Entries.Count > maxEntries) return false;
+            long expanded = 0;
+            foreach (var entry in archive.Entries)
+            {
+                var normalized = entry.FullName.Replace('\\', '/');
+                if (normalized.Contains("../", StringComparison.Ordinal) || Path.IsPathRooted(normalized))
+                    return false;
+                if (entry.Length < 0) return false;
+                expanded += entry.Length;
+                if (expanded > maxExpandedBytes) return false;
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool HasVbaProject(Stream seekableStream)
+    {
+        try
+        {
+            if (seekableStream.CanSeek) seekableStream.Position = 0;
+            using var archive = new ZipArchive(seekableStream, ZipArchiveMode.Read, leaveOpen: true);
+            return archive.Entries.Any(e =>
+                e.FullName.Replace('\\', '/').EndsWith("vbaProject.bin", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     public static string DetectActualExtension(Stream seekableStream, string? declaredExt)

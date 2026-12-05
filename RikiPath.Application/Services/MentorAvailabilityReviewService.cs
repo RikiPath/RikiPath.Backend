@@ -221,7 +221,17 @@ public sealed class MentorAvailabilityReviewService(
         if (claims.Role != Role.Mentor)
             return ApiResponse<List<MentorAvailabilityResponse>>.Fail("Chỉ Giáo viên mới có thể xem lịch dạy của mình.", HttpStatusCode.Forbidden);
         var nowUtc = DateTime.UtcNow;
-        var slots = await unitOfWork.MentorAvailabilities.GetByMentorAsync(claims.Id);
+        var allSlots = await unitOfWork.MentorAvailabilities.GetByMentorAsync(claims.Id);
+        var draftCohortSlotIds = unitOfWork.StudyCohorts is null || allSlots.Count == 0
+            ? new HashSet<int>()
+            : (await unitOfWork.StudyCohorts.Query().AsNoTracking()
+                .Where(c => c.Status == "Draft")
+                .SelectMany(c => c.Sessions.Select(s => s.AvailabilityId))
+                .ToListAsync(cancellationToken))
+                .ToHashSet();
+        var slots = draftCohortSlotIds.Count == 0
+            ? allSlots
+            : allSlots.Where(s => !draftCohortSlotIds.Contains(s.Id)).ToList();
         var slotIds = slots.Select(x => x.Id).ToList();
         var cohortMap = await LoadCohortSlotContextsAsync(slotIds, nowUtc, cancellationToken);
         return ApiResponse<List<MentorAvailabilityResponse>>.Success(slots
@@ -278,6 +288,12 @@ public sealed class MentorAvailabilityReviewService(
 
         var query = unitOfWork.MentorAvailabilities.Query().AsNoTracking()
             .Where(x => x.MentorId == claims.Id);
+
+        if (unitOfWork.StudyCohorts is not null)
+        {
+            query = query.Where(x => !unitOfWork.StudyCohorts.Query()
+                .Any(c => c.Status == "Draft" && c.Sessions.Any(s => s.AvailabilityId == x.Id)));
+        }
 
         if (!request.IncludeDeleted && !string.Equals(normalizedStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
             query = query.Where(x => !x.IsDeleted);
@@ -980,7 +996,7 @@ public sealed class MentorAvailabilityReviewService(
 
         var idSet = slotIds.ToHashSet();
         var cohorts = await unitOfWork.StudyCohorts.Query().AsNoTracking()
-            .Where(c => c.Status != "Cancelled" && c.Sessions.Any(s => idSet.Contains(s.AvailabilityId)))
+            .Where(c => c.Status != "Cancelled" && c.Status != "Draft" && c.Sessions.Any(s => idSet.Contains(s.AvailabilityId)))
             .Select(c => new
             {
                 c.Id,
