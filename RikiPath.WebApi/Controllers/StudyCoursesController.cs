@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RikiPath.WebApi.Infrastructure;
@@ -6,6 +7,7 @@ using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.MentorMeetings;
+using RikiPath.Application.Services;
 using RikiPath.WebApi.Hubs;
 using RikiPath.WebApi.Services;
 
@@ -16,9 +18,14 @@ public sealed class StudyCoursesController(
     IStudyCourseService service,
     ICohortEnrollmentEntitlementService entitlements,
     IClassSessionLifecycleService classLifecycle,
+    ICohortPreparationZipService preparationZips,
     IHubContext<MentorMeetingHub> meetingHub,
     ILogger<StudyCoursesController> logger) : ControllerBase
 {
+    private static readonly JsonSerializerOptions CohortPayloadJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
     [HttpPost("cohorts/{cohortId:int}/close-enrollment"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> CloseEnrollment(int cohortId, CancellationToken ct)
         => Result(await classLifecycle.CloseEnrollmentAsync(cohortId, ct));
@@ -101,8 +108,72 @@ public sealed class StudyCoursesController(
     [HttpGet("my-entitlements"), Authorize(Roles = "Learner")]
     public async Task<IActionResult> MyEntitlements(CancellationToken ct) => Result(await entitlements.MyEntitlementsAsync(ct));
     [HttpPost("cohorts"), Authorize(Roles = "Admin")]
-    public async Task<IActionResult> CreateCohort(CreateAdminCohortRequest r, CancellationToken ct)
-        => Result(await service.CreateAdminCohortAsync(r, ct));
+    [RequestSizeLimit(110L * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 110L * 1024 * 1024)]
+    public async Task<IActionResult> CreateCohort(CancellationToken ct)
+    {
+        if (!Request.HasFormContentType)
+        {
+            CreateAdminCohortRequest? jsonRequest;
+            try
+            {
+                jsonRequest = await JsonSerializer.DeserializeAsync<CreateAdminCohortRequest>(
+                    Request.Body, CohortPayloadJsonOptions, ct);
+            }
+            catch (JsonException)
+            {
+                return BadRequest(ApiResponse<object>.Fail("Dữ liệu tạo lớp học không hợp lệ."));
+            }
+
+            if (jsonRequest is null)
+                return BadRequest(ApiResponse<object>.Fail("Dữ liệu tạo lớp học không hợp lệ."));
+            if (jsonRequest.PreparationDraftTokens is not { Count: > 0 })
+                return BadRequest(ApiResponse<object>.Fail("Vui lòng tải lên ít nhất 1 tệp tài liệu chuẩn bị hợp lệ."));
+
+            return Result(await service.CreateAdminCohortAsync(jsonRequest, ct));
+        }
+
+        var form = await Request.ReadFormAsync(ct);
+        var payload = form["payload"].FirstOrDefault();
+        var preparationZip = form.Files.GetFile("preparationZip");
+
+        if (preparationZip is null
+            || !Path.GetExtension(preparationZip.FileName).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+            || preparationZip.Length is <= 0 or > CohortPreparationZipService.MaxZipBytes)
+        {
+            return BadRequest(ApiResponse<object>.Fail("Vui lòng tải lên tệp tài liệu chuẩn bị hợp lệ (tối đa 100 MB)."));
+        }
+
+        CreateAdminCohortRequest? request;
+        try
+        {
+            request = string.IsNullOrWhiteSpace(payload)
+                ? null
+                : JsonSerializer.Deserialize<CreateAdminCohortRequest>(payload, CohortPayloadJsonOptions);
+        }
+        catch (JsonException)
+        {
+            return BadRequest(ApiResponse<object>.Fail("Dữ liệu tạo lớp học không hợp lệ."));
+        }
+
+        if (request is null)
+            return BadRequest(ApiResponse<object>.Fail("Dữ liệu tạo lớp học không hợp lệ."));
+
+        await using var buffer = new MemoryStream();
+        await preparationZip.CopyToAsync(buffer, ct);
+        if (!CohortPreparationZipService.IsValidZip(buffer))
+            return BadRequest(ApiResponse<object>.Fail("Tệp ZIP tài liệu chuẩn bị không hợp lệ, rỗng hoặc vượt giới hạn giải nén."));
+
+        return Result(await service.CreateAdminCohortAsync(
+            request,
+            ct,
+            async (cohortId, token) =>
+            {
+                buffer.Position = 0;
+                var up = await preparationZips.UploadValidatedForNewCohortAsync(cohortId, buffer, token);
+                return up.IsSuccess ? null : (up.ErrorMessage ?? "Không thể lưu tài liệu chuẩn bị cho lớp học.");
+            }));
+    }
     [HttpPost("cohorts/mentor-candidates"), Authorize(Roles = "Admin")]
     public async Task<IActionResult> CohortMentorCandidates(AdminCohortMentorCandidatesRequest r, CancellationToken ct)
         => Result(await service.AdminCohortMentorCandidatesAsync(r, ct));

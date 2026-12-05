@@ -154,6 +154,28 @@ public sealed class StudyCohortConfig : IEntityTypeConfiguration<StudyCohort>
         b.HasOne(x => x.SourceProposal).WithMany().HasForeignKey(x => x.SourceProposalId).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(x => x.SourceProposalId).IsUnique().HasFilter("\"SourceProposalId\" IS NOT NULL");
         b.HasMany(x => x.Sessions).WithOne(x => x.Cohort).HasForeignKey(x => x.CohortId);
+        b.HasMany(x => x.PreparationMaterials).WithOne(x => x.Cohort).HasForeignKey(x => x.CohortId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+public sealed class StudyCohortPreparationMaterialConfig : IEntityTypeConfiguration<StudyCohortPreparationMaterial>
+{
+    public void Configure(EntityTypeBuilder<StudyCohortPreparationMaterial> b)
+    {
+        b.ToTable("StudyCohortPreparationMaterials", t =>
+        {
+            t.HasCheckConstraint("CK_StudyCohortPreparationMaterial_Size", "\"SizeBytes\" > 0 AND \"SizeBytes\" <= 104857600");
+            t.HasCheckConstraint("CK_StudyCohortPreparationMaterial_SortOrder", "\"SortOrder\" >= 0");
+        });
+        b.HasKey(x => x.Id);
+        b.HasIndex(x => x.FileKey).IsUnique();
+        b.HasIndex(x => new { x.CohortId, x.SortOrder, x.Id });
+        b.Property(x => x.StorageReference).HasMaxLength(1024).IsRequired();
+        b.Property(x => x.ObjectPath).HasMaxLength(512).IsRequired();
+        b.Property(x => x.FileName).HasMaxLength(255).IsRequired();
+        b.Property(x => x.ContentType).HasMaxLength(200).IsRequired();
+        b.Property(x => x.CreatedAtUtc).HasColumnType("timestamp with time zone");
+        b.Property(x => x.UpdatedAtUtc).HasColumnType("timestamp with time zone");
     }
 }
 public sealed class StudyCohortSessionConfig : IEntityTypeConfiguration<StudyCohortSession>

@@ -32,10 +32,11 @@ public sealed record RevokeCohortEntitlementRequest(string Reason);
 public sealed record SaveStudyCohort(string Name, int MentorId, int Capacity,
     List<int> AvailabilityIds, bool Publish, int Revision = 1, int? SourceProposalId = null);
 public sealed record AdminCohortSessionTime(DateTime StartsAtUtc, DateTime EndsAtUtc);
+public sealed record InitCohortPreparationUploadRequest(string FileName, long SizeBytes);
 public sealed record CreateAdminCohortRequest(string Name, string Level, int MentorId, int Capacity, decimal Price,
     int CourseDurationWeeks, IReadOnlyList<AdminCohortSessionTime> Sessions, Guid IdempotencyKey,
-    DateTime? EnrollmentClosesAtUtc = null);
-public sealed record AdminCohortMentorCandidatesRequest(string Level, IReadOnlyList<AdminCohortSessionTime> Sessions);
+    DateTime? EnrollmentClosesAtUtc = null, IReadOnlyList<string>? PreparationDraftTokens = null);
+public sealed record AdminCohortMentorCandidatesRequest(string Level, IReadOnlyList<AdminCohortSessionTime> Sessions, int? CohortId = null);
 public sealed record InviteCohortMentorRequest(int MentorId, string Reason, Guid IdempotencyKey,
     int ExpectedCohortRevision, int? FromSessionNumber = null);
 public sealed record DeclineCohortInvitationRequest(string Reason);

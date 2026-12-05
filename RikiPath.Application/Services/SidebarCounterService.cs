@@ -258,7 +258,10 @@ public sealed class SidebarCounterService(
         // The proposal workflow is read-only; new teaching requests are invitations.
         var pendingCohortInvitations = await unitOfWork.StudyCohortMentorInvitations.Query()
             .AsNoTracking()
-            .CountAsync(x => x.MentorId == mentorId && x.Status == StudyCohortMentorInvitation.Pending, ct);
+            .CountAsync(x => x.MentorId == mentorId
+                && x.Status == StudyCohortMentorInvitation.Pending
+                && x.Cohort.Status != "Cancelled"
+                && x.Cohort.Status != "Completed", ct);
 
         response.Counters.Add(new SidebarCounterItemDto
         {

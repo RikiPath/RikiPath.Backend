@@ -13,5 +13,9 @@ public interface ICohortPreparationZipService
         CancellationToken ct = default);
     Task<ApiResponse<CohortPreparationZipResponse>> UploadAsync(int cohortId, Stream content,
         CancellationToken ct = default);
+    Task<ApiResponse<CohortPreparationZipResponse>> UploadValidatedForNewCohortAsync(int cohortId, Stream content,
+        CancellationToken ct = default);
     Task<ApiResponse<CohortPreparationZipResponse>> GetAsync(int cohortId, CancellationToken ct = default);
+    Task<ApiResponse<(Stream Content, string ContentType, string FileName)>> OpenDownloadAsync(int cohortId,
+        CancellationToken ct = default);
 }

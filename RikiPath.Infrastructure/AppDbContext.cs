@@ -11,6 +11,7 @@ namespace RikiPath.Infrastructure
         public DbSet<StudyCourse> StudyCourses { get; set; }
         public DbSet<StudyCoursePlan> StudyCoursePlans { get; set; }
         public DbSet<StudyCohort> StudyCohorts { get; set; }
+        public DbSet<StudyCohortPreparationMaterial> StudyCohortPreparationMaterials { get; set; }
         public DbSet<ClassQuiz> ClassQuizzes { get; set; }
         public DbSet<ClassQuizAssignment> ClassQuizAssignments { get; set; }
         public DbSet<CohortEnrollmentEntitlement> CohortEnrollmentEntitlements { get; set; }
@@ -260,6 +261,7 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new MentorCalendarConnectionConfig());
             modelBuilder.ApplyConfiguration(new AiRuntimeConfigurationConfig());
             modelBuilder.ApplyConfiguration(new StudyCohortConfig());
+            modelBuilder.ApplyConfiguration(new StudyCohortPreparationMaterialConfig());
             modelBuilder.ApplyConfiguration(new CohortEnrollmentEntitlementConfig());
             modelBuilder.ApplyConfiguration(new StudyCohortSessionConfig());
             modelBuilder.ApplyConfiguration(new JlptExamScheduleConfig());

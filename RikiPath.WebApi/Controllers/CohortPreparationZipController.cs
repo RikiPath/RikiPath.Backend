@@ -19,16 +19,28 @@ public sealed class CohortPreparationZipController(ICohortPreparationZipService 
         return StatusCode(result.StatusCode, result);
     }
 
+    [HttpGet("download")]
+    public async Task<IActionResult> Download(int cohortId, CancellationToken ct)
+    {
+        var result = await service.OpenDownloadAsync(cohortId, ct);
+        if (!result.IsSuccess)
+            return StatusCode(result.StatusCode, ApiResponse<object>.Fail(result.ErrorMessage ?? "Không thể tải tài liệu.", (System.Net.HttpStatusCode)result.StatusCode));
+        Response.Headers.CacheControl = "no-store, private";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return File(result.Result.Content, result.Result.ContentType, result.Result.FileName);
+    }
+
     [HttpPut]
     [Authorize(Roles = "Admin")]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(27 * 1024 * 1024)]
+    [RequestSizeLimit(110L * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 110L * 1024 * 1024)]
     [ProducesResponseType(typeof(ApiResponse<CohortPreparationZipResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Upload(int cohortId, IFormFile? file, CancellationToken ct)
     {
         if (file is null || !Path.GetExtension(file.FileName).Equals(".zip", StringComparison.OrdinalIgnoreCase)
-            || file.Length is <= 0 or > RikiPath.Application.Services.CohortPreparationZipService.MaxZipBytes)
-            return BadRequest(ApiResponse<object>.Fail("Chọn tệp ZIP hợp lệ, dung lượng tối đa 25 MB."));
+            || file.Length is <= 0 or > RikiPath.Application.Services.CohortPreparationZipService.MaxCohortZipBytes)
+            return BadRequest(ApiResponse<object>.Fail("Chọn tệp ZIP hợp lệ, dung lượng tối đa 100 MB."));
         await using var input = file.OpenReadStream();
         await using var buffer = new MemoryStream();
         await input.CopyToAsync(buffer, ct);
