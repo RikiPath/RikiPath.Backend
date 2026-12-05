@@ -13,9 +13,14 @@ public static class ZipExcelWorkbookNormalizer
     {
         var names = workbook.Worksheets.Select(sheet => ExcelSheetReader.Normalize(sheet.Name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (names.Contains("placementtest") || names.Contains("mocktestsection") ||
-            names.Contains("placementsection") || names.Contains("practicepassage") ||
-            names.Contains("practicequestion")) return true;
+        if (names.Contains("mocktestsection") || names.Contains("placementsection") ||
+            names.Contains("practicepassage") || names.Contains("practicequestion")) return true;
+        // A prepared ZIP already contains Placement Test rows with QuestionText and
+        // no PlacementSection sheet. Re-normalizing it would lose the sections.
+        if (names.Contains("placementtest") && workbook.Worksheets.Any(sheet =>
+            ExcelSheetReader.Normalize(sheet.Name) == "placementtest" &&
+            !sheet.FirstRowUsed()?.CellsUsed().Any(cell =>
+                ExcelSheetReader.Normalize(cell.GetString()) == "questiontext") == true)) return true;
         if (names.Contains("mocktest") && workbook.Worksheets.Any(sheet =>
             ExcelSheetReader.Normalize(sheet.Name) == "mocktest" &&
             !sheet.FirstRowUsed()?.CellsUsed().Any(cell =>
@@ -290,6 +295,9 @@ public static class ZipExcelWorkbookNormalizer
                 if (passage is null)
                     throw new InvalidDataException($"Không tìm thấy PassageCode '{passageCode}' của phần '{sectionCode}'.");
                 fields["passage"] = Get(passage, "passagetext") ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(Get(question, "audiourl")) &&
+                    Get(passage, "audiourl") is { } passageAudio)
+                    fields["audiourl"] = passageAudio;
             }
             add(target, fields);
             var detail = new Dictionary<string, string>(fields, StringComparer.OrdinalIgnoreCase);
