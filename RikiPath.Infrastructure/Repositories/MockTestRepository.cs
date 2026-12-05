@@ -77,7 +77,9 @@ namespace RikiPath.Infrastructure.Repositories
                 .AsNoTracking()
                 .Include(test => test.CertificateLevel)
                 .Where(test => test.CertificateLevelId == certificateLevelId
-                    && !test.IsDeleted)
+                    && !test.IsDeleted
+                    && !test.IsArchivedVersion
+                    && test.ExamKind == ExamKind.Placement)
                 .OrderByDescending(test => test.CreatedDate)
                 .ThenBy(test => test.Id)
                 .ToListAsync(cancellationToken);
@@ -88,7 +90,9 @@ namespace RikiPath.Infrastructure.Repositories
             => await _context.MockTests
                 .AsNoTracking()
                 .Where(t => !t.IsDeleted
-                    && t.CertificateLevelId == certificateLevelId)
+                    && !t.IsArchivedVersion
+                    && t.CertificateLevelId == certificateLevelId
+                    && t.ExamKind == ExamKind.Placement)
                 .Include(t => t.CertificateLevel)
                 .Include(t => t.Sections.Where(s => !s.IsDeleted))
                     .ThenInclude(s => s.LanguageSkill)

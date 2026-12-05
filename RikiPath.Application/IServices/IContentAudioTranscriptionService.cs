@@ -10,7 +10,8 @@ public interface IContentAudioTranscriptionService
         Stream audio, string fileName, int authorId, CancellationToken ct);
     Task<ContentAudioTranscriptionResponse?> QueueAsync(string audioUrl, int? authorId, CancellationToken ct);
     Task QueuePayloadAsync(JsonElement payload, int authorId, CancellationToken ct);
-    Task QueuePayloadsAsync(IReadOnlyList<string> payloadJsons, int authorId, CancellationToken ct);
+    Task QueuePayloadsAsync(IReadOnlyList<string> payloadJsons, int authorId, CancellationToken ct,
+        bool skipProvidedTranscripts = false);
     Task<ContentAudioTranscriptionResponse?> GetAsync(string audioUrl, CancellationToken ct);
     Task<IReadOnlyList<ContentAudioTranscriptionResponse>> ListMineAsync(int authorId, CancellationToken ct);
     Task<ApiResponse<ContentAudioTranscriptionResponse>> RetryAsync(string audioUrl, CancellationToken ct);

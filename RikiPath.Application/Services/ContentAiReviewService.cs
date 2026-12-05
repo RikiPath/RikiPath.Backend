@@ -103,7 +103,9 @@ namespace RikiPath.Application.Services
                                 interaction = JsonSerializer.Deserialize<JsonElement>(metadata);
                         }
                         catch (JsonException) { continue; }
-                        var transcript = JlptMockQuestionFormats.ReadString(interaction, "transcript");
+                        var transcript = unit.Fields.GetValueOrDefault("AudioTranscript");
+                        if (string.IsNullOrWhiteSpace(transcript))
+                            transcript = JlptMockQuestionFormats.ReadString(interaction, "transcript");
                         if (string.IsNullOrWhiteSpace(transcript))
                         {
                             var audio = await audioTranscriptions.GetForGradingAsync(audioUrl, interaction, cancellationToken);
@@ -377,6 +379,7 @@ namespace RikiPath.Application.Services
                         ["InteractionDataJson"] = q.InteractionDataJson,
                         ["AnswerKeyJson"] = q.AnswerKeyJson,
                         ["AudioUrl"] = q.AudioUrl,
+                        ["AudioTranscript"] = q.AudioTranscript,
                         ["ImageUrl"] = q.ImageUrl,
                         ["Explanation"] = q.Explanation,
                     };

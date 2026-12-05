@@ -37,7 +37,8 @@ public sealed class ZipExcelImportService(
     private readonly IDataProtector protector = dataProtection.CreateProtector("RikiPath.ZipExcelImport.Transcripts.v1");
 
     private sealed record ArchiveMedia(string Path, string Name, string Kind, string ContentType, byte[] Bytes);
-    private sealed record StoredMedia(string Path, string Url, string Kind, string StoredName, string? Status);
+    private sealed record StoredMedia(string Path, string Url, string Kind, string StoredName, string? Status,
+        string? ProvidedTranscript);
     private sealed record TranscriptTicket(int UserId, DateTime ExpiresAtUtc, string WorkbookSha256,
         List<StoredMedia> Media);
     private sealed record MediaCell(IXLWorksheet Sheet, int Row, int Column, ArchiveMedia Asset);
@@ -126,7 +127,11 @@ public sealed class ZipExcelImportService(
                 await using var content = new MemoryStream(asset.Bytes, writable: false);
                 var upload = await files.UploadAsync(content, asset.Name, asset.ContentType,
                     asset.Kind == "audio" ? "jlpt-listening" : "jlpt-images", ct);
-                stored.Add(new StoredMedia(asset.Path, upload.Url, asset.Kind, upload.StoredFileName, null));
+                var needsTranscript = asset.Kind == "audio" && cells.Any(cell =>
+                    cell.Asset.Path == asset.Path && NeedsTranscript(cell.Sheet.Name));
+                stored.Add(new StoredMedia(asset.Path, upload.Url, asset.Kind, upload.StoredFileName,
+                    asset.Kind == "audio" && !needsTranscript ? "NotRequired" : null,
+                    asset.Kind == "audio" ? FindProvidedTranscript(asset, cells) : null));
             }
             var byPath = stored.ToDictionary(item => item.Path, StringComparer.OrdinalIgnoreCase);
             foreach (var cell in cells)
@@ -135,6 +140,12 @@ public sealed class ZipExcelImportService(
             }
             foreach (var item in stored.Where(item => item.Kind == "audio").ToArray())
             {
+                if (item.Status == "NotRequired") continue;
+                if (!string.IsNullOrWhiteSpace(item.ProvidedTranscript))
+                {
+                    stored[stored.FindIndex(candidate => candidate.Path == item.Path)] = item with { Status = "Completed" };
+                    continue;
+                }
                 var transcription = await transcriptions.QueueAsync(item.Url, userId, ct)
                     ?? throw new InvalidOperationException("Không thể xếp hàng nhận dạng MP3 trong ZIP.");
                 stored[stored.FindIndex(candidate => candidate.Path == item.Path)] = item with { Status = transcription.Status };
@@ -159,7 +170,7 @@ public sealed class ZipExcelImportService(
                 Convert.ToBase64String(resultBytes),
                 protector.Protect(JsonSerializer.Serialize(ticket)),
                 stored.Select(item => new ZipExcelMediaResult(item.Path, item.Url, item.Kind,
-                    item.Status, null, null)).ToList(), sourceWorkbooks);
+                    item.Status, item.ProvidedTranscript, null)).ToList(), sourceWorkbooks);
         }
         catch
         {
@@ -207,11 +218,24 @@ public sealed class ZipExcelImportService(
                 results.Add(new ZipExcelMediaResult(item.Path, item.Url, item.Kind, null, null, null));
                 continue;
             }
+            if (item.Status == "NotRequired")
+            {
+                results.Add(new ZipExcelMediaResult(item.Path, item.Url, item.Kind,
+                    "NotRequired", item.ProvidedTranscript, null));
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(item.ProvidedTranscript))
+            {
+                results.Add(new ZipExcelMediaResult(item.Path, item.Url, item.Kind,
+                    "Completed", item.ProvidedTranscript, null));
+                continue;
+            }
             var state = await transcriptions.GetAsync(item.Url, ct);
             results.Add(new ZipExcelMediaResult(item.Path, item.Url, item.Kind,
                 state?.Status ?? "Pending", state?.Transcript, state?.ErrorMessage));
         }
-        if (results.Any(item => item.Kind == "audio" && (item.TranscriptStatus != "Completed" ||
+        if (results.Any(item => item.Kind == "audio" && item.TranscriptStatus != "NotRequired" &&
+            (item.TranscriptStatus != "Completed" ||
             string.IsNullOrWhiteSpace(item.Transcript))))
             return new ZipExcelTranscriptResult(false, null, results);
         if (bytes is null)
@@ -226,10 +250,12 @@ public sealed class ZipExcelImportService(
         }
         using (workbook)
         {
-        var transcripts = results.Where(item => item.Kind == "audio")
+        var transcripts = results.Where(item => item.Kind == "audio" &&
+            item.TranscriptStatus == "Completed" && !string.IsNullOrWhiteSpace(item.Transcript))
             .ToDictionary(item => item.Url, item => item.Transcript!, StringComparer.Ordinal);
         foreach (var sheet in workbook.Worksheets)
         {
+            if (!NeedsTranscript(sheet.Name)) continue;
             var header = sheet.FirstRowUsed();
             var last = sheet.LastRowUsed();
             if (header is null || last is null) continue;
@@ -308,6 +334,38 @@ public sealed class ZipExcelImportService(
             }
         }
         return cells;
+    }
+
+    private static string? FindProvidedTranscript(ArchiveMedia asset, IReadOnlyList<MediaCell> cells)
+    {
+        string? first = null;
+        var found = false;
+        foreach (var cell in cells.Where(cell => cell.Asset.Path == asset.Path))
+        {
+            found = true;
+            var header = cell.Sheet.FirstRowUsed()!;
+            var columns = ReadColumns(header);
+            var audioName = ExcelSheetReader.Normalize(header.Cell(cell.Column).GetString());
+            var prefix = audioName.EndsWith("audiourl", StringComparison.Ordinal)
+                ? audioName[..^"audiourl".Length] : string.Empty;
+            var transcriptColumn = prefix.Length == 0 && columns.TryGetValue("audiotext", out var audioText) ? audioText
+                : columns.TryGetValue(prefix + "audiotranscript", out var audioTranscript) ? audioTranscript
+                : columns.TryGetValue(prefix + "transcript", out var transcript) ? transcript
+                : 0;
+            if (transcriptColumn == 0) return null;
+            var provided = cell.Sheet.Cell(cell.Row, transcriptColumn).GetString().Trim();
+            if (provided.Length == 0) return null;
+            first ??= provided;
+        }
+        return found ? first : null;
+    }
+
+    private static bool NeedsTranscript(string sheetName)
+    {
+        var name = ExcelSheetReader.Normalize(sheetName);
+        return name is "mocktest" or "mocktestsection" or "mockpassage" or "mockquestion"
+            or "placementtest" or "placementsection" or "placementpassage" or "placementquestion"
+            or "practiceexercise" or "practicepassage" or "practicequestion";
     }
 
     private static Dictionary<string, int> ReadColumns(IXLRow header)

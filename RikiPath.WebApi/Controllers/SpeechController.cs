@@ -7,6 +7,7 @@ using RikiPath.Application.IServices;
 using RikiPath.Application.IClients;
 using RikiPath.Application.Requests.Practice;
 using RikiPath.Domain.Enums;
+using RikiPath.WebApi.Infrastructure;
 
 namespace RikiPath.WebApi.Controllers;
 
@@ -50,6 +51,21 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
         catch (HttpRequestException) { return StatusCode(502, new { message = "Không thể kết nối dịch vụ nhận dạng audio." }); }
     }
 
+    /// <summary>Returns the noise-reduced WAV used for speaking replay before grading.</summary>
+    [HttpPost("clean")]
+    [Authorize(Roles = "Learner,Mentor")]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("speech-session")]
+    [RequestSizeLimit(2 * 1024 * 1024)]
+    public async Task<IActionResult> Clean(IFormFile? audioFile, CancellationToken cancellationToken)
+    {
+        if (audioFile is null)
+            return BadRequest(new { message = "Vui lòng gửi bản ghi âm." });
+        var cleaned = await SpeakingAudioNoiseReducer.CleanWavAsync(audioFile, cancellationToken);
+        if (cleaned is null)
+            return BadRequest(new { message = "Bản ghi phải là WAV PCM mono 16 kHz, tối đa 30 giây." });
+        return File(cleaned, "audio/wav");
+    }
+
     [HttpPost("grade")]
     [Authorize(Roles = "Learner,Mentor")]
     [RequestSizeLimit(27 * 1024 * 1024)]
@@ -63,17 +79,20 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
 
         try
         {
+            // Use the same cleaned signal for Azure, AI feedback and the stored replay.
+            var cleaned = await SpeakingAudioNoiseReducer.CleanWavAsync(audioFile, cancellationToken);
+            var recordingFile = cleaned is null ? audioFile : new BufferedSpeakingAudioFile(cleaned);
             var result = await subscriptions.UseAiAsync("speaking", async () =>
             {
                 PronunciationAssessmentResult? assessment = null;
                 SpeakingAudioFeedback? audioFeedback = null;
                 if (!string.IsNullOrWhiteSpace(referenceText))
                 {
-                    await using var recording = audioFile.OpenReadStream();
+                    await using var recording = recordingFile.OpenReadStream();
                     assessment = await azurePronunciation.AssessAsync(recording, referenceText, cancellationToken);
                     try
                     {
-                        await using var recordingForAi = audioFile.OpenReadStream();
+                        await using var recordingForAi = recordingFile.OpenReadStream();
                         audioFeedback = await audioFeedbackClient.AnalyzeAsync(claims.GetUserClaim().Id,
                             recordingForAi, referenceText, assessment.Transcript, assessment, cancellationToken);
                     }
@@ -83,9 +102,9 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
                     }
                 }
                 var audio = assessment is null
-                    ? await speechService.ConvertAndSaveAudioAsync(audioFile, cancellationToken)
+                    ? await speechService.ConvertAndSaveAudioAsync(recordingFile, cancellationToken)
                     : new RikiPath.Application.Responses.SpeechToText.RecordedSpeechResult(
-                        assessment.Transcript, await speechService.SaveAudioAsync(audioFile, cancellationToken));
+                        assessment.Transcript, await speechService.SaveAudioAsync(recordingFile, cancellationToken));
                 return await practice.SubmitAsync(new SubmitPracticeRequest
                 {
                     Type = SubmissionType.Speaking,
