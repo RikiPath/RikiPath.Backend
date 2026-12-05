@@ -127,8 +127,6 @@ public sealed class StudyCoursesController(
 
             if (jsonRequest is null)
                 return BadRequest(ApiResponse<object>.Fail("Dữ liệu tạo lớp học không hợp lệ."));
-            if (jsonRequest.PreparationDraftTokens is not { Count: > 0 })
-                return BadRequest(ApiResponse<object>.Fail("Vui lòng tải lên ít nhất 1 tệp tài liệu chuẩn bị hợp lệ."));
 
             return Result(await service.CreateAdminCohortAsync(jsonRequest, ct));
         }
@@ -139,7 +137,7 @@ public sealed class StudyCoursesController(
 
         if (preparationZip is null
             || !Path.GetExtension(preparationZip.FileName).Equals(".zip", StringComparison.OrdinalIgnoreCase)
-            || preparationZip.Length is <= 0 or > CohortPreparationZipService.MaxZipBytes)
+            || preparationZip.Length is <= 0 or > CohortPreparationZipService.MaxCohortZipBytes)
         {
             return BadRequest(ApiResponse<object>.Fail("Vui lòng tải lên tệp tài liệu chuẩn bị hợp lệ (tối đa 100 MB)."));
         }
