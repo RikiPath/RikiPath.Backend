@@ -16,6 +16,9 @@ public sealed class MentorSlotPolicy
     public const string BusinessTimeZoneId = "Asia/Ho_Chi_Minh";
     public const int AppointmentDurationMinutes = 90;
     public const int MinimumRestMinutes = 15;
+    public static readonly IReadOnlyList<int> AllowedClassSessionMinutes = [90, 120];
+
+    public static bool IsAllowedClassSessionMinutes(int minutes) => minutes is 90 or 120;
     public const int DefaultSingleSlotHorizonDays = 180;
     public const int MinimumBookingLeadHours = 2;
 

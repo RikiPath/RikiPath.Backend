@@ -24,27 +24,33 @@ public sealed class MentorAvailabilityController(IMentorAvailabilityReviewServic
 
     [HttpPost]
     [EnableRateLimiting("mentor-availability-submit")]
-    public async Task<IActionResult> Create(
+    public IActionResult Create(
         [FromBody] CreateMentorAvailabilityRequest request,
         CancellationToken cancellationToken)
-        => ToActionResult(await service.CreateAvailabilityAsync(request, cancellationToken));
+        => Closed();
 
     [HttpPost("batch")]
     [EnableRateLimiting("mentor-availability-submit")]
-    public async Task<IActionResult> CreateBatch(
+    public IActionResult CreateBatch(
         [FromBody] CreateMentorAvailabilityBatchRequest request,
         CancellationToken cancellationToken)
-        => ToActionResult(await service.CreateAvailabilityBatchAsync(request, cancellationToken));
+        => Closed();
 
     [HttpDelete("{id:int}")]
-    public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
-        => ToActionResult(await service.DeleteAvailabilityAsync(id, cancellationToken));
+    public IActionResult Delete(int id, CancellationToken cancellationToken)
+        => Closed();
 
     [HttpPost("request-cancel")]
-    public async Task<IActionResult> RequestCancel(
+    public IActionResult RequestCancel(
         [FromBody] CancelAvailabilitiesRequest request,
         CancellationToken cancellationToken)
-        => ToActionResult(await service.RequestCancelAvailabilitiesAsync(request, cancellationToken));
+        => Closed();
+
+    private IActionResult Closed()
+        => Conflict(ApiResponse<object>.Fail(
+            "RikiPath hiện vận hành theo mô hình trung tâm phân công lớp học. Giáo viên không còn tự đăng ký khung giờ rảnh.",
+            System.Net.HttpStatusCode.Conflict,
+            "MENTOR_SELF_SCHEDULING_CLOSED"));
 
     private IActionResult ToActionResult<T>(ApiResponse<T> response)
         => StatusCode((int)response.StatusCode, response);

@@ -89,8 +89,10 @@ public sealed partial class StudyCourseService
         {
             query = query.Include(x => x.Enrollments).ThenInclude(e => e.Learner);
         }
-        query = query.Where(x => Actor.Role == Role.Admin || (Actor.Role == Role.Mentor && x.MentorId == Actor.Id)
-            || (Actor.Role != Role.Mentor && x.Status == "Published" && x.StartsAt > now));
+        query = query.Where(x =>
+            (Actor.Role == Role.Admin && x.Status != "Draft")
+            || (Actor.Role == Role.Mentor && x.MentorId == Actor.Id && x.Status != "Draft")
+            || (Actor.Role != Role.Admin && Actor.Role != Role.Mentor && x.Status == "Published" && x.StartsAt > now));
         if (mentorFilter.HasValue) query = query.Where(x => x.MentorId == mentorFilter.Value);
         var rows = await query.OrderBy(x => x.StartsAt).ToListAsync(ct);
         var busyMentorIds = await uow.StudyCohorts.Query().AsNoTracking()
@@ -113,7 +115,7 @@ public sealed partial class StudyCourseService
                     .Where(s => s.Availability is not null && s.Availability.IsApproved && !s.Availability.IsDeleted && s.Availability.RejectedAt == null)
                     .Select(s => s.Availability.StartTime)
                     .ToList();
-                return approvedStarts.Count == 0 || approvedStarts.Min() > now;
+                return approvedStarts.Count > 0 && approvedStarts.Min() > now;
             }).ToList();
         }
         var proposalIds = rows.Where(x => x.SourceProposalId.HasValue)
@@ -458,8 +460,13 @@ public sealed partial class StudyCourseService
         var isAuthorized = Actor.Role switch
         {
             Role.Admin => true,
-            Role.Mentor => cohort.MentorId == Actor.Id
-                || cohort.Status is "Published" or "Completed",
+            Role.Mentor => (cohort.Status != "Draft" && cohort.MentorId == Actor.Id)
+                || cohort.Status is "Published" or "Completed"
+                || await uow.StudyCohortMentorInvitations.Query().AsNoTracking().AnyAsync(
+                    i => i.CohortId == cohortId && i.MentorId == Actor.Id
+                        && (i.Status == StudyCohortMentorInvitation.Pending
+                            || i.Status == StudyCohortMentorInvitation.Accepted),
+                    ct),
             Role.Learner => cohort.Status is "Published" or "Completed"
                 || await uow.StudyCourses.Query().AsNoTracking()
                     .AnyAsync(c => c.CohortId == cohortId && c.LearnerId == Actor.Id && c.Status != "Cancelled", ct),

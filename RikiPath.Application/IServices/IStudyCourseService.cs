@@ -18,7 +18,8 @@ public interface IStudyCourseService
     // Tìm lớp nhóm theo Mentor, cấp độ, cường độ, thứ và khung giờ (giờ Việt Nam).
     Task<ApiResponse<object>> CohortsAsync(CohortDiscoveryFilter? filter, CancellationToken ct);
     Task<ApiResponse<object>> SaveCohortAsync(int? id, SaveStudyCohort request, CancellationToken ct);
-    Task<ApiResponse<object>> CreateAdminCohortAsync(CreateAdminCohortRequest request, CancellationToken ct);
+    Task<ApiResponse<object>> CreateAdminCohortAsync(CreateAdminCohortRequest request, CancellationToken ct,
+        Func<int, CancellationToken, Task<string?>>? uploadPreparationZipBeforeCommit = null);
     Task<ApiResponse<object>> AdminCohortMentorCandidatesAsync(AdminCohortMentorCandidatesRequest request, CancellationToken ct);
     Task<ApiResponse<object>> CohortMentorInvitationsAsync(int? cohortId, CancellationToken ct);
     Task<ApiResponse<object>> InviteCohortMentorAsync(int cohortId, InviteCohortMentorRequest request, CancellationToken ct);
