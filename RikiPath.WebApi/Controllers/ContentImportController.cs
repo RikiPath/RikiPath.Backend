@@ -20,7 +20,8 @@ namespace RikiPath.Api.Controllers
         IContentAudioTranscriptionService? transcriptions = null,
         ILogger<ContentImportController>? logger = null,
         IAwsAudioFileStorageService? awsAudio = null,
-        ZipExcelImportService? zipExcel = null) : ControllerBase
+        ZipExcelImportService? zipExcel = null,
+        ZipExcelReviewService? zipReview = null) : ControllerBase
     {
         private const string ExcelContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         private static readonly JsonSerializerOptions WorkbookJson = new(JsonSerializerDefaults.Web);
@@ -68,6 +69,25 @@ namespace RikiPath.Api.Controllers
                 return Ok(ApiResponse<ZipExcelTranscriptResult>.Success(result));
             }
             catch (InvalidDataException ex) { return BadRequest(ApiResponse<object>.Fail(ex.Message)); }
+        }
+
+        [HttpPost("zip-excel/check")]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(45L * 1024 * 1024)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 45L * 1024 * 1024)]
+        public async Task<IActionResult> CheckZipExcel(IFormFile? file, CancellationToken ct)
+        {
+            if (zipReview is null)
+                return StatusCode(503, ApiResponse<object>.Fail("Dịch vụ kiểm tra ZIP chưa sẵn sàng."));
+            var authorId = GetCurrentUserId();
+            if (authorId is null)
+                return Unauthorized(ApiResponse<object>.Fail("Không xác định được tài khoản nhập nội dung."));
+            if (file is null || file.Length == 0 || file.Length > 40L * 1024 * 1024 ||
+                !Path.GetExtension(file.FileName).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(ApiResponse<object>.Fail("Excel trong ZIP không hợp lệ hoặc vượt quá 40 MB."));
+            await using var stream = file.OpenReadStream();
+            var result = await zipReview.CheckAsync(stream, file.FileName, authorId.Value, ct);
+            return StatusCode(result.StatusCode, result);
         }
 
         [HttpPost("listening-audio")]

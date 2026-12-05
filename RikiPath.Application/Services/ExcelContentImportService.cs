@@ -214,6 +214,7 @@ namespace RikiPath.Application.Services
                 ? "Import Excel.xlsx" : Path.GetFileName(request.SourceFileName.Trim());
             if (sourceFileName.Length > 260)
                 return ApiResponse<ImportConfirmResponse>.Fail("Tên file Excel quá dài.");
+            var isZipImport = sourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
 
             var existingBatch = await unitOfWork.ContentApprovalRequests.Query()
                 .Where(item => !item.IsDeleted && item.BatchId == batchId)
@@ -259,6 +260,16 @@ namespace RikiPath.Application.Services
                 .Select(item => (item.EntityType, item.TargetEntityId!.Value)).ToHashSet();
             seenTargets.UnionWith(savedBatchRows.Where(item => item.TargetEntityId.HasValue)
                 .Select(item => (item.EntityType, item.TargetEntityId!.Value)));
+            var zipRowKeys = request.Rows.Select(row => row.RowKey).Distinct().ToArray();
+            var pendingZipRows = isZipImport
+                ? await unitOfWork.ContentApprovalRequests.Query().AsNoTracking()
+                    .Where(item => !item.IsDeleted && item.Status == ContentApprovalStatus.PendingReview &&
+                        item.BatchId != batchId && types.Contains(item.EntityType) &&
+                        zipRowKeys.Contains(item.RowKey))
+                    .Select(item => new { item.EntityType, item.RowKey, item.PayloadJson }).ToListAsync(cancellationToken)
+                : null;
+            var pendingZipKeys = pendingZipRows?.Select(item => (item.EntityType,
+                Key: ContentBankKey.From(item.EntityType, item.RowKey, item.PayloadJson))).ToHashSet();
 
             foreach (var row in request.Rows)
             {
@@ -267,6 +278,16 @@ namespace RikiPath.Application.Services
                 if (string.IsNullOrWhiteSpace(row.PayloadJson) || string.IsNullOrWhiteSpace(row.RowKey)) continue;
                 if (row.RowKey.Length > 500 || !Enum.IsDefined(row.EntityType))
                     return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: thông tin học liệu không hợp lệ.");
+                if (isZipImport)
+                {
+                    if (row.Action != ImportRowAction.New)
+                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: ZIP chỉ gửi nội dung mới.");
+                    var naturalKey = ContentBankKey.From(row.EntityType, row.RowKey, row.PayloadJson);
+                    if (pendingZipKeys?.Contains((row.EntityType, naturalKey)) == true)
+                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: nội dung đã gửi Admin và đang chờ duyệt. Hãy kiểm tra ZIP lại.");
+                    if (await manualContent.HasPublishedTargetAsync(row.EntityType, row.PayloadJson, cancellationToken))
+                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: nội dung đã có trong cơ sở dữ liệu. Hãy kiểm tra ZIP lại.");
+                }
                 var info = ManualContentService.ReadListInfo(row.PayloadJson);
                 var levelId = info?.CertificateLevelId ?? 0;
                 var allowsNoLevel = row.EntityType == ImportEntityType.Lesson ||
@@ -348,7 +369,10 @@ namespace RikiPath.Application.Services
             await unitOfWork.ContentBankItems.AddRangeAsync(newBankItems, cancellationToken);
             if (audioTranscriptions is not null)
                 await audioTranscriptions.QueuePayloadsAsync(
-                    drafts.Select(draft => draft.PayloadJson).ToArray(), actorUserId, cancellationToken);
+                    drafts.Where(draft => !isZipImport || draft.EntityType is
+                            ImportEntityType.MockTest or ImportEntityType.PracticeExercise)
+                        .Select(draft => draft.PayloadJson).ToArray(), actorUserId, cancellationToken,
+                    skipProvidedTranscripts: isZipImport);
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
             return ApiResponse<ImportConfirmResponse>.Success(new ImportConfirmResponse
