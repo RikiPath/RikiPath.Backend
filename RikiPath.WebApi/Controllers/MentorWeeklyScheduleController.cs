@@ -10,8 +10,13 @@ public sealed class MentorWeeklyScheduleController(IMentorScheduleService servic
     [HttpGet("weekly"), Authorize(Roles = "Mentor,Admin")]
     public async Task<IActionResult> Get(DateOnly weekStart, CancellationToken ct) => Result(await service.GetWeekAsync(weekStart, ct));
     [HttpPost("slots/{id:int}/change"), Authorize(Roles = "Mentor")]
-    public async Task<IActionResult> Change(int id, ChangeMentorSlotRequest request, CancellationToken ct) => Result(await service.RequestChangeAsync(id, request.Reason, ct));
+    public IActionResult Change(int id, ChangeMentorSlotRequest request, CancellationToken ct) => Closed();
     [HttpPost("slots/{id:int}/resolve"), Authorize(Roles = "Admin")]
-    public async Task<IActionResult> Resolve(int id, ResolveMentorSlotRequest request, CancellationToken ct) => Result(await service.ResolveChangeAsync(id, request, ct));
+    public IActionResult Resolve(int id, ResolveMentorSlotRequest request, CancellationToken ct) => Closed();
+    private IActionResult Closed()
+        => Conflict(ApiResponse<object>.Fail(
+            "RikiPath hiện vận hành theo mô hình trung tâm phân công lớp học. Sử dụng yêu cầu dời lịch lớp học để điều chỉnh buổi dạy.",
+            System.Net.HttpStatusCode.Conflict,
+            "MENTOR_SELF_SCHEDULING_CLOSED"));
     private IActionResult Result<T>(ApiResponse<T> response) => StatusCode(response.StatusCode, response);
 }

@@ -5,4 +5,5 @@ public sealed record CohortPreparationZipResponse(
     string FileName,
     string DownloadUrl,
     DateTime ExpiresAtUtc,
-    string? StorageUrl = null);
+    string? StorageUrl = null,
+    long? SizeBytes = null);

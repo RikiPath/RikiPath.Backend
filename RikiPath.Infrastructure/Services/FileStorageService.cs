@@ -50,4 +50,31 @@ public sealed class FileStorageService(
     // Compensation for unreferenced uploads; audio recordings are cleaned through their own lifecycle.
     public Task DeletePrivateVerificationAsync(string reference, CancellationToken ct) =>
         audio.TryGetObjectKey(reference, out _) ? audio.DeleteAsync(reference, ct) : supabase.DeletePrivateVerificationAsync(reference, ct);
+
+    public Task<string> UploadCohortPreparationZipAsync(int cohortId, Stream contentStream, CancellationToken ct)
+        => supabase.UploadCohortPreparationZipAsync(cohortId, contentStream, ct);
+
+    public Task<CohortPreparationZipStoredInfo?> GetCohortPreparationZipInfoAsync(int cohortId, CancellationToken ct)
+        => supabase.GetCohortPreparationZipInfoAsync(cohortId, ct);
+
+    public Task<string> SignCohortPreparationZipAsync(int cohortId, CancellationToken ct)
+        => supabase.SignCohortPreparationZipAsync(cohortId, ct);
+
+    public Task<PrivateVerificationReadResult?> OpenCohortPreparationZipAsync(int cohortId, CancellationToken ct)
+        => supabase.OpenCohortPreparationZipAsync(cohortId, ct);
+
+    public Task<string> UploadPrivateObjectAsync(string objectPath, Stream contentStream, string contentType, CancellationToken ct)
+        => supabase.UploadPrivateObjectAsync(objectPath, contentStream, contentType, ct);
+
+    public Task<string> SignPrivateObjectAsync(string objectPath, CancellationToken ct)
+        => supabase.SignPrivateObjectAsync(objectPath, ct);
+
+    public Task<long?> GetPrivateObjectSizeAsync(string objectPath, CancellationToken ct)
+        => supabase.GetPrivateObjectSizeAsync(objectPath, ct);
+
+    public Task<PrivateVerificationReadResult?> OpenPrivateObjectAsync(string objectPath, CancellationToken ct)
+        => supabase.OpenPrivateObjectAsync(objectPath, ct);
+
+    public Task DeletePrivateObjectAsync(string objectPath, CancellationToken ct)
+        => supabase.DeletePrivateObjectAsync(objectPath, ct);
 }

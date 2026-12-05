@@ -53,8 +53,8 @@ public sealed partial class StudyCourseService
     {
         Admin();
         var mentors = await uow.UserAccounts.Query().Where(x => x.Role == Role.Mentor && !x.IsDeleted)
-            .Select(x => new { x.Id, x.FirstName, x.LastName }).ToListAsync(ct);
-        return mentors.Select(m => new { m.Id, Name = $"{m.FirstName} {m.LastName}".Trim() }).ToList();
+            .Select(x => new { x.Id, x.FirstName, x.LastName, x.AvatarUrl }).ToListAsync(ct);
+        return mentors.Select(m => new { m.Id, Name = $"{m.FirstName} {m.LastName}".Trim(), m.AvatarUrl }).ToList();
     });
 
     public Task<ApiResponse<object>> AdminCatalogAsync(CancellationToken ct) => Run(async () =>
