@@ -11,17 +11,26 @@ namespace RikiPath.Application.Services;
 
 public sealed partial class StudyCourseService
 {
-    private static object InvitationView(StudyCohortMentorInvitation x) => new
+    private static DateTime AsUtc(DateTime value)
+        => value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
+    private static DateTime? AsUtc(DateTime? value)
+        => value.HasValue ? AsUtc(value.Value) : null;
+
+    private static object InvitationView(StudyCohortMentorInvitation x, bool includeTuition = false) => new
     {
         x.Id, x.CohortId, CohortName = x.Cohort.Name, CohortStatus = x.Cohort.Status,
         x.Cohort.Level, x.Cohort.Capacity, x.Cohort.CourseDurationWeeks, CohortRevision = x.Cohort.Revision,
+        Price = includeTuition ? x.Cohort.TotalTuitionSnapshot : null,
         x.MentorId, MentorName = $"{x.Mentor.FirstName} {x.Mentor.LastName}".Trim(),
+        MentorAvatarUrl = x.Mentor.AvatarUrl,
         x.AssignedByAdminId, x.Status, x.DeclineReason, x.ChangeReason, x.AssignmentReason,
-        x.FromSessionNumber, x.CohortRevisionAtInvite, x.CreatedAtUtc, x.RespondedAtUtc, x.Revision,
+        x.FromSessionNumber, x.CohortRevisionAtInvite,
+        CreatedAtUtc = AsUtc(x.CreatedAtUtc), RespondedAtUtc = AsUtc(x.RespondedAtUtc), x.Revision,
         Sessions = x.Cohort.Sessions.Where(s => !x.FromSessionNumber.HasValue || s.Number >= x.FromSessionNumber.Value)
             .OrderBy(s => s.Number).Select(s => new
         {
-            s.Number, StartsAtUtc = s.Availability.StartTime, EndsAtUtc = s.Availability.EndTime
+            s.Number, StartsAtUtc = AsUtc(s.Availability.StartTime), EndsAtUtc = AsUtc(s.Availability.EndTime)
         }).ToList()
     };
 
@@ -47,7 +56,8 @@ public sealed partial class StudyCourseService
 
     private async Task<(string Level, List<AdminCohortSessionTime> Sessions, MentorGroupPolicy Policy)>
         ValidateAdminCohortScheduleAsync(string? requestedLevel, int capacity, decimal price, int durationWeeks,
-            IReadOnlyList<AdminCohortSessionTime>? sessions, CancellationToken ct)
+            IReadOnlyList<AdminCohortSessionTime>? sessions, CancellationToken ct,
+            bool enforcePolicySessionDuration = true)
     {
         Rule(sessions is { Count: > 0 and <= 500 }, "COHORT_SESSIONS_REQUIRED",
             "Nhập từ 1 đến 500 buổi học.");
@@ -61,15 +71,31 @@ public sealed partial class StudyCourseService
             Rule(price > 0 && price == decimal.Truncate(price) && price <= int.MaxValue,
                 "COHORT_PRICE_INVALID", "Học phí lớp phải là số VND dương trong giới hạn thanh toán.");
         }
+        var policy = await CurrentPolicyAsync(ct);
         var ordered = sessions!.OrderBy(x => x.StartsAtUtc).ToList();
         var now = DateTime.UtcNow;
         Rule(ordered.All(s => s.StartsAtUtc.Kind == DateTimeKind.Utc && s.EndsAtUtc.Kind == DateTimeKind.Utc
             && s.StartsAtUtc > now && s.EndsAtUtc > s.StartsAtUtc
-            && (s.EndsAtUtc - s.StartsAtUtc).TotalMinutes is >= 30 and <= 360
             && s.StartsAtUtc.AddHours(7).Date == s.EndsAtUtc.AddHours(7).Date
             && s.StartsAtUtc.TimeOfDay == ordered[0].StartsAtUtc.TimeOfDay
             && s.EndsAtUtc.TimeOfDay == ordered[0].EndsAtUtc.TimeOfDay),
-            "COHORT_SESSION_TIME_INVALID", "Mọi ngày học phải dùng cùng giờ bắt đầu và kết thúc, trong cùng ngày (30–360 phút).");
+            "COHORT_SESSION_TIME_INVALID", "Mọi buổi học phải diễn ra sau hiện tại, cùng giờ bắt đầu và kết thúc trong cùng một ngày.");
+        if (enforcePolicySessionDuration)
+        {
+            Rule(ordered.All(s =>
+            {
+                var diff = s.EndsAtUtc - s.StartsAtUtc;
+                return diff.TotalSeconds % 60 == 0
+                    && MentorSlotPolicy.IsAllowedClassSessionMinutes((int)(diff.TotalSeconds / 60));
+            }),
+                "COHORT_SESSION_DURATION_INVALID",
+                "Thời lượng mỗi buổi học phải là 90 phút hoặc 120 phút theo chính sách hiện hành.");
+        }
+        else
+        {
+            Rule(ordered.All(s => (s.EndsAtUtc - s.StartsAtUtc).TotalMinutes is >= 30 and <= 360),
+                "COHORT_SESSION_TIME_INVALID", "Thời lượng mỗi buổi học phải từ 30 đến 360 phút.");
+        }
         Rule(ordered.Zip(ordered.Skip(1)).All(pair => pair.First.EndsAtUtc <= pair.Second.StartsAtUtc),
             "COHORT_SESSION_OVERLAP", "Các buổi học không được trùng nhau.");
         if (durationWeeks > 0)
@@ -82,11 +108,9 @@ public sealed partial class StudyCourseService
                     x.Session.StartsAtUtc == ordered[x.Index % perWeek].StartsAtUtc.AddDays(7 * (x.Index / perWeek))
                     && x.Session.EndsAtUtc == ordered[x.Index % perWeek].EndsAtUtc.AddDays(7 * (x.Index / perWeek))),
                 "COHORT_WEEKLY_PATTERN_INVALID", "Lịch học phải lặp đúng thứ và khung giờ trong từng tuần.");
+            Rule(capacity >= 1 && capacity <= policy.MaxLearners,
+                "COHORT_CAPACITY_INVALID", $"Sĩ số lớp phải từ 1 đến {policy.MaxLearners} học viên theo chính sách lớp học hiện hành.");
         }
-        var policy = await CurrentPolicyAsync(ct);
-        if (durationWeeks > 0)
-            Rule(capacity is >= 1 and <= 50,
-                "COHORT_CAPACITY_INVALID", "Sĩ số lớp phải từ 1 đến 50 học viên.");
         return (level, ordered, policy);
     }
 
@@ -118,26 +142,44 @@ public sealed partial class StudyCourseService
         => Run(async () =>
         {
             Admin();
-            var (level, sessions, _) = await ValidateAdminCohortScheduleAsync(r.Level, 0, 0, 0, r.Sessions, ct);
+            var (level, sessions, _) = await ValidateAdminCohortScheduleAsync(
+                r.Level, 0, 0, 0, r.Sessions, ct, enforcePolicySessionDuration: r.CohortId is null);
             var mentors = await uow.UserAccounts.Query().AsNoTracking().Include(x => x.MentorProfile)
                 .Where(x => x.Role == Role.Mentor && !x.IsDeleted && x.MentorProfile != null
                     && x.MentorProfile.VerificationStatus == MentorVerificationStatus.Approved)
                 .OrderBy(x => x.Id).ToListAsync(ct);
+            var nowUtc = DateTime.UtcNow;
+            var activeCohortCounts = await uow.StudyCohorts.Query().AsNoTracking()
+                .Where(g => g.Status == "Published"
+                    && g.Sessions.Any(s => !s.Availability.IsDeleted && s.Availability.EndTime > nowUtc))
+                .GroupBy(g => g.MentorId)
+                .Select(g => new { MentorId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.MentorId, x => x.Count, ct);
+            var conflictOptions = r.CohortId is int excludeCohortId
+                ? new TeachingConflictOptions { ExcludeCohortId = excludeCohortId }
+                : null;
             var result = new List<object>();
             foreach (var mentor in mentors)
             {
                 if (!await QualifiedForCohortAsync(mentor.Id, level, ct)) continue;
                 var report = await TeachingConflicts.CheckAsync(mentor.Id,
                     sessions.Select((s, i) => new ProposedTeachingInterval(s.StartsAtUtc, s.EndsAtUtc, i + 1)).ToList(),
-                    null, ct);
+                    conflictOptions, ct);
                 if (report.IsValid)
-                    result.Add(new { MentorId = mentor.Id, Name = $"{mentor.FirstName} {mentor.LastName}".Trim(),
-                        Level = mentor.MentorProfile?.JlptLevel });
+                    result.Add(new
+                    {
+                        MentorId = mentor.Id,
+                        Name = $"{mentor.FirstName} {mentor.LastName}".Trim(),
+                        Level = mentor.MentorProfile?.JlptLevel,
+                        AvatarUrl = mentor.AvatarUrl,
+                        ActiveCohortCount = activeCohortCounts.GetValueOrDefault(mentor.Id, 0),
+                    });
             }
             return (object)result;
         });
 
-    public Task<ApiResponse<object>> CreateAdminCohortAsync(CreateAdminCohortRequest r, CancellationToken ct)
+    public Task<ApiResponse<object>> CreateAdminCohortAsync(CreateAdminCohortRequest r, CancellationToken ct,
+        Func<int, CancellationToken, Task<string?>>? uploadPreparationZipBeforeCommit = null)
         => Run(async () =>
         {
             Admin();
@@ -155,10 +197,24 @@ public sealed partial class StudyCourseService
             }
             var (level, sessions, policy) = await ValidateAdminCohortScheduleAsync(r.Level, r.Capacity,
                 r.Price, r.CourseDurationWeeks, r.Sessions, ct);
-            Rule(preparationStorage is not null && await preparationStorage.LevelPreparationZipExistsAsync(level, ct),
-                "COHORT_PREPARATION_ZIP_REQUIRED",
-                "Cấp độ này chưa có ZIP tài liệu chuẩn bị. Hãy tải ZIP theo cấp độ trước khi tạo lớp.",
-                HttpStatusCode.Conflict);
+            List<CohortDraftMaterialTicket> draftTickets = [];
+            if (r.PreparationDraftTokens is { Count: > 0 })
+            {
+                Rule(preparationMaterials is not null, "COHORT_PREPARATION_SERVICE_UNAVAILABLE",
+                    "Dịch vụ tài liệu chuẩn bị chưa sẵn sàng.");
+                var ok = preparationMaterials!.TryValidateDraftTokens(
+                    r.PreparationDraftTokens, Actor.Id, out draftTickets, out var draftError);
+                Rule(ok, "COHORT_PREPARATION_MATERIALS_INVALID",
+                    draftError ?? "Danh sách tài liệu chuẩn bị chưa hợp lệ.");
+            }
+            var hasPerCohortMaterials = draftTickets.Count > 0 || uploadPreparationZipBeforeCommit is not null;
+            if (!hasPerCohortMaterials)
+            {
+                Rule(preparationStorage is { IsConfigured: true } && await preparationStorage.LevelPreparationZipExistsAsync(level, ct),
+                    "COHORT_PREPARATION_ZIP_REQUIRED",
+                    "Cấp độ này chưa có ZIP tài liệu chuẩn bị. Hãy tải ZIP theo cấp độ trước khi tạo lớp.",
+                    HttpStatusCode.Conflict);
+            }
             var defaultCutoff = sessions[0].StartsAtUtc;
             Rule(!r.EnrollmentClosesAtUtc.HasValue || (r.EnrollmentClosesAtUtc.Value.Kind == DateTimeKind.Utc
                     && r.EnrollmentClosesAtUtc.Value > DateTime.UtcNow
@@ -204,6 +260,39 @@ public sealed partial class StudyCourseService
                 }
                 await uow.StudyCohorts.AddAsync(cohort, token);
                 await uow.SaveChangesAsync(token);
+                if (draftTickets.Count > 0)
+                {
+                    var keys = draftTickets.Select(t => t.FileKey).ToList();
+                    var alreadyClaimed = await uow.StudyCohortPreparationMaterials.Query()
+                        .AnyAsync(m => keys.Contains(m.FileKey), token);
+                    Rule(!alreadyClaimed, "COHORT_PREPARATION_MATERIAL_ALREADY_USED",
+                        "Có tệp tài liệu đã được sử dụng cho lớp học khác. Vui lòng tải lên lại tệp.",
+                        HttpStatusCode.Conflict);
+                    foreach (var (ticket, idx) in draftTickets.Select((t, i) => (t, i)))
+                    {
+                        await uow.StudyCohortPreparationMaterials.AddAsync(new StudyCohortPreparationMaterial
+                        {
+                            CohortId = cohort.Id,
+                            FileKey = ticket.FileKey,
+                            StorageReference = ticket.StorageReference,
+                            ObjectPath = ticket.ObjectPath,
+                            FileName = ticket.FileName,
+                            ContentType = ticket.ContentType,
+                            SizeBytes = ticket.SizeBytes,
+                            SortOrder = idx,
+                            UploadedByUserId = Actor.Id,
+                            CreatedAtUtc = now,
+                            UpdatedAtUtc = now,
+                        }, token);
+                    }
+                    await uow.SaveChangesAsync(token);
+                }
+                if (uploadPreparationZipBeforeCommit is not null)
+                {
+                    var uploadError = await uploadPreparationZipBeforeCommit(cohort.Id, token);
+                    Rule(string.IsNullOrWhiteSpace(uploadError), "COHORT_PREPARATION_ZIP_UPLOAD_FAILED",
+                        uploadError ?? "Không thể lưu tài liệu chuẩn bị cho lớp học.", HttpStatusCode.BadGateway);
+                }
                 var invitation = new StudyCohortMentorInvitation
                 {
                     CohortId = cohort.Id, MentorId = r.MentorId, AssignedByAdminId = Actor.Id,
@@ -215,7 +304,7 @@ public sealed partial class StudyCourseService
                 QueueNotifications($"cohort-mentor-invitation:{invitation.Id}", "StudyCohortMentorInvitation",
                     invitation.Id.ToString(),
                     [(r.MentorId, "Lời mời dạy lớp", $"Admin mời bạn dạy lớp {cohort.Name}. Hãy phản hồi lịch dạy.",
-                        "CohortMentorInvitation", (string?)$"/mentor/cohorts/{cohort.Id}?invitationId={invitation.Id}")]);
+                        "CohortMentorInvitation", (string?)$"/mentor/cohort-invitations?invitationId={invitation.Id}")]);
                 await uow.SaveChangesAsync(token);
                 result = new { CohortId = cohort.Id, InvitationId = invitation.Id, Status = invitation.Status,
                     CohortStatus = cohort.Status, Idempotent = false };
@@ -231,7 +320,7 @@ public sealed partial class StudyCourseService
             var query = InvitationDetails.Where(x => Actor.Role == Role.Admin || x.MentorId == Actor.Id);
             if (cohortId.HasValue) query = query.Where(x => x.CohortId == cohortId.Value);
             var rows = await query.OrderByDescending(x => x.Id).Take(500).ToListAsync(ct);
-            return (object)rows.Select(InvitationView).ToList();
+            return (object)rows.Select(x => InvitationView(x, includeTuition: Actor.Role == Role.Admin)).ToList();
         });
 
     public Task<ApiResponse<object>> InviteCohortMentorAsync(int cohortId, InviteCohortMentorRequest r, CancellationToken ct)
@@ -287,7 +376,7 @@ public sealed partial class StudyCourseService
                     ? cohort.Sessions.OrderBy(s => s.Number).ToList()
                     : evaluation!.Affected;
                 Rule(affected.Count > 0, "INVITATION_NO_SESSIONS", "Không còn buổi để phân công.");
-                var times = affected.Select(s => new AdminCohortSessionTime(s.Availability.StartTime, s.Availability.EndTime)).ToList();
+                var times = affected.Select(s => new AdminCohortSessionTime(AsUtc(s.Availability.StartTime), AsUtc(s.Availability.EndTime))).ToList();
                 await EnsureEligibleMentorAsync(r.MentorId, cohort.Level, times, cohort.Id, token);
                 if (cohort.Status == "Draft")
                 {
@@ -319,7 +408,7 @@ public sealed partial class StudyCourseService
                 QueueNotifications($"cohort-mentor-invitation:{invitation.Id}", "StudyCohortMentorInvitation",
                     invitation.Id.ToString(),
                     [(r.MentorId, "Lời mời dạy lớp", $"Admin mời bạn dạy lớp {cohort.Name}. Hãy phản hồi lịch dạy.",
-                        "CohortMentorInvitation", (string?)$"/mentor/cohorts/{cohort.Id}?invitationId={invitation.Id}")]);
+                        "CohortMentorInvitation", (string?)$"/mentor/cohort-invitations?invitationId={invitation.Id}")]);
                 await uow.SaveChangesAsync(token);
                 result = new { InvitationId = invitation.Id, cohort.Id, invitation.Status, CohortRevision = cohort.Revision,
                     Idempotent = false };
@@ -369,7 +458,7 @@ public sealed partial class StudyCourseService
             QueueNotifications($"cohort-mentor-invitation:{invitation.Id}:declined", "StudyCohortMentorInvitation",
                 invitation.Id.ToString(), admins.Select(id => (id, "Mentor từ chối lớp",
                     $"Mentor đã từ chối lớp {invitation.Cohort.Name}. Lý do: {reason}", "CohortMentorInvitation",
-                    (string?)$"/admin/study-courses?cohortId={invitation.CohortId}&invitationId={invitation.Id}")));
+                    (string?)$"/admin/cohorts/create?cohortId={invitation.CohortId}&invitationId={invitation.Id}")));
             await uow.SaveChangesAsync(token);
             result = new { invitation.Id, invitation.Status, invitation.DeclineReason, Idempotent = false };
         }, ct);
@@ -466,10 +555,11 @@ public sealed partial class StudyCourseService
                     invitation.Id.ToString(),
                     [(invitation.MentorId, "Lời mời dạy lớp đã hủy",
                         $"Lời mời dạy lớp {invitation.Cohort.Name} không còn hiệu lực.",
-                        "CohortMentorInvitation", (string?)$"/mentor/cohorts/{invitation.CohortId}?invitationId={invitation.Id}")]);
+                        "CohortMentorInvitation", (string?)$"/mentor/cohort-invitations?invitationId={invitation.Id}")]);
                 await uow.SaveChangesAsync(token);
                 result = new { invitation.Id, invitation.Status, Idempotent = false };
             }, ct);
+            await NotifyAdminsCounterAsync("cohort_mentor_invitation_cancelled", ct);
             await NotifyUsersCounterAsync([mentorIdToNotify], "cohort_mentor_invitation_cancelled", ct);
             return result;
         });
@@ -537,7 +627,7 @@ public sealed partial class StudyCourseService
                 Rule(cohort.EnrollmentClosesAtUtc > DateTime.UtcNow, "COHORT_ENROLLMENT_CLOSED",
                     "Hạn đăng ký lớp đã qua; admin cần tạo lịch mới.", HttpStatusCode.Conflict);
                 await EnsureEligibleMentorAsync(Actor.Id, cohort.Level,
-                    ordered.Select(s => new AdminCohortSessionTime(s.Availability.StartTime, s.Availability.EndTime)).ToList(),
+                    ordered.Select(s => new AdminCohortSessionTime(AsUtc(s.Availability.StartTime), AsUtc(s.Availability.EndTime))).ToList(),
                     cohort.Id, token);
                 var now = DateTime.UtcNow;
                 foreach (var session in ordered)
