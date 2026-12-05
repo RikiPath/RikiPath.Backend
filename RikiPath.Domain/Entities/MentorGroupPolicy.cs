@@ -17,6 +17,9 @@ public sealed class MentorGroupPolicy
     public int MaxLearners { get; set; } = 4;
     public int SessionMinutes { get; set; } = 90;
 
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public IReadOnlyList<int> AllowedSessionMinutes => RikiPath.Domain.MentorScheduling.MentorSlotPolicy.AllowedClassSessionMinutes;
+
     // Nhóm B — Lịch giảng dạy
     public int RestMinutes { get; set; } = 15;
     public int MinimumPreparationDays { get; set; } = 1;

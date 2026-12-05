@@ -100,6 +100,7 @@ namespace RikiPath.Application
         IStudyCourseRepository StudyCourses { get; }
         IGenericRepository<StudyCoursePlan> StudyCoursePlans { get; }
         IGenericRepository<StudyCohort> StudyCohorts { get; }
+        IGenericRepository<StudyCohortPreparationMaterial> StudyCohortPreparationMaterials { get; }
         IGenericRepository<ClassQuiz> ClassQuizzes { get; }
         IGenericRepository<ClassQuizAssignment> ClassQuizAssignments { get; }
         IGenericRepository<CohortEnrollmentEntitlement> CohortEnrollmentEntitlements { get; }

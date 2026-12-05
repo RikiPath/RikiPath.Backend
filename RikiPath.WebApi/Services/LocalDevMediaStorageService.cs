@@ -150,6 +150,120 @@ public sealed class LocalDevMediaStorageService : IFileStorageService
         return Task.FromResult(new PrivateVerificationReadResult(stream, contentType));
     }
 
+    public async Task<string> UploadCohortPreparationZipAsync(int cohortId, Stream contentStream,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
+        var path = CohortPreparationFilePath(cohortId);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
+            81920, FileOptions.Asynchronous | FileOptions.WriteThrough))
+        {
+            await contentStream.CopyToAsync(fs, cancellationToken);
+            await fs.FlushAsync(cancellationToken);
+        }
+        return $"localdev://cohort-preparation/{cohortId}/materials.zip";
+    }
+
+    public Task<CohortPreparationZipStoredInfo?> GetCohortPreparationZipInfoAsync(int cohortId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
+        var path = CohortPreparationFilePath(cohortId);
+        if (!File.Exists(path))
+            return Task.FromResult<CohortPreparationZipStoredInfo?>(null);
+        var info = new FileInfo(path);
+        return Task.FromResult<CohortPreparationZipStoredInfo?>(
+            new CohortPreparationZipStoredInfo(CohortPreparationDownloadPath(cohortId), info.Length));
+    }
+
+    public Task<string> SignCohortPreparationZipAsync(int cohortId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
+        return Task.FromResult(CohortPreparationDownloadPath(cohortId));
+    }
+
+    public Task<PrivateVerificationReadResult?> OpenCohortPreparationZipAsync(int cohortId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cohortId);
+        var path = CohortPreparationFilePath(cohortId);
+        if (!File.Exists(path))
+            return Task.FromResult<PrivateVerificationReadResult?>(null);
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return Task.FromResult<PrivateVerificationReadResult?>(new PrivateVerificationReadResult(stream, "application/zip"));
+    }
+
+    private string CohortPreparationFilePath(int cohortId)
+        => Path.Combine(_root, "cohort-preparation", cohortId.ToString(System.Globalization.CultureInfo.InvariantCulture), "materials.zip");
+
+    private static string CohortPreparationDownloadPath(int cohortId)
+        => $"/api/study-courses/cohorts/{cohortId}/preparation-zip/download";
+
+    public async Task<string> UploadPrivateObjectAsync(string objectPath, Stream contentStream, string contentType,
+        CancellationToken cancellationToken)
+    {
+        var path = ResolveCohortObjectPath(objectPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
+            81920, FileOptions.Asynchronous | FileOptions.WriteThrough))
+        {
+            await contentStream.CopyToAsync(fs, cancellationToken);
+            await fs.FlushAsync(cancellationToken);
+        }
+        var safeObject = RikiPath.Application.Services.CohortPreparationMaterialPolicy.ValidateSafeCohortObjectPath(objectPath);
+        return $"localdev://{safeObject}";
+    }
+
+    public Task<string> SignPrivateObjectAsync(string objectPath, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var safeObject = RikiPath.Application.Services.CohortPreparationMaterialPolicy.ValidateSafeCohortObjectPath(objectPath);
+        return Task.FromResult($"/api/study-courses/cohorts/preparation-materials/object?path={Uri.EscapeDataString(safeObject)}");
+    }
+
+    public Task<long?> GetPrivateObjectSizeAsync(string objectPath, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = ResolveCohortObjectPath(objectPath);
+        if (!File.Exists(path)) return Task.FromResult<long?>(null);
+        return Task.FromResult<long?>(new FileInfo(path).Length);
+    }
+
+    public Task<PrivateVerificationReadResult?> OpenPrivateObjectAsync(string objectPath, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = ResolveCohortObjectPath(objectPath);
+        if (!File.Exists(path)) return Task.FromResult<PrivateVerificationReadResult?>(null);
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        var contentType = RikiPath.Application.Helpers.AttachmentContentInspector.ResolveCanonicalContentType(ext);
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return Task.FromResult<PrivateVerificationReadResult?>(new PrivateVerificationReadResult(stream, contentType));
+    }
+
+    public Task DeletePrivateObjectAsync(string objectPath, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = ResolveCohortObjectPath(objectPath);
+        if (File.Exists(path)) File.Delete(path);
+        return Task.CompletedTask;
+    }
+
+    private string ResolveCohortObjectPath(string objectPath)
+    {
+        var safe = RikiPath.Application.Services.CohortPreparationMaterialPolicy.ValidateSafeCohortObjectPath(objectPath);
+        var fullRoot = Path.GetFullPath(_root);
+        var fullTarget = Path.GetFullPath(Path.Combine(fullRoot, safe.Replace('/', Path.DirectorySeparatorChar)));
+        if (!fullTarget.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Đường dẫn tệp vượt ra ngoài thư mục lưu trữ.");
+        return fullTarget;
+    }
+
     public bool TryOpenPublicMedia(string? folder, string fileName, out Stream? stream, out string contentType)
     {
         stream = null;

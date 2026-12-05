@@ -7,6 +7,7 @@ namespace RikiPath.Application.IServices
         string? OriginalFileName = null,
         string? ContentType = null);
     public record PrivateVerificationReadResult(Stream Content, string ContentType);
+    public record CohortPreparationZipStoredInfo(string DownloadUrl, long? SizeBytes = null);
     //Upload supabase
     public interface IFileStorageService
     {
@@ -24,5 +25,16 @@ namespace RikiPath.Application.IServices
         /// Never call it for a reference already persisted in the database.
         /// </summary>
         Task DeletePrivateVerificationAsync(string storedUrl, CancellationToken cancellationToken);
+
+        Task<string> UploadCohortPreparationZipAsync(int cohortId, Stream contentStream, CancellationToken cancellationToken);
+        Task<CohortPreparationZipStoredInfo?> GetCohortPreparationZipInfoAsync(int cohortId, CancellationToken cancellationToken);
+        Task<string> SignCohortPreparationZipAsync(int cohortId, CancellationToken cancellationToken);
+        Task<PrivateVerificationReadResult?> OpenCohortPreparationZipAsync(int cohortId, CancellationToken cancellationToken);
+
+        Task<string> UploadPrivateObjectAsync(string objectPath, Stream contentStream, string contentType, CancellationToken cancellationToken);
+        Task<string> SignPrivateObjectAsync(string objectPath, CancellationToken cancellationToken);
+        Task<long?> GetPrivateObjectSizeAsync(string objectPath, CancellationToken cancellationToken);
+        Task<PrivateVerificationReadResult?> OpenPrivateObjectAsync(string objectPath, CancellationToken cancellationToken);
+        Task DeletePrivateObjectAsync(string objectPath, CancellationToken cancellationToken);
     }
 }
