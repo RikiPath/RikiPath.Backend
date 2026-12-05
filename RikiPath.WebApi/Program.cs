@@ -356,6 +356,7 @@ internal class Program
         builder.Services.AddScoped<RikiPath.Application.Services.ManualContentService>();
         builder.Services.AddScoped<RikiPath.Application.Services.AdminLearningContentService>();
         builder.Services.AddScoped<RikiPath.WebApi.Services.ZipExcelImportService>();
+        builder.Services.AddScoped<RikiPath.Application.Services.ZipExcelReviewService>();
         builder.Services.AddScoped<RikiPath.WebApi.Services.MentorAiClassContentService>();
         builder.Services.AddScoped<RikiPath.Application.Services.HomeworkService>();
 

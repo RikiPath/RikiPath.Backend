@@ -81,13 +81,14 @@ public sealed class ContentAudioTranscriptionService(
             await QueueAsync(url, authorId, ct);
     }
 
-    public async Task QueuePayloadsAsync(IReadOnlyList<string> payloadJsons, int authorId, CancellationToken ct)
+    public async Task QueuePayloadsAsync(IReadOnlyList<string> payloadJsons, int authorId, CancellationToken ct,
+        bool skipProvidedTranscripts = false)
     {
         var urls = new HashSet<string>(StringComparer.Ordinal);
         foreach (var payloadJson in payloadJsons)
         {
             using var document = JsonDocument.Parse(payloadJson);
-            foreach (var reference in AudioReferences(document.RootElement))
+            foreach (var reference in AudioReferences(document.RootElement, skipProvidedTranscripts))
                 if (NormalizeUrl(reference) is { } normalized) urls.Add(normalized);
         }
 
@@ -110,22 +111,27 @@ public sealed class ContentAudioTranscriptionService(
         wakeup.Signal();
     }
 
-    private static IEnumerable<string> AudioReferences(JsonElement value)
+    private static IEnumerable<string> AudioReferences(JsonElement value, bool skipProvidedTranscripts = false)
     {
         if (value.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in value.EnumerateArray())
-                foreach (var url in AudioReferences(item)) yield return url;
+                foreach (var url in AudioReferences(item, skipProvidedTranscripts)) yield return url;
         }
         else if (value.ValueKind == JsonValueKind.Object)
         {
+            var hasTranscript = skipProvidedTranscripts && value.EnumerateObject().Any(field =>
+                field.Name.Equals("audioTranscript", StringComparison.OrdinalIgnoreCase) &&
+                field.Value.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(field.Value.GetString()));
             foreach (var field in value.EnumerateObject())
             {
                 if (field.Name.Equals("audioUrl", StringComparison.OrdinalIgnoreCase) &&
-                    field.Value.ValueKind == JsonValueKind.String && field.Value.GetString() is { Length: > 0 } audio)
+                    !hasTranscript && field.Value.ValueKind == JsonValueKind.String &&
+                    field.Value.GetString() is { Length: > 0 } audio)
                     yield return audio;
                 else
-                    foreach (var url in AudioReferences(field.Value)) yield return url;
+                    foreach (var url in AudioReferences(field.Value, skipProvidedTranscripts)) yield return url;
             }
         }
     }

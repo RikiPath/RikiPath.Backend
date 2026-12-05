@@ -633,7 +633,8 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         var userId = claims.GetUserClaim().Id;
         return await uow.ContentApprovalRequests.Query().AsNoTracking()
             .Where(item => !item.IsDeleted && item.SubmittedByUserId == userId && item.BatchId != Guid.Empty &&
-                (item.SourceFileName.ToLower().EndsWith(".xlsx") || item.SourceFileName.ToLower().EndsWith(".xls")))
+                (item.SourceFileName.ToLower().EndsWith(".xlsx") || item.SourceFileName.ToLower().EndsWith(".xls") ||
+                 item.SourceFileName.ToLower().EndsWith(".zip")))
             .GroupBy(item => new { item.BatchId, item.SourceFileName })
             .OrderByDescending(group => group.Min(item => item.CreatedDate ?? item.SubmittedAt))
             .ThenBy(group => group.Key.BatchId)
@@ -914,6 +915,26 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                 ? ApiResponse<int>.Fail("Hãy lưu bản nháp trước khi gửi duyệt.", HttpStatusCode.Conflict)
                 : ApiResponse<int>.Success(0);
 
+        var zipDrafts = drafts.Where(item => item.SourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (zipDrafts.Count > 0)
+        {
+            var zipTypes = zipDrafts.Select(item => item.EntityType).Distinct().ToArray();
+            var zipRowKeys = zipDrafts.Select(item => item.RowKey).Distinct().ToArray();
+            var otherPending = await uow.ContentApprovalRequests.Query().AsNoTracking()
+                .Where(item => !item.IsDeleted && item.Status == ContentApprovalStatus.PendingReview &&
+                    item.BatchId != zipDrafts[0].BatchId && zipTypes.Contains(item.EntityType) &&
+                    zipRowKeys.Contains(item.RowKey))
+                .Select(item => new { item.EntityType, item.RowKey, item.PayloadJson }).ToListAsync(ct);
+            var pendingKeys = otherPending.Select(item => (item.EntityType,
+                Key: ContentBankKey.From(item.EntityType, item.RowKey, item.PayloadJson))).ToHashSet();
+            foreach (var draft in zipDrafts)
+            {
+                var naturalKey = ContentBankKey.From(draft.EntityType, draft.RowKey, draft.PayloadJson);
+                if (pendingKeys.Contains((draft.EntityType, naturalKey)))
+                    return ApiResponse<int>.Fail($"'{draft.RowKey}' đã được gửi duyệt từ một lô khác. Hãy kiểm tra lại ZIP.", HttpStatusCode.Conflict);
+            }
+        }
+
         var lessonDraftInfos = drafts.Where(item => item.EntityType == ImportEntityType.Lesson)
             .Select(item => ReadListInfo(item.PayloadJson))
             .ToList();
@@ -1054,7 +1075,8 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
     private static bool IsExcelImportDraft(ContentApprovalRequest item) =>
         item.SourceRowNumber > 0 &&
         (item.SourceFileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
-         item.SourceFileName.EndsWith(".xls", StringComparison.OrdinalIgnoreCase));
+         item.SourceFileName.EndsWith(".xls", StringComparison.OrdinalIgnoreCase) ||
+         item.SourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
 
     private static void ValidateStoredImportPayload(ContentApprovalRequest item)
     {
@@ -1331,6 +1353,18 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         {
             ["topicTitle"] = $"{previous} → {title}",
         });
+    }
+
+    internal async Task<bool> HasPublishedTargetAsync(ImportEntityType type, string payloadJson, CancellationToken ct)
+    {
+        if (type == ImportEntityType.Lesson)
+        {
+            var lesson = JsonSerializer.Deserialize<LessonImportPayloadResponse>(payloadJson, Json)
+                ?? throw new ArgumentException("Thiếu dữ liệu bài học.");
+            return await uow.Lessons.Query().AnyAsync(item => !item.IsDeleted && item.Title == lesson.Title &&
+                item.CertificateLevelId == lesson.CertificateLevelId, ct);
+        }
+        return await ResolveTargetAsync(type, JsonSerializer.Deserialize<JsonElement>(payloadJson), ct) is not null;
     }
 
     private async Task<int?> ResolveTargetAsync(ImportEntityType type, JsonElement input, CancellationToken ct)
