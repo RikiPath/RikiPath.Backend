@@ -15,6 +15,9 @@ namespace RikiPath.Infrastructure.Services;
 
 public class MentorOutboxDispatcherService : BackgroundService
 {
+    private static readonly TimeSpan InitialIdleDelay = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan MaxIdleDelay = TimeSpan.FromSeconds(15);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<MentorOutboxDispatcherService> _logger;
 
@@ -29,6 +32,7 @@ public class MentorOutboxDispatcherService : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("MentorOutboxDispatcherService started.");
+        var idleDelay = InitialIdleDelay;
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -37,7 +41,12 @@ public class MentorOutboxDispatcherService : BackgroundService
                 var processedCount = await ProcessPendingOutboxEventsAsync(stoppingToken);
                 if (processedCount == 0)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+                    await Task.Delay(idleDelay, stoppingToken);
+                    idleDelay = TimeSpan.FromTicks(Math.Min(idleDelay.Ticks * 2, MaxIdleDelay.Ticks));
+                }
+                else
+                {
+                    idleDelay = InitialIdleDelay;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -47,6 +56,7 @@ public class MentorOutboxDispatcherService : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error occurred during mentor outbox dispatch loop.");
+                idleDelay = InitialIdleDelay;
                 await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
             }
         }

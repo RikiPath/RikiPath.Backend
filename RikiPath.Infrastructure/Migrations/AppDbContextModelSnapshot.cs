@@ -8580,6 +8580,9 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("SkillId");
 
+                    b.Property<double>("MaxScore")
+                        .HasColumnType("double precision");
+
                     b.Property<int>("MockTestId")
                         .HasColumnType("integer")
                         .HasColumnName("MockTestId");
@@ -8589,6 +8592,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Property<DateTime?>("ModifiedDate")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<double?>("PassingScore")
+                        .HasColumnType("double precision");
 
                     b.Property<string>("SectionPolicyJson")
                         .HasColumnType("jsonb");
