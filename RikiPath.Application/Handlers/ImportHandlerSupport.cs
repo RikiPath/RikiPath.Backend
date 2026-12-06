@@ -1,4 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+using System.Text;
 using RikiPath.Application.Helpers;
 using RikiPath.Application.Responses.Content;
 using RikiPath.Application.Services;
@@ -12,6 +14,14 @@ namespace RikiPath.Application.Handlers
     /// </summary>
     internal static class ImportHandlerSupport
     {
+        public static string ZipLessonRowKey(string naturalKey, string? levelCode, string? lessonTitle)
+        {
+            if (string.IsNullOrWhiteSpace(lessonTitle)) return naturalKey;
+            var identity = $"{naturalKey}\u001f{levelCode?.Trim()}\u001f{lessonTitle.Trim()}";
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..16];
+            var label = $"{naturalKey} / {levelCode?.Trim()} / {lessonTitle.Trim()}";
+            return $"{label[..Math.Min(label.Length, 480)]} [{hash}]";
+        }
         /// <summary>
         /// Lập chỉ mục theo khóa tự nhiên. Khóa nào xuất hiện nhiều lần trong DB thì KHÔNG ném lỗi (ToDictionary sẽ ném)
         /// mà đưa vào tập "ambiguous" để dòng Excel tương ứng báo Error rõ ràng.
@@ -295,7 +305,7 @@ namespace RikiPath.Application.Handlers
                 .Select(l => l!)
                 .ToList();
 
-            if (current.Any(l => l.Title == lessonTitle && l.CertificateLevelId == levelId)) return;
+            if (current.Any(l => l.Title == lessonTitle && l.CertificateLevelId == (levelId > 0 ? levelId : null))) return;
 
             var from = current.Count == 0
                 ? "(chưa thuộc bài nào)"
