@@ -30,15 +30,24 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
     {
         if (claims.GetUserClaim().Role != Role.Admin)
             return ApiResponse<IReadOnlyList<LevelPreparationZipStatusResponse>>.Forbidden();
-        var supabase = RequireSupabaseLevelStorage();
         var levels = await uow.CertificateLevels.Query().AsNoTracking()
             .Where(x => !x.IsDeleted && !x.CertificateType.IsDeleted && x.CertificateType.IsActive
                 && x.CertificateType.Name.ToUpper() == "JLPT")
             .Select(x => x.Code.ToUpper()).ToListAsync(ct);
-        var result = new List<LevelPreparationZipStatusResponse>();
-        foreach (var level in levels.Where(MentorSlotPolicy.IsSupportedClassLevel).Distinct().OrderBy(MentorSlotPolicy.GetJlptRank))
-            result.Add(new(level, await supabase.LevelPreparationZipExistsAsync(level, ct)));
-        return ApiResponse<IReadOnlyList<LevelPreparationZipStatusResponse>>.Success(result);
+        try
+        {
+            var supabase = RequireSupabaseLevelStorage();
+            var result = new List<LevelPreparationZipStatusResponse>();
+            foreach (var level in levels.Where(MentorSlotPolicy.IsSupportedClassLevel).Distinct().OrderBy(MentorSlotPolicy.GetJlptRank))
+                result.Add(new(level, await supabase.LevelPreparationZipExistsAsync(level, ct)));
+            return ApiResponse<IReadOnlyList<LevelPreparationZipStatusResponse>>.Success(result);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+        {
+            return ApiResponse<IReadOnlyList<LevelPreparationZipStatusResponse>>.Fail(
+                "Không thể kiểm tra ZIP bài học theo cấp độ trên Supabase. Vui lòng thử lại.",
+                HttpStatusCode.BadGateway);
+        }
     }
 
     public async Task<ApiResponse<LevelPreparationZipStatusResponse>> UploadLevelAsync(string level, Stream content,

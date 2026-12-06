@@ -64,6 +64,10 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
             return Conflict(new { error = "Email đã được sử dụng.", errorMessage = "Email đã được sử dụng." });
 
         var actor = claimService.GetUserClaim();
+        var admin = await uow.UserAccounts.GetByIdAsync(actor.Id, ct);
+        var adminName = admin is null
+            ? $"Admin #{actor.Id}"
+            : UserNameHelper.FormatFullName(admin.FirstName, admin.LastName);
         using var hmac = new HMACSHA512();
         var (firstName, lastName) = UserNameHelper.SplitFullName(r.FullName);
         var now = DateTime.UtcNow;
@@ -90,7 +94,9 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
                 await uow.MentorProfiles.AddAsync(new MentorProfile
                 {
                     MentorId = user.Id,
-                    VerificationStatus = MentorVerificationStatus.Unverified,
+                    VerificationStatus = MentorVerificationStatus.Approved,
+                    ReviewedAt = now,
+                    ReviewedByAdminName = adminName,
                     CreatedDate = now,
                 }, token);
             }
@@ -101,7 +107,7 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
                 EntityType = "UserAccount",
                 EntityId = user.Id,
                 Action = "Created",
-                AfterJson = JsonSerializer.Serialize(new { user.Id, user.Email, Role = user.Role.ToString(), IsActive = true }),
+                AfterJson = JsonSerializer.Serialize(new { user.Id, user.Email, Role = user.Role.ToString(), IsActive = true, MentorVerificationStatus = user.Role == Role.Mentor ? MentorVerificationStatus.Approved.ToString() : null }),
                 CreatedAtUtc = now,
             }, token);
             await uow.SaveChangesAsync(token);

@@ -35,6 +35,10 @@ namespace RikiPath.Application.Services
 
                 var normalizedEmail = request.Email.Trim().ToLowerInvariant();
                 var actor = claimService.GetUserClaim();
+                var admin = await unitOfWork.UserAccounts.GetByIdAsync(actor.Id, cancellationToken);
+                var adminName = admin is null
+                    ? $"Admin #{actor.Id}"
+                    : UserNameHelper.FormatFullName(admin.FirstName, admin.LastName);
 
                 var existing = await unitOfWork.UserAccounts.Query()
                     .AnyAsync(u => u.Email.ToLower() == normalizedEmail, cancellationToken);
@@ -57,18 +61,20 @@ namespace RikiPath.Application.Services
                     IsEmailVerified = true,
                     CreatedDate = now,
                 };
+                var profile = new MentorProfile
+                {
+                    VerificationStatus = MentorVerificationStatus.Approved,
+                    ReviewedAt = now,
+                    ReviewedByAdminName = adminName,
+                    CreatedDate = now,
+                };
 
                 await unitOfWork.ExecuteInTransactionAsync(async token =>
                 {
                     await unitOfWork.UserAccounts.AddAsync(mentor, token);
                     await unitOfWork.SaveChangesAsync(token);
 
-                    var profile = new MentorProfile
-                    {
-                        MentorId = mentor.Id,
-                        VerificationStatus = MentorVerificationStatus.Unverified,
-                        CreatedDate = now,
-                    };
+                    profile.MentorId = mentor.Id;
                     await unitOfWork.MentorProfiles.AddAsync(profile, token);
 
                     await unitOfWork.AdminAuditLogs.AddAsync(new AdminAuditLog
@@ -77,13 +83,13 @@ namespace RikiPath.Application.Services
                         EntityType = "MentorAccount",
                         EntityId = mentor.Id,
                         Action = "Created",
-                        AfterJson = JsonSerializer.Serialize(new { mentor.Id, mentor.Email, FullName = UserNameHelper.FormatFullName(mentor.FirstName, mentor.LastName) }),
+                        AfterJson = JsonSerializer.Serialize(new { mentor.Id, mentor.Email, FullName = UserNameHelper.FormatFullName(mentor.FirstName, mentor.LastName), VerificationStatus = profile.VerificationStatus.ToString() }),
                         CreatedAtUtc = now,
                     }, token);
                     await unitOfWork.SaveChangesAsync(token);
                 }, cancellationToken);
 
-                return ApiResponse<MentorResponse>.Success(MapToMentorResponse(mentor, null, []));
+                return ApiResponse<MentorResponse>.Success(MapToMentorResponse(mentor, profile, []));
             }
             catch (Exception ex)
             {

@@ -9,7 +9,11 @@ namespace RikiPath.Application.Services;
 public sealed record ZipExcelReviewRow(ImportEntityType EntityType, string SheetName, int SourceRowNumber,
     string RowKey, string Decision, string Message);
 
-public sealed record ZipExcelReviewResult(ImportPreviewResponse Preview, IReadOnlyList<ZipExcelReviewRow> Rows);
+public sealed record ZipExcelTopicReviewRow(string Title, string? CertificateLevelCode, string? Description,
+    string? ExistingDescription, string Decision, string Message, int LessonCount);
+
+public sealed record ZipExcelReviewResult(ImportPreviewResponse Preview, IReadOnlyList<ZipExcelReviewRow> Rows,
+    IReadOnlyList<ZipExcelTopicReviewRow> Topics);
 
 /// <summary>ZIP-only review after the author has inspected the workbook and its media.</summary>
 public sealed class ZipExcelReviewService(IExcelContentImportService imports, IUnitOfWork unitOfWork)
@@ -58,6 +62,8 @@ public sealed class ZipExcelReviewService(IExcelContentImportService imports, IU
                 else
                     (decision, message) = ("Ready", "Nội dung đã có, sẽ liên kết với bài học sau khi Admin duyệt.");
             }
+            else if (row.Action == ImportRowAction.Modified && sheet.EntityType == ImportEntityType.Lesson)
+                (decision, message) = ("Ready", "Bài học có thay đổi, có thể gửi Admin duyệt.");
             else if (row.Action is ImportRowAction.Modified or ImportRowAction.Unchanged)
                 (decision, message) = ("Exists", "Nội dung đã có trong cơ sở dữ liệu.");
             else if (string.IsNullOrWhiteSpace(row.PayloadJson))
@@ -72,6 +78,83 @@ public sealed class ZipExcelReviewService(IExcelContentImportService imports, IU
             results.Add(new ZipExcelReviewRow(sheet.EntityType, sheet.SheetName, row.SourceRowNumber,
                 row.RowKey, decision, message));
         }
-        return ApiResponse<ZipExcelReviewResult>.Success(new ZipExcelReviewResult(preview.Result, results));
+        var topics = await ReviewTopicsAsync(sheets, results, ct);
+        return ApiResponse<ZipExcelReviewResult>.Success(new ZipExcelReviewResult(preview.Result, results, topics));
+    }
+
+    private async Task<IReadOnlyList<ZipExcelTopicReviewRow>> ReviewTopicsAsync(
+        IReadOnlyList<SheetImportResponse> sheets, List<ZipExcelReviewRow> decisions, CancellationToken ct)
+    {
+        var lessonRows = sheets.Where(sheet => sheet.EntityType == ImportEntityType.Lesson)
+            .SelectMany(sheet => sheet.Rows.Select(row => new { sheet.SheetName, Row = row }))
+            .Where(item => item.Row.ParsedFields.TryGetValue("topicTitle", out var title) &&
+                !string.IsNullOrWhiteSpace(title))
+            .ToList();
+        if (lessonRows.Count == 0) return [];
+
+        var titleKeys = lessonRows.Select(item => item.Row.ParsedFields["topicTitle"]!.Trim().ToUpperInvariant())
+            .Distinct().ToArray();
+        var existingTopics = await unitOfWork.Topics.Query().AsNoTracking()
+            .Where(topic => !topic.IsDeleted && titleKeys.Contains(topic.Title.Trim().ToUpper()))
+            .Include(topic => topic.Lessons).ThenInclude(lesson => lesson.CertificateLevel)
+            .AsSplitQuery().ToListAsync(ct);
+        var decisionByRow = decisions.Where(item => item.EntityType == ImportEntityType.Lesson)
+            .ToDictionary(item => (item.SheetName, item.SourceRowNumber), item => item.Decision);
+        var result = new List<ZipExcelTopicReviewRow>();
+        var groups = lessonRows.GroupBy(item => (
+            Title: item.Row.ParsedFields["topicTitle"]!.Trim().ToUpperInvariant(),
+            Level: item.Row.ParsedFields.GetValueOrDefault("certificateLevelCode")?.Trim().ToUpperInvariant() ?? string.Empty));
+        foreach (var group in groups)
+        {
+            ct.ThrowIfCancellationRequested();
+            var title = group.First().Row.ParsedFields["topicTitle"]!.Trim();
+            var descriptions = group.Select(item => item.Row.ParsedFields.GetValueOrDefault("topicDescription")?.Trim())
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Distinct(StringComparer.Ordinal).ToList();
+            var description = descriptions.FirstOrDefault();
+            var matches = existingTopics.Where(topic =>
+                    string.Equals(topic.Title.Trim().Normalize(), title.Normalize(), StringComparison.OrdinalIgnoreCase))
+                .Where(topic => !topic.Lessons.Any(lesson => !lesson.IsDeleted) ||
+                    topic.Lessons.Any(lesson => !lesson.IsDeleted &&
+                        string.Equals(lesson.CertificateLevel?.Code ?? string.Empty, group.Key.Level, StringComparison.OrdinalIgnoreCase)))
+                .OrderByDescending(topic => topic.Lessons.Any(lesson => !lesson.IsDeleted &&
+                    string.Equals(lesson.CertificateLevel?.Code ?? string.Empty, group.Key.Level, StringComparison.OrdinalIgnoreCase)))
+                .ThenBy(topic => topic.Id).ToList();
+            var existing = matches.FirstOrDefault();
+            var rowDecisions = group.Select(item => decisionByRow.GetValueOrDefault(
+                (item.SheetName, item.Row.SourceRowNumber))).ToList();
+            string decision;
+            string message;
+            if (descriptions.Count > 1)
+            {
+                (decision, message) = ("Invalid", "Các bài học cùng chủ đề có mô tả Topic khác nhau trong ZIP.");
+                foreach (var item in group)
+                {
+                    var index = decisions.FindIndex(row => row.EntityType == ImportEntityType.Lesson &&
+                        row.SheetName == item.SheetName && row.SourceRowNumber == item.Row.SourceRowNumber);
+                    if (index >= 0 && decisions[index].Decision == "Ready")
+                        decisions[index] = decisions[index] with { Decision = "Invalid", Message = message };
+                }
+            }
+            else if (existing is null)
+                (decision, message) = ("New", "Chủ đề mới sẽ được tạo khi Admin duyệt bài học liên quan.");
+            else if (description is not null && existing.Description != description)
+                (decision, message) = ("Modified", "Mô tả chủ đề sẽ được cập nhật khi Admin duyệt bài học liên quan.");
+            else
+                (decision, message) = ("Unchanged", "Chủ đề đã có và không thay đổi.");
+
+            if (decision is "New" or "Modified" && !rowDecisions.Contains("Ready"))
+            {
+                if (rowDecisions.Contains("Pending"))
+                    (decision, message) = ("Pending", "Bài học liên quan đã gửi Admin duyệt.");
+                else if (rowDecisions.Contains("Draft"))
+                    (decision, message) = ("Draft", "Bài học liên quan đã được lưu nháp.");
+                else
+                    (decision, message) = ("Invalid", "Cần sửa bài học liên quan trước khi gửi chủ đề.");
+            }
+            result.Add(new ZipExcelTopicReviewRow(title, group.Key.Level, description, existing?.Description,
+                decision, message, group.Count()));
+        }
+        return result;
     }
 }
