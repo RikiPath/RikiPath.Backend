@@ -55,6 +55,14 @@ namespace RikiPath.Application.Services
 
         public async Task<ApiResponse<ImportPreviewResponse>> PreviewAsync(
             Stream fileStream, string fileName, ImportEntityType? onlyType, CancellationToken cancellationToken)
+            => await PreviewCoreAsync(fileStream, fileName, onlyType, false, cancellationToken);
+
+        public Task<ApiResponse<ImportPreviewResponse>> PreviewZipAsync(
+            Stream fileStream, string fileName, CancellationToken cancellationToken)
+            => PreviewCoreAsync(fileStream, fileName, null, true, cancellationToken);
+
+        private async Task<ApiResponse<ImportPreviewResponse>> PreviewCoreAsync(
+            Stream fileStream, string fileName, ImportEntityType? onlyType, bool zipMode, CancellationToken cancellationToken)
         {
             try
             {
@@ -140,9 +148,15 @@ namespace RikiPath.Application.Services
                         }
 
                         await media.PrepareAsync(rows, cancellationToken);
-                        var sheetResult = handler is IWorkbookLessonAwareImportHandler lessonAwareHandler
-                            ? await lessonAwareHandler.BuildDiffAsync(rows, workbookLessons, cancellationToken)
-                            : await handler.BuildDiffAsync(rows, cancellationToken);
+                        var sheetResult = zipMode && handler is VocabularyImportHandler vocabularyHandler
+                            ? await vocabularyHandler.BuildZipDiffAsync(rows, cancellationToken)
+                            : zipMode && handler is KanjiImportHandler kanjiHandler
+                                ? await kanjiHandler.BuildZipDiffAsync(rows, cancellationToken)
+                                : zipMode && handler is GrammarImportHandler grammarHandler
+                                    ? await grammarHandler.BuildZipDiffAsync(rows, cancellationToken)
+                                    : handler is IWorkbookLessonAwareImportHandler lessonAwareHandler
+                                        ? await lessonAwareHandler.BuildDiffAsync(rows, workbookLessons, cancellationToken)
+                                        : await handler.BuildDiffAsync(rows, cancellationToken);
                         sheetResult.SheetName = name;
                         if (handler.EntityType == ImportEntityType.MockTest)
                             MockTestWorkbookRelations.Enrich(workbook, sheetResult, name == "Placement Test");
@@ -278,15 +292,20 @@ namespace RikiPath.Application.Services
                 if (string.IsNullOrWhiteSpace(row.PayloadJson) || string.IsNullOrWhiteSpace(row.RowKey)) continue;
                 if (row.RowKey.Length > 500 || !Enum.IsDefined(row.EntityType))
                     return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: thông tin học liệu không hợp lệ.");
+                var zipLessonLink = isZipImport && row.Action == ImportRowAction.Modified &&
+                    ZipLessonContentLinks.IsLinkOnly(row.EntityType, row.ChangedFields, row.PayloadJson, row.TargetEntityId);
                 if (isZipImport)
                 {
-                    if (row.Action != ImportRowAction.New)
-                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: ZIP chỉ gửi nội dung mới.");
+                    if (row.Action != ImportRowAction.New && !zipLessonLink)
+                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: ZIP chỉ gửi nội dung mới hoặc liên kết học liệu đã có với bài học.");
                     var naturalKey = ContentBankKey.From(row.EntityType, row.RowKey, row.PayloadJson);
                     if (pendingZipKeys?.Contains((row.EntityType, naturalKey)) == true)
                         return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: nội dung đã gửi Admin và đang chờ duyệt. Hãy kiểm tra ZIP lại.");
-                    if (await manualContent.HasPublishedTargetAsync(row.EntityType, row.PayloadJson, cancellationToken))
+                    if (!zipLessonLink && await manualContent.HasPublishedTargetAsync(row.EntityType, row.PayloadJson, cancellationToken))
                         return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: nội dung đã có trong cơ sở dữ liệu. Hãy kiểm tra ZIP lại.");
+                    if (zipLessonLink && !await MatchesZipLinkTargetAsync(row.EntityType, row.PayloadJson,
+                            row.TargetEntityId!.Value, cancellationToken))
+                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: học liệu gốc không khớp với nội dung ZIP.");
                 }
                 var info = ManualContentService.ReadListInfo(row.PayloadJson);
                 var levelId = info?.CertificateLevelId ?? 0;
@@ -312,7 +331,7 @@ namespace RikiPath.Application.Services
                 {
                     if (row.TargetEntityId is not > 0)
                         return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: thiếu học liệu gốc để cập nhật.");
-                    if (!seenTargets.Add((row.EntityType, row.TargetEntityId.Value))) continue;
+                    if (!zipLessonLink && !seenTargets.Add((row.EntityType, row.TargetEntityId.Value))) continue;
                 }
 
                 drafts.Add(new ContentApprovalRequest
@@ -381,6 +400,46 @@ namespace RikiPath.Application.Services
                 DraftsCreatedCount = existingCount + drafts.Count,
                 SkippedCount = request.Rows.Count - drafts.Count,
             });
+        }
+
+        private async Task<bool> MatchesZipLinkTargetAsync(ImportEntityType type, string payloadJson,
+            int targetId, CancellationToken ct)
+        {
+            try
+            {
+                return type switch
+                {
+                    ImportEntityType.Vocabulary => await MatchesVocabularyAsync(),
+                    ImportEntityType.Kanji => await MatchesKanjiAsync(),
+                    ImportEntityType.Grammar => await MatchesGrammarAsync(),
+                    _ => false,
+                };
+            }
+            catch (JsonException) { return false; }
+
+            async Task<bool> MatchesVocabularyAsync()
+            {
+                var p = JsonSerializer.Deserialize<VocabularyImportPayloadResponse>(payloadJson);
+                return p is not null && await unitOfWork.Vocabularies.Query().AnyAsync(v =>
+                    !v.IsDeleted && v.Status == ContentStatus.Published && v.Id == targetId &&
+                    v.Word == p.Word && v.Reading == p.Reading, ct);
+            }
+
+            async Task<bool> MatchesKanjiAsync()
+            {
+                var p = JsonSerializer.Deserialize<KanjiImportPayloadResponse>(payloadJson);
+                return p is not null && await unitOfWork.Kanjis.Query().AnyAsync(k =>
+                    !k.IsDeleted && k.Status == ContentStatus.Published && k.Id == targetId &&
+                    k.Character == p.Character, ct);
+            }
+
+            async Task<bool> MatchesGrammarAsync()
+            {
+                var p = JsonSerializer.Deserialize<GrammarImportPayloadResponse>(payloadJson);
+                return p is not null && await unitOfWork.GrammarPatterns.Query().AnyAsync(g =>
+                    !g.IsDeleted && g.Status == ContentStatus.Published && g.Id == targetId &&
+                    g.Title == p.Title, ct);
+            }
         }
 
         internal static string? ValidateMockTestPayload(string payloadJson, IReadOnlyDictionary<int, string> skillNames,
