@@ -15,6 +15,9 @@ namespace RikiPath.Application.IServices
         Task<ApiResponse<ImportPreviewResponse>> PreviewAsync(
             Stream fileStream, string fileName, ImportEntityType? onlyType, CancellationToken cancellationToken);
 
+        Task<ApiResponse<ImportPreviewResponse>> PreviewZipAsync(
+            Stream fileStream, string fileName, CancellationToken cancellationToken);
+
         ApiResponse<WorkbookPreviewResponse> PreviewWorkbook(Stream fileStream, string fileName, CancellationToken cancellationToken);
         ApiResponse<byte[]> EditWorkbook(Stream fileStream, IReadOnlyList<WorkbookCellEdit> edits, CancellationToken cancellationToken);
 

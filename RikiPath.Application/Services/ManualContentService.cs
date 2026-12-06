@@ -965,7 +965,12 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                 // Newly created Excel rows have already passed the import validator before they
                 // are persisted as Drafts, except PracticeExercises which still validate
                 // batch/DB Lesson or Topic references below before submission.
-                if (IsExcelImportDraft(item) && item.Action == ImportRowAction.New && item.EntityType != ImportEntityType.PracticeExercise)
+                var zipLessonLink = item.SourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                    item.Action == ImportRowAction.Modified && ZipLessonContentLinks.IsLinkOnly(
+                        item.EntityType, item.DiffSummaryJson, item.PayloadJson, item.TargetEntityId);
+                if (IsExcelImportDraft(item) &&
+                    (item.Action == ImportRowAction.New && item.EntityType != ImportEntityType.PracticeExercise ||
+                     zipLessonLink))
                 {
                     ValidateStoredImportPayload(item);
                     continue;

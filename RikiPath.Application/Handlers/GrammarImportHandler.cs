@@ -14,6 +14,12 @@ namespace RikiPath.Application.Handlers
         public string SheetName => "Grammar Pattern";
 
         public async Task<SheetImportResponse> BuildDiffAsync(IReadOnlyList<ExcelRow> rows, CancellationToken cancellationToken)
+            => await BuildDiffCoreAsync(rows, false, cancellationToken);
+
+        public Task<SheetImportResponse> BuildZipDiffAsync(IReadOnlyList<ExcelRow> rows, CancellationToken cancellationToken)
+            => BuildDiffCoreAsync(rows, true, cancellationToken);
+
+        private async Task<SheetImportResponse> BuildDiffCoreAsync(IReadOnlyList<ExcelRow> rows, bool zipMode, CancellationToken cancellationToken)
         {
             // Sửa Include: chuyển từ CertificateLevel sang ContentLevelMappings
             var existingPatterns = await unitOfWork.GrammarPatterns.Query()
@@ -35,7 +41,7 @@ namespace RikiPath.Application.Handlers
 
             foreach (var row in rows)
             {
-                var diff = BuildRowDiff(row, existingByTitle, ambiguousTitles, levelsByCode, ambiguousLevelCodes, openRowKeys, seenInFile);
+                var diff = BuildRowDiff(row, existingByTitle, ambiguousTitles, levelsByCode, ambiguousLevelCodes, openRowKeys, seenInFile, zipMode);
                 result.Rows.Add(diff);
                 ImportHandlerSupport.Tally(result, diff);
             }
@@ -50,7 +56,8 @@ namespace RikiPath.Application.Handlers
             Dictionary<string, int> levelsByCode,
             HashSet<string> ambiguousLevelCodes,
             HashSet<string> openRowKeys,
-            HashSet<string> seenInFile)
+            HashSet<string> seenInFile,
+            bool zipMode)
         {
             var title = row.Get("Title");
             var structure = row.Get("Structure");
@@ -63,7 +70,8 @@ namespace RikiPath.Application.Handlers
             var diff = new ImportRowDiffResponse
             {
                 SourceRowNumber = row.RowNumber,
-                RowKey = title ?? $"(dòng {row.RowNumber})",
+                RowKey = zipMode ? ImportHandlerSupport.ZipLessonRowKey(title ?? $"(dòng {row.RowNumber})", levelCode, lessonTitle)
+                    : title ?? $"(dòng {row.RowNumber})",
                 ParsedFields = new Dictionary<string, string?>
                 {
                     ["title"] = title,
@@ -90,8 +98,8 @@ namespace RikiPath.Application.Handlers
             // ---- Kiểm tra "đã có chưa" ngoài dữ liệu của chính dòng ----
             if (!string.IsNullOrWhiteSpace(title))
             {
-                if (!seenInFile.Add(title))
-                    diff.Errors.Add($"Title '{title}' bị lặp lại ở nhiều dòng trong cùng file.");
+                if (!seenInFile.Add(zipMode ? diff.RowKey : title))
+                    diff.Errors.Add($"Title '{title}' bị lặp lại trong cùng bài học.");
                 if (ambiguousTitles.Contains(title))
                     diff.Errors.Add($"Có nhiều mẫu ngữ pháp '{title}' trùng nhau trong hệ thống, cần dọn dữ liệu trước khi import.");
                 if (openRowKeys.Contains(title))
@@ -146,6 +154,13 @@ namespace RikiPath.Application.Handlers
 
             ImportHandlerSupport.CompareLesson(changed, lessonTitle, payload.CertificateLevelId, payload.CertificateLevelCode,
                 existing.LessonGrammars?.Select(lg => lg.Lesson));
+
+            if (zipMode)
+            {
+                var lessonChange = changed.GetValueOrDefault("lessonTitle");
+                changed.Clear();
+                if (lessonChange is not null) changed["lessonTitle"] = lessonChange;
+            }
 
             if (changed.Count == 0)
             {
