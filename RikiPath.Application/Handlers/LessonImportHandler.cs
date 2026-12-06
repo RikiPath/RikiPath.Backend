@@ -14,6 +14,12 @@ namespace RikiPath.Application.Handlers
         public string SheetName => "Lesson";
 
         public async Task<SheetImportResponse> BuildDiffAsync(IReadOnlyList<ExcelRow> rows, CancellationToken cancellationToken)
+            => await BuildDiffCoreAsync(rows, false, cancellationToken);
+
+        public Task<SheetImportResponse> BuildZipDiffAsync(IReadOnlyList<ExcelRow> rows, CancellationToken cancellationToken)
+            => BuildDiffCoreAsync(rows, true, cancellationToken);
+
+        private async Task<SheetImportResponse> BuildDiffCoreAsync(IReadOnlyList<ExcelRow> rows, bool zipMode, CancellationToken cancellationToken)
         {
             var existingLessons = await unitOfWork.Lessons.Query()
                 .Include(l => l.CertificateLevel)
@@ -41,7 +47,7 @@ namespace RikiPath.Application.Handlers
             foreach (var row in rows)
             {
                 var diff = BuildRowDiff(row, existingByKey, levelsByCode, ambiguousLevelCodes,
-                    skillsByName, ambiguousSkillNames, openRowKeys, seenInFile);
+                    skillsByName, ambiguousSkillNames, openRowKeys, seenInFile, zipMode);
                 result.Rows.Add(diff);
                 ImportHandlerSupport.Tally(result, diff);
             }
@@ -57,7 +63,8 @@ namespace RikiPath.Application.Handlers
             Dictionary<string, Domain.Entities.LanguageSkill> skillsByName,
             HashSet<string> ambiguousSkillNames,
             HashSet<string> openRowKeys,
-            HashSet<string> seenInFile)
+            HashSet<string> seenInFile,
+            bool zipMode)
         {
             var title = row.Get("LessonTitle");
             var description = row.Get("Description");
@@ -91,6 +98,7 @@ namespace RikiPath.Application.Handlers
                     ["languageSkillName"] = skillName,
                     ["sortOrder"] = sortOrderRaw,
                     ["topicTitle"] = topicTitle,
+                    ["topicDescription"] = topicDescription,
                     ["estimatedMinutes"] = estimatedMinutesRaw,
                 },
             };
@@ -176,7 +184,9 @@ namespace RikiPath.Application.Handlers
                 CertificateLevelCode = levelCode ?? string.Empty,
                 CertificateLevelId = levelId,
                 LanguageSkillId = skill?.Id,
-                TopicId = existing?.TopicId,
+                TopicId = zipMode && topicTitle is not null &&
+                    !string.Equals(existing?.Topic?.Title, topicTitle, StringComparison.Ordinal)
+                    ? null : existing?.TopicId,
                 TopicTitle = topicTitle ?? existing?.Topic?.Title,
                 TopicDescription = topicDescription,
                 StageCode = stageCode,
@@ -203,6 +213,9 @@ namespace RikiPath.Application.Handlers
             ImportHandlerSupport.CompareField(changed, "sortOrder", existing.SortOrder.ToString(), payload.SortOrder.ToString());
             if (topicTitle is not null)
                 ImportHandlerSupport.CompareField(changed, "topicTitle", existing.Topic?.Title, topicTitle);
+            if (zipMode && topicDescription is not null &&
+                string.Equals(existing.Topic?.Title, topicTitle, StringComparison.Ordinal))
+                ImportHandlerSupport.CompareField(changed, "topicDescription", existing.Topic?.Description, topicDescription);
             if (estimatedMinutes.HasValue)
                 ImportHandlerSupport.CompareField(changed, "estimatedMinutes", existing.EstimatedMinutes.ToString(), estimatedMinutes.Value.ToString());
             if (learningObjectives is not null)

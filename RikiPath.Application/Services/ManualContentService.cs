@@ -1384,7 +1384,7 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                 Domain.Enums.PracticeExerciseScopes.GroupQuiz => uow.PracticeExercises.Query().Where(x =>
                     !x.IsDeleted && x.Scope == Domain.Enums.PracticeExerciseScopes.GroupQuiz && x.Title == fields.Title
                     && x.Topic != null && !x.Topic.IsDeleted && x.Topic.Title == fields.TopicTitle
-                    && (fields.CertificateLevelId <= 0 || x.CertificateLevelId == fields.CertificateLevelId)).Select(x => x.Id),
+                    && (fields.CertificateLevelId.GetValueOrDefault() <= 0 || x.CertificateLevelId == fields.CertificateLevelId)).Select(x => x.Id),
                 Domain.Enums.PracticeExerciseScopes.StageAssessment => uow.PracticeExercises.Query().Where(x =>
                     !x.IsDeleted && x.Scope == Domain.Enums.PracticeExerciseScopes.StageAssessment && x.Title == fields.Title
                     && x.CertificateLevelId == fields.CertificateLevelId).Select(x => x.Id),
@@ -1399,7 +1399,7 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             ids = type switch
             {
                 ImportEntityType.Lesson => uow.Lessons.Query().Where(x => !x.IsDeleted
-                    && x.Title == fields.Title && (fields.CertificateLevelId <= 0
+                    && x.Title == fields.Title && (fields.CertificateLevelId.GetValueOrDefault() <= 0
                         ? x.CertificateLevelId == null : x.CertificateLevelId == fields.CertificateLevelId)).Select(x => x.Id),
                 ImportEntityType.MockTest => uow.MockTests.Query().Where(x => !x.IsDeleted
                     && !x.IsArchivedVersion && x.Title == fields.Title
@@ -1448,7 +1448,7 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         string.IsNullOrWhiteSpace(value) ? throw new ArgumentException($"{label} không được để trống.") : value.Trim();
 
     private sealed record ManualIdentity(string? Title, string? Character, string? Word, string? Reading,
-        string? LessonTitle, int CertificateLevelId, string? Scope = null, string? TopicTitle = null,
+        string? LessonTitle, int? CertificateLevelId, string? Scope = null, string? TopicTitle = null,
         bool IsPlacementAssessment = false);
 
     internal sealed record ManualListInfo(int? CertificateLevelId, string? TopicTitle, string? Title,
