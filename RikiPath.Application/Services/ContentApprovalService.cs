@@ -1291,6 +1291,9 @@ namespace RikiPath.Application.Services
             if (hasTopicUpdate)
             {
                 var topic = await ResolveLessonTopicAsync(p, cancellationToken);
+                if (topic is not null && req.SourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                    p.TopicDescription is not null && topic.Description != p.TopicDescription)
+                    topic.Description = p.TopicDescription;
                 lesson.Topic = topic;
                 if (topic is null) lesson.TopicId = null;
             }

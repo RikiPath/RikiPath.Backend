@@ -393,15 +393,51 @@ namespace RikiPath.Application.Services
         private async Task<bool> PrivatePreparationZipExistsAsync(string objectPath,
             CancellationToken cancellationToken)
         {
+            var info = await GetPrivateObjectInfoAsync(objectPath, cancellationToken);
+            return info.Exists;
+        }
+
+        // Supabase exposes object metadata through GET /object/info. A missing object may be
+        // returned as HTTP 400 with code NoSuchKey; HEAD hides that code and misreports absence.
+        private async Task<(bool Exists, long? Size)> GetPrivateObjectInfoAsync(string objectPath,
+            CancellationToken cancellationToken)
+        {
             EnsureConfigured();
             var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
-            using var info = new HttpRequestMessage(HttpMethod.Head,
-                $"/storage/v1/object/info/{Uri.EscapeDataString(bucket)}/{objectPath}");
-            using var response = await httpClient.SendAsync(info, cancellationToken);
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return false;
+            using var response = await httpClient.GetAsync(
+                $"/storage/v1/object/info/{Uri.EscapeDataString(bucket)}/{EscapeObjectPath(objectPath)}",
+                cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException($"Không thể kiểm tra ZIP tài liệu lớp trên Supabase (HTTP {(int)response.StatusCode}).");
-            return true;
+            {
+                string? code = null;
+                try
+                {
+                    using var error = JsonDocument.Parse(body);
+                    if (error.RootElement.TryGetProperty("code", out var codeElement)
+                        && codeElement.ValueKind == JsonValueKind.String)
+                        code = codeElement.GetString();
+                }
+                catch (JsonException) { }
+
+                if (code == "NoSuchKey" || (response.StatusCode == System.Net.HttpStatusCode.NotFound
+                    && string.IsNullOrEmpty(code)))
+                    return (false, null);
+                throw new InvalidOperationException(
+                    $"Không thể kiểm tra tài liệu lớp trên Supabase (HTTP {(int)response.StatusCode}, code {code ?? "unknown"}).");
+            }
+
+            using var info = JsonDocument.Parse(body);
+            long? size = null;
+            if (info.RootElement.TryGetProperty("size", out var sizeElement)
+                && sizeElement.ValueKind == JsonValueKind.Number && sizeElement.TryGetInt64(out var fileSize))
+                size = fileSize;
+            else if (info.RootElement.TryGetProperty("metadata", out var metadata)
+                && metadata.ValueKind == JsonValueKind.Object
+                && metadata.TryGetProperty("size", out var metadataSize)
+                && metadataSize.ValueKind == JsonValueKind.Number && metadataSize.TryGetInt64(out fileSize))
+                size = fileSize;
+            return (true, size);
         }
 
         public Task<string> UploadCohortPreparationZipAsync(int cohortId, Stream contentStream,
@@ -550,16 +586,9 @@ namespace RikiPath.Application.Services
 
         public async Task<long?> GetPrivateObjectSizeAsync(string objectPath, CancellationToken cancellationToken)
         {
-            EnsureConfigured();
             var normalizedPath = CohortPreparationMaterialPolicy.ValidateSafeCohortObjectPath(objectPath);
-            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
-            using var info = new HttpRequestMessage(HttpMethod.Head,
-                $"/storage/v1/object/info/{Uri.EscapeDataString(bucket)}/{EscapeObjectPath(normalizedPath)}");
-            using var response = await httpClient.SendAsync(info, cancellationToken);
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
-            if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException($"Không thể kiểm tra tài liệu lớp trên Supabase (HTTP {(int)response.StatusCode}).");
-            return response.Content.Headers.ContentLength;
+            var info = await GetPrivateObjectInfoAsync(normalizedPath, cancellationToken);
+            return info.Exists ? info.Size : null;
         }
 
         public async Task<PrivateVerificationReadResult?> OpenPrivateObjectAsync(string objectPath, CancellationToken cancellationToken)
