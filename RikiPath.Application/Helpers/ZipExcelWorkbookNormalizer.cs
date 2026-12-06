@@ -75,7 +75,13 @@ public static class ZipExcelWorkbookNormalizer
             {
                 var name = ExcelSheetReader.Normalize(sheet.Name);
                 var rows = ExcelSheetReader.ReadRows(sheet);
-                if (name == "topic") { recognized = true; continue; }
+                if (name == "topic")
+                {
+                    recognized = true;
+                    foreach (var row in rows)
+                        Add("Topic", Copy(row));
+                    continue;
+                }
                 if (name is "practicemanifest" or "practicepassage" or "practicequestion" or
                     "mocktestsection" or "mockpassage" or "mockquestion" or
                     "placementtest" or "placementsection" or "placementpassage" or "placementquestion")

@@ -99,7 +99,9 @@ namespace RikiPath.Application.Services
                         if (lessonRows.Count > 0)
                         {
                             await media.PrepareAsync(lessonRows, cancellationToken);
-                            lessonPreview = await lessonHandler.BuildDiffAsync(lessonRows, cancellationToken);
+                            lessonPreview = zipMode && lessonHandler is LessonImportHandler zipLessonHandler
+                                ? await zipLessonHandler.BuildZipDiffAsync(lessonRows, cancellationToken)
+                                : await lessonHandler.BuildDiffAsync(lessonRows, cancellationToken);
                             foreach (var lessonRow in lessonPreview.Rows.Where(row =>
                                 (row.Action is ImportRowAction.New or ImportRowAction.Modified)
                                 && !string.IsNullOrWhiteSpace(row.PayloadJson)))
@@ -294,18 +296,23 @@ namespace RikiPath.Application.Services
                     return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: thông tin học liệu không hợp lệ.");
                 var zipLessonLink = isZipImport && row.Action == ImportRowAction.Modified &&
                     ZipLessonContentLinks.IsLinkOnly(row.EntityType, row.ChangedFields, row.PayloadJson, row.TargetEntityId);
+                var zipLessonUpdate = isZipImport && row.Action == ImportRowAction.Modified &&
+                    row.EntityType == ImportEntityType.Lesson && row.TargetEntityId is > 0;
                 if (isZipImport)
                 {
-                    if (row.Action != ImportRowAction.New && !zipLessonLink)
-                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: ZIP chỉ gửi nội dung mới hoặc liên kết học liệu đã có với bài học.");
+                    if (row.Action != ImportRowAction.New && !zipLessonLink && !zipLessonUpdate)
+                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: ZIP chỉ gửi nội dung mới hoặc cập nhật bài học và liên kết học liệu đã có.");
                     var naturalKey = ContentBankKey.From(row.EntityType, row.RowKey, row.PayloadJson);
                     if (pendingZipKeys?.Contains((row.EntityType, naturalKey)) == true)
                         return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: nội dung đã gửi Admin và đang chờ duyệt. Hãy kiểm tra ZIP lại.");
-                    if (!zipLessonLink && await manualContent.HasPublishedTargetAsync(row.EntityType, row.PayloadJson, cancellationToken))
+                    if (!zipLessonLink && !zipLessonUpdate && await manualContent.HasPublishedTargetAsync(row.EntityType, row.PayloadJson, cancellationToken))
                         return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: nội dung đã có trong cơ sở dữ liệu. Hãy kiểm tra ZIP lại.");
                     if (zipLessonLink && !await MatchesZipLinkTargetAsync(row.EntityType, row.PayloadJson,
                             row.TargetEntityId!.Value, cancellationToken))
                         return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: học liệu gốc không khớp với nội dung ZIP.");
+                    if (zipLessonUpdate && !await MatchesZipLessonTargetAsync(row.PayloadJson,
+                            row.TargetEntityId!.Value, cancellationToken))
+                        return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: bài học gốc không khớp với nội dung ZIP.");
                 }
                 var info = ManualContentService.ReadListInfo(row.PayloadJson);
                 var levelId = info?.CertificateLevelId ?? 0;
@@ -440,6 +447,18 @@ namespace RikiPath.Application.Services
                     !g.IsDeleted && g.Status == ContentStatus.Published && g.Id == targetId &&
                     g.Title == p.Title, ct);
             }
+        }
+
+        private async Task<bool> MatchesZipLessonTargetAsync(string payloadJson, int targetId, CancellationToken ct)
+        {
+            try
+            {
+                var payload = JsonSerializer.Deserialize<LessonImportPayloadResponse>(payloadJson);
+                return payload is not null && await unitOfWork.Lessons.Query().AnyAsync(lesson =>
+                    !lesson.IsDeleted && lesson.Id == targetId && lesson.Title == payload.Title &&
+                    lesson.CertificateLevelId == payload.CertificateLevelId, ct);
+            }
+            catch (JsonException) { return false; }
         }
 
         internal static string? ValidateMockTestPayload(string payloadJson, IReadOnlyDictionary<int, string> skillNames,

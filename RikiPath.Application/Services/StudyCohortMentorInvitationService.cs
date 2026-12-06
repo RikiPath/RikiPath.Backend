@@ -207,14 +207,10 @@ public sealed partial class StudyCourseService
                 Rule(ok, "COHORT_PREPARATION_MATERIALS_INVALID",
                     draftError ?? "Danh sách tài liệu chuẩn bị chưa hợp lệ.");
             }
-            var hasPerCohortMaterials = draftTickets.Count > 0 || uploadPreparationZipBeforeCommit is not null;
-            if (!hasPerCohortMaterials)
-            {
-                Rule(preparationStorage is { IsConfigured: true } && await preparationStorage.LevelPreparationZipExistsAsync(level, ct),
-                    "COHORT_PREPARATION_ZIP_REQUIRED",
-                    "Cấp độ này chưa có ZIP tài liệu chuẩn bị. Hãy tải ZIP theo cấp độ trước khi tạo lớp.",
-                    HttpStatusCode.Conflict);
-            }
+            Rule(preparationStorage is { IsConfigured: true } && await preparationStorage.LevelPreparationZipExistsAsync(level, ct),
+                "COHORT_PREPARATION_ZIP_REQUIRED",
+                "Cấp độ này chưa có ZIP bài học. Hãy tải ZIP theo cấp độ trước khi tạo lớp.",
+                HttpStatusCode.Conflict);
             var defaultCutoff = sessions[0].StartsAtUtc;
             Rule(!r.EnrollmentClosesAtUtc.HasValue || (r.EnrollmentClosesAtUtc.Value.Kind == DateTimeKind.Utc
                     && r.EnrollmentClosesAtUtc.Value > DateTime.UtcNow
