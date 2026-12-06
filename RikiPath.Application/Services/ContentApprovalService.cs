@@ -993,7 +993,8 @@ namespace RikiPath.Application.Services
             var naturalKey = ContentBankKey.From(request.EntityType, request.RowKey, request.PayloadJson);
             var entry = await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
                 !item.IsDeleted && item.OwnerUserId == request.SubmittedByUserId &&
-                item.EntityType == request.EntityType && item.LatestBatchId == request.BatchId, ct);
+                item.EntityType == request.EntityType && item.LatestBatchId == request.BatchId &&
+                item.NaturalKey == naturalKey, ct);
             entry ??= await unitOfWork.ContentBankItems.Query().FirstOrDefaultAsync(item =>
                 !item.IsDeleted && item.OwnerUserId == request.SubmittedByUserId &&
                 item.EntityType == request.EntityType && item.NaturalKey == naturalKey, ct);
@@ -1039,8 +1040,19 @@ namespace RikiPath.Application.Services
             if (string.IsNullOrWhiteSpace(p.Word) || string.IsNullOrWhiteSpace(p.Meaning))
                 throw new InvalidOperationException("Từ vựng thiếu từ hoặc nghĩa bắt buộc.");
 
+            var zipRequest = req.SourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+            var linkOnly = zipRequest && req.Action == ImportRowAction.Modified &&
+                ZipLessonContentLinks.IsLinkOnly(req.EntityType, req.DiffSummaryJson, req.PayloadJson, req.TargetEntityId);
+            if (zipRequest && !string.IsNullOrWhiteSpace(p.LessonTitle) &&
+                await FindLessonAsync(p.LessonTitle, p.CertificateLevelId, cancellationToken) is null)
+                throw new InvalidOperationException($"Chưa tìm thấy bài học '{p.LessonTitle}' để liên kết từ vựng.");
+            var existingZipVocabulary = zipRequest && req.Action == ImportRowAction.New
+                ? await unitOfWork.Vocabularies.FirstOrDefaultAsync(v => !v.IsDeleted &&
+                    v.Word == p.Word && v.Reading == p.Reading, cancellationToken)
+                : null;
+
             Vocabulary vocab;
-            if (req.Action == ImportRowAction.New)
+            if (req.Action == ImportRowAction.New && existingZipVocabulary is null)
             {
                 vocab = new Vocabulary
                 {
@@ -1053,6 +1065,13 @@ namespace RikiPath.Application.Services
                     AudioUrl = p.AudioUrl
                 };
                 await unitOfWork.Vocabularies.AddAsync(vocab, cancellationToken);
+            }
+            else if (linkOnly || existingZipVocabulary is not null)
+            {
+                vocab = existingZipVocabulary ?? await unitOfWork.Vocabularies.GetByIdAsync(req.TargetEntityId!.Value, cancellationToken)
+                    ?? throw new InvalidOperationException("Không tìm thấy từ vựng gốc.");
+                if (vocab.IsDeleted || vocab.Status != ContentStatus.Published || vocab.Word != p.Word || vocab.Reading != p.Reading)
+                    throw new InvalidOperationException("Từ vựng gốc đã thay đổi hoặc chưa được xuất bản.");
             }
             else
             {
@@ -1106,8 +1125,19 @@ namespace RikiPath.Application.Services
             if (string.IsNullOrWhiteSpace(p.Character) || string.IsNullOrWhiteSpace(p.Meaning) || p.StrokeCount <= 0)
                 throw new InvalidOperationException("Hán tự thiếu ký tự, nghĩa hoặc số nét hợp lệ.");
 
+            var zipRequest = req.SourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+            var linkOnly = zipRequest && req.Action == ImportRowAction.Modified &&
+                ZipLessonContentLinks.IsLinkOnly(req.EntityType, req.DiffSummaryJson, req.PayloadJson, req.TargetEntityId);
+            if (zipRequest && !string.IsNullOrWhiteSpace(p.LessonTitle) &&
+                await FindLessonAsync(p.LessonTitle, p.CertificateLevelId, cancellationToken) is null)
+                throw new InvalidOperationException($"Chưa tìm thấy bài học '{p.LessonTitle}' để liên kết hán tự.");
+            var existingZipKanji = zipRequest && req.Action == ImportRowAction.New
+                ? await unitOfWork.Kanjis.FirstOrDefaultAsync(k => !k.IsDeleted &&
+                    k.Character == p.Character, cancellationToken)
+                : null;
+
             Kanji kanji;
-            if (req.Action == ImportRowAction.New)
+            if (req.Action == ImportRowAction.New && existingZipKanji is null)
             {
                 kanji = new Kanji
                 {
@@ -1122,6 +1152,13 @@ namespace RikiPath.Application.Services
                     AudioUrl = p.AudioUrl
                 };
                 await unitOfWork.Kanjis.AddAsync(kanji, cancellationToken);
+            }
+            else if (linkOnly || existingZipKanji is not null)
+            {
+                kanji = existingZipKanji ?? await unitOfWork.Kanjis.GetByIdAsync(req.TargetEntityId!.Value, cancellationToken)
+                    ?? throw new InvalidOperationException("Không tìm thấy Kanji gốc.");
+                if (kanji.IsDeleted || kanji.Status != ContentStatus.Published || kanji.Character != p.Character)
+                    throw new InvalidOperationException("Hán tự gốc đã thay đổi hoặc chưa được xuất bản.");
             }
             else
             {
@@ -1607,8 +1644,19 @@ namespace RikiPath.Application.Services
             var p = JsonSerializer.Deserialize<GrammarImportPayloadResponse>(req.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("Payload Grammar rỗng.");
 
+            var zipRequest = req.SourceFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+            var linkOnly = zipRequest && req.Action == ImportRowAction.Modified &&
+                ZipLessonContentLinks.IsLinkOnly(req.EntityType, req.DiffSummaryJson, req.PayloadJson, req.TargetEntityId);
+            if (zipRequest && !string.IsNullOrWhiteSpace(p.LessonTitle) &&
+                await FindLessonAsync(p.LessonTitle, p.CertificateLevelId, cancellationToken) is null)
+                throw new InvalidOperationException($"Chưa tìm thấy bài học '{p.LessonTitle}' để liên kết ngữ pháp.");
+            var existingZipGrammar = zipRequest && req.Action == ImportRowAction.New
+                ? await unitOfWork.GrammarPatterns.FirstOrDefaultAsync(g => !g.IsDeleted &&
+                    g.Title == p.Title, cancellationToken)
+                : null;
+
             GrammarPattern grammar;
-            if (req.Action == ImportRowAction.New)
+            if (req.Action == ImportRowAction.New && existingZipGrammar is null)
             {
                 grammar = new GrammarPattern
                 {
@@ -1620,6 +1668,13 @@ namespace RikiPath.Application.Services
                     ExampleSentenceMeaning = p.ExampleSentenceMeaning
                 };
                 await unitOfWork.GrammarPatterns.AddAsync(grammar, cancellationToken);
+            }
+            else if (linkOnly || existingZipGrammar is not null)
+            {
+                grammar = existingZipGrammar ?? await unitOfWork.GrammarPatterns.GetByIdAsync(req.TargetEntityId!.Value, cancellationToken)
+                    ?? throw new InvalidOperationException("Không tìm thấy Ngữ pháp gốc.");
+                if (grammar.IsDeleted || grammar.Status != ContentStatus.Published || grammar.Title != p.Title)
+                    throw new InvalidOperationException("Ngữ pháp gốc đã thay đổi hoặc chưa được xuất bản.");
             }
             else
             {

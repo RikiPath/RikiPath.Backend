@@ -17,7 +17,7 @@ public sealed class ZipExcelReviewService(IExcelContentImportService imports, IU
     public async Task<ApiResponse<ZipExcelReviewResult>> CheckAsync(Stream workbook, string fileName,
         int authorId, CancellationToken ct)
     {
-        var preview = await imports.PreviewAsync(workbook, fileName, null, ct);
+        var preview = await imports.PreviewZipAsync(workbook, fileName, ct);
         if (!preview.IsSuccess || preview.Result is null)
             return ApiResponse<ZipExcelReviewResult>.Fail(preview.ErrorMessage ?? "Không kiểm tra được nội dung ZIP.");
 
@@ -45,14 +45,21 @@ public sealed class ZipExcelReviewService(IExcelContentImportService imports, IU
             var naturalKey = string.IsNullOrWhiteSpace(row.PayloadJson)
                 ? row.RowKey : ContentBankKey.From(sheet.EntityType, row.RowKey, row.PayloadJson);
             var matching = openKeys[(sheet.EntityType, naturalKey)];
-            if (row.Action is ImportRowAction.Modified or ImportRowAction.Unchanged)
-                (decision, message) = ("Exists", "Nội dung đã có trong cơ sở dữ liệu.");
-            else if (matching.Contains(ContentApprovalStatus.PendingReview))
+            if (matching.Contains(ContentApprovalStatus.PendingReview))
                 (decision, message) = ("Pending", "Nội dung đã được gửi và đang chờ Admin duyệt.");
             else if (matching.Any())
                 (decision, message) = ("Draft", "Nội dung đã có trong bản nháp của bạn.");
             else if (row.Action == ImportRowAction.Error)
                 (decision, message) = ("Invalid", "Dòng có lỗi, cần sửa trong Excel rồi tải lại ZIP.");
+            else if (row.Action == ImportRowAction.Modified && ZipLessonContentLinks.IsLinkOnly(sheet.EntityType, row.ChangedFields, row.PayloadJson, row.TargetEntityId))
+            {
+                if (!seen.Add((sheet.EntityType, naturalKey)))
+                    (decision, message) = ("DuplicateInZip", "Nội dung bị lặp trong gói ZIP này.");
+                else
+                    (decision, message) = ("Ready", "Nội dung đã có, sẽ liên kết với bài học sau khi Admin duyệt.");
+            }
+            else if (row.Action is ImportRowAction.Modified or ImportRowAction.Unchanged)
+                (decision, message) = ("Exists", "Nội dung đã có trong cơ sở dữ liệu.");
             else if (string.IsNullOrWhiteSpace(row.PayloadJson))
                 (decision, message) = ("Invalid", "Không đọc được nội dung của dòng.");
             else
