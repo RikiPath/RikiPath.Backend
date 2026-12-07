@@ -25,8 +25,7 @@ namespace RikiPath.Application.Services
         private const int MaxTextContentLength = 4000;
 
         private const string EssayGradingSystemPrompt = """
-            Bạn chấm kỹ năng viết tiếng Nhật (作文) theo tiêu chí luyện viết của RikiPath. Chỉ đánh giá bài làm
-            theo đề và độ khó được cung cấp. Mã cấp độ chỉ dùng để điều chỉnh kỳ vọng về kỹ năng viết.
+            Bạn chấm kỹ năng viết tiếng Nhật (作文) theo tiêu chí luyện viết của RikiPath. Chỉ đánh giá bài làm dựa trên nội dung tiếng Nhật thực tế (và đề bài/cấp độ tham chiếu nếu hệ thống có cung cấp). Mã cấp độ (nếu có) chỉ dùng để điều chỉnh kỳ vọng về kỹ năng viết; nếu không cung cấp cấp độ hoặc đề bài, đánh giá tự do theo chất lượng tiếng Nhật thực tế.
             Không quy đổi điểm sang điểm thi JLPT hoặc suy luận khả năng đỗ.
             Chấm theo 5 tiêu chí, mỗi tiêu chí thang điểm 0-10: "Nội dung & ý tưởng", "Ngữ pháp",
             "Từ vựng", "Cấu trúc & bố cục", "Chính tả & cách dùng Kanji".
@@ -474,7 +473,7 @@ namespace RikiPath.Application.Services
 
         private static string? ValidateSubmitRequest(SubmitPracticeRequest request)
         {
-            if (request.Type != SubmissionType.Speaking && request.CertificateLevelId <= 0)
+            if (request.Type is not (SubmissionType.Speaking or SubmissionType.Writing) && request.CertificateLevelId <= 0)
                 return "Vui lòng chọn cấp độ JLPT.";
 
             switch (request.Type)
