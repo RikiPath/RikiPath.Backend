@@ -842,8 +842,8 @@ namespace RikiPath.Infrastructure.Migrations
                     PrerequisiteLessonId = table.Column<int>(type: "integer", nullable: true),
                     LearningObjectives = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
                     SourceProvenance = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
-                    CertificationLevelId = table.Column<int>(type: "integer", nullable: false),
-                    SkillId = table.Column<int>(type: "integer", nullable: false),
+                    CertificationLevelId = table.Column<int>(type: "integer", nullable: true),
+                    SkillId = table.Column<int>(type: "integer", nullable: true),
                     Status = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false, defaultValue: "Published"),
                     Version = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
                     UnpublishedAtUtc = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -1837,7 +1837,7 @@ namespace RikiPath.Infrastructure.Migrations
                     CertificateLevelId = table.Column<int>(type: "integer", nullable: true),
                     LanguageSkillId = table.Column<int>(type: "integer", nullable: false),
                     SortOrder = table.Column<int>(type: "integer", nullable: false),
-                    PassingScorePercent = table.Column<double>(type: "double precision", nullable: false, defaultValue: 70.0),
+                    PassingScorePercent = table.Column<double>(type: "double precision", nullable: false),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
                     CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
@@ -2020,6 +2020,8 @@ namespace RikiPath.Infrastructure.Migrations
                     SkillId = table.Column<int>(type: "integer", nullable: false),
                     CertificationSectionId = table.Column<int>(type: "integer", nullable: false),
                     DurationMinutes = table.Column<int>(type: "integer", nullable: true),
+                    MaxScore = table.Column<double>(type: "double precision", nullable: false),
+                    PassingScore = table.Column<double>(type: "double precision", nullable: true),
                     Instructions = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
                     SectionPolicyJson = table.Column<string>(type: "jsonb", nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
@@ -2304,34 +2306,6 @@ namespace RikiPath.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "PracticeQuestions",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    ImageUrl = table.Column<string>(type: "text", nullable: true),
-                    QuestionText = table.Column<string>(type: "text", nullable: false),
-                    Explanation = table.Column<string>(type: "text", nullable: true),
-                    SortOrder = table.Column<int>(type: "integer", nullable: false),
-                    PracticeExerciseId = table.Column<int>(type: "integer", nullable: false),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_PracticeQuestions", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_PracticeQuestions_PracticeExercises_PracticeExerciseId",
-                        column: x => x.PracticeExerciseId,
-                        principalTable: "PracticeExercises",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "MentorTeachingProposalEvents",
                 columns: table => new
                 {
@@ -2516,6 +2490,7 @@ namespace RikiPath.Infrastructure.Migrations
                     AiProvenanceJson = table.Column<string>(type: "jsonb", nullable: true),
                     ContentFingerprint = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
                     MockTestSectionId = table.Column<int>(type: "integer", nullable: true),
+                    PracticeExerciseId = table.Column<int>(type: "integer", nullable: true),
                     Version = table.Column<int>(type: "integer", nullable: false),
                     ParentPassageId = table.Column<int>(type: "integer", nullable: true),
                     IsArchivedVersion = table.Column<bool>(type: "boolean", nullable: false),
@@ -2534,6 +2509,12 @@ namespace RikiPath.Infrastructure.Migrations
                         principalTable: "MockTestSections",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_ContentPassages_PracticeExercises_PracticeExerciseId",
+                        column: x => x.PracticeExerciseId,
+                        principalTable: "PracticeExercises",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
                 });
 
             migrationBuilder.CreateTable(
@@ -2673,34 +2654,6 @@ namespace RikiPath.Infrastructure.Migrations
                         principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "PracticeQuestionOptions",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    ImageUrl = table.Column<string>(type: "text", nullable: true),
-                    OptionText = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
-                    IsCorrect = table.Column<bool>(type: "boolean", nullable: false),
-                    SortOrder = table.Column<int>(type: "integer", nullable: false),
-                    PracticeQuestionId = table.Column<int>(type: "integer", nullable: false),
-                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_PracticeQuestionOptions", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_PracticeQuestionOptions_PracticeQuestions_PracticeQuestionId",
-                        column: x => x.PracticeQuestionId,
-                        principalTable: "PracticeQuestions",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
                 });
 
             migrationBuilder.CreateTable(
@@ -2952,6 +2905,37 @@ namespace RikiPath.Infrastructure.Migrations
                         name: "FK_StudyCohortMentorInvitations_Users_MentorId",
                         column: x => x.MentorId,
                         principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "StudyCohortPreparationMaterials",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    CohortId = table.Column<int>(type: "integer", nullable: false),
+                    FileKey = table.Column<Guid>(type: "uuid", nullable: false),
+                    StorageReference = table.Column<string>(type: "character varying(1024)", maxLength: 1024, nullable: false),
+                    ObjectPath = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: false),
+                    FileName = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                    ContentType = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                    SizeBytes = table.Column<long>(type: "bigint", nullable: false),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false),
+                    UploadedByUserId = table.Column<int>(type: "integer", nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    UpdatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_StudyCohortPreparationMaterials", x => x.Id);
+                    table.CheckConstraint("CK_StudyCohortPreparationMaterial_Size", "\"SizeBytes\" > 0 AND \"SizeBytes\" <= 104857600");
+                    table.CheckConstraint("CK_StudyCohortPreparationMaterial_SortOrder", "\"SortOrder\" >= 0");
+                    table.ForeignKey(
+                        name: "FK_StudyCohortPreparationMaterials_StudyCohorts_CohortId",
+                        column: x => x.CohortId,
+                        principalTable: "StudyCohorts",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                 });
@@ -3215,6 +3199,42 @@ namespace RikiPath.Infrastructure.Migrations
                         name: "FK_MockQuestions_MockTestSections_PracticeTestSectionId",
                         column: x => x.PracticeTestSectionId,
                         principalTable: "MockTestSections",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "PracticeQuestions",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    ImageUrl = table.Column<string>(type: "text", nullable: true),
+                    QuestionText = table.Column<string>(type: "text", nullable: false),
+                    Explanation = table.Column<string>(type: "text", nullable: true),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false),
+                    Points = table.Column<double>(type: "double precision", nullable: false, defaultValue: 1.0),
+                    PracticeExerciseId = table.Column<int>(type: "integer", nullable: false),
+                    ContentPassageId = table.Column<int>(type: "integer", nullable: true),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_PracticeQuestions", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_PracticeQuestions_ContentPassages_ContentPassageId",
+                        column: x => x.ContentPassageId,
+                        principalTable: "ContentPassages",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_PracticeQuestions_PracticeExercises_PracticeExerciseId",
+                        column: x => x.PracticeExerciseId,
+                        principalTable: "PracticeExercises",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                 });
@@ -3723,6 +3743,34 @@ namespace RikiPath.Infrastructure.Migrations
                         name: "FK_MockQuestionOptions_MockQuestions_PracticeQuestionId",
                         column: x => x.PracticeQuestionId,
                         principalTable: "MockQuestions",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "PracticeQuestionOptions",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    ImageUrl = table.Column<string>(type: "text", nullable: true),
+                    OptionText = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
+                    IsCorrect = table.Column<bool>(type: "boolean", nullable: false),
+                    SortOrder = table.Column<int>(type: "integer", nullable: false),
+                    PracticeQuestionId = table.Column<int>(type: "integer", nullable: false),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    ModifiedDate = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    ModifiedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_PracticeQuestionOptions", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_PracticeQuestionOptions_PracticeQuestions_PracticeQuestionId",
+                        column: x => x.PracticeQuestionId,
+                        principalTable: "PracticeQuestions",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                 });
@@ -5885,6 +5933,11 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "PassageIdentity");
 
             migrationBuilder.CreateIndex(
+                name: "IX_ContentPassages_PracticeExerciseId",
+                table: "ContentPassages",
+                column: "PracticeExerciseId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_CourseAuditEntries_CourseId",
                 table: "CourseAuditEntries",
                 column: "CourseId");
@@ -7101,6 +7154,11 @@ namespace RikiPath.Infrastructure.Migrations
                 column: "PracticeQuestionId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_PracticeQuestions_ContentPassageId",
+                table: "PracticeQuestions",
+                column: "ContentPassageId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_PracticeQuestions_PracticeExerciseId",
                 table: "PracticeQuestions",
                 column: "PracticeExerciseId");
@@ -7332,6 +7390,17 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "IX_StudyCohortMentorInvitations_MentorId_Status",
                 table: "StudyCohortMentorInvitations",
                 columns: new[] { "MentorId", "Status" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StudyCohortPreparationMaterials_CohortId_SortOrder_Id",
+                table: "StudyCohortPreparationMaterials",
+                columns: new[] { "CohortId", "SortOrder", "Id" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_StudyCohortPreparationMaterials_FileKey",
+                table: "StudyCohortPreparationMaterials",
+                column: "FileKey",
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_StudyCohorts_GroupPolicyId",
@@ -7747,6 +7816,9 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "StudyCohortMentorInvitations");
 
             migrationBuilder.DropTable(
+                name: "StudyCohortPreparationMaterials");
+
+            migrationBuilder.DropTable(
                 name: "StudyCourseHomework");
 
             migrationBuilder.DropTable(
@@ -7843,9 +7915,6 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "StudyCourses");
 
             migrationBuilder.DropTable(
-                name: "PracticeExercises");
-
-            migrationBuilder.DropTable(
                 name: "MentorBookings");
 
             migrationBuilder.DropTable(
@@ -7867,19 +7936,16 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "StudyCohorts");
 
             migrationBuilder.DropTable(
-                name: "Lessons");
-
-            migrationBuilder.DropTable(
                 name: "MentorCreditGrants");
 
             migrationBuilder.DropTable(
                 name: "MockTestSections");
 
             migrationBuilder.DropTable(
-                name: "LearnerNotes");
+                name: "PracticeExercises");
 
             migrationBuilder.DropTable(
-                name: "Topics");
+                name: "LearnerNotes");
 
             migrationBuilder.DropTable(
                 name: "UserSubscriptions");
@@ -7888,10 +7954,10 @@ namespace RikiPath.Infrastructure.Migrations
                 name: "CertificateSections");
 
             migrationBuilder.DropTable(
-                name: "LanguageSkills");
+                name: "MockTests");
 
             migrationBuilder.DropTable(
-                name: "MockTests");
+                name: "Lessons");
 
             migrationBuilder.DropTable(
                 name: "NotebookFolders");
@@ -7901,6 +7967,12 @@ namespace RikiPath.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "SubscriptionPlans");
+
+            migrationBuilder.DropTable(
+                name: "LanguageSkills");
+
+            migrationBuilder.DropTable(
+                name: "Topics");
 
             migrationBuilder.DropTable(
                 name: "MentorScheduleRules");
