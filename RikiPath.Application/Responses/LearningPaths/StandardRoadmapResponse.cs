@@ -62,6 +62,9 @@ public class StandardRoadmapLessonResponse
     public int? PrerequisiteLessonId { get; set; }
     public string? LearningObjectives { get; set; }
     public string CompletionState { get; set; } = "NotStarted";
+
+    /// <summary>Advisory "Cần ôn lại" flag (Quick Check completed below its passing score). Never a lock.</summary>
+    public bool NeedsReview { get; set; }
     public bool IsRecommendedNext { get; set; }
     public bool IsRemediation { get; set; }
     public string? RecommendationReason { get; set; }

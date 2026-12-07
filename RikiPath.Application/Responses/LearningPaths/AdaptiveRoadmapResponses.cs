@@ -28,6 +28,12 @@ public class RoadmapCheckpointResponse
     public double PassingScorePercent { get; set; } = 70;
     public bool IsUnlocked { get; set; }
     public bool IsPassed { get; set; }
+
+    /// <summary>Submitted at least once (any score). A completed check never blocks the next step.</summary>
+    public bool IsCompleted { get; set; }
+
+    /// <summary>Advisory only: completed below the passing score. Never locks anything.</summary>
+    public bool NeedsReview { get; set; }
     public double? BestScorePercent { get; set; }
     public int AttemptCount { get; set; }
     public string Status { get; set; } = "Locked";
@@ -45,6 +51,9 @@ public class StandardRoadmapStageResponse
     public bool IsBridgeStage { get; set; }
     public int SortOrder { get; set; }
     public string Status { get; set; } = "NotStarted";
+
+    /// <summary>Advisory only: a lesson or check of this stage was completed below its passing score.</summary>
+    public bool NeedsReview { get; set; }
     public int TotalLessons { get; set; }
     public int CompletedLessons { get; set; }
     public int EstimatedMinutesTotal { get; set; }
