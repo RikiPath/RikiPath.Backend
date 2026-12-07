@@ -182,15 +182,9 @@ public sealed class SubscriptionAccessService(
             .OrderBy(f => f.SortOrder).ThenBy(f => f.Id)
             .ToListAsync(ct);
         var grants = ToGrantSnapshots(active);
-        var evaluatedFeatures = allFeatures.Select(f =>
-        {
-            var entitlement = EvaluateFeaturePolicy(f, grants);
-            // TEMPORARY AI TEST ACCESS: restore the original entitlement result after testing.
-            return IsTemporaryFreeAiFeature(f) && entitlement.AccessSource != "DISABLED"
-                ? entitlement with { Allowed = true, AccessSource = "TEST_FREE", RequiresCredit = false,
-                    LockReason = null, UnlockPath = null }
-                : entitlement;
-        }).ToList();
+        var evaluatedFeatures = allFeatures
+            .Select(f => EvaluateFeaturePolicy(f, grants))
+            .ToList();
         var speakingAllowed = evaluatedFeatures.FirstOrDefault(f => f.Code == FeatureCodes.AiSpeaking)?.Allowed ?? false;
         var writingAllowed = evaluatedFeatures.FirstOrDefault(f => f.Code == FeatureCodes.AiWriting)?.Allowed ?? false;
         var legacyBalances = BuildLegacyAiBalances(active);
@@ -349,10 +343,6 @@ public sealed class SubscriptionAccessService(
                 "FEATURE_DISABLED", SuspendedMessage, HttpStatusCode.Forbidden);
         if (mode == FeatureAccessModes.Free)
             return new FeatureAccessDecision(true, feature.Code, mode, "FREE", null, null, HttpStatusCode.OK);
-        // TEMPORARY AI TEST ACCESS: bypass plan and purchased-credit validation for active AI features.
-        // Remove this branch to restore EvaluateFeaturePolicy's normal entitlement checks below.
-        if (IsTemporaryFreeAiFeature(feature))
-            return new FeatureAccessDecision(true, feature.Code, mode, "TEST_FREE", null, null, HttpStatusCode.OK);
 
         var userId = claims.GetUserClaim().Id;
         var now = DateTime.UtcNow;
@@ -464,7 +454,11 @@ public sealed class SubscriptionAccessService(
                 feature.Id, feature.Code, feature.Name, feature.Description, feature.Category,
                 mode, false, creditsRemaining >= creditCost, creditsRemaining >= creditCost ? "CREDIT" : "LOCKED",
                 null, true, creditsRemaining,
-                creditsRemaining >= creditCost ? null : "Bạn không đủ lượt AI để thực hiện thao tác này.",
+                creditsRemaining >= creditCost
+                    ? null
+                    : (creditsRemaining <= 0
+                        ? "Bạn chưa có lượt AI nào. Mua gói lượt AI để sử dụng tính năng này."
+                        : "Bạn không đủ lượt AI để thực hiện thao tác này."),
                 creditsRemaining >= creditCost ? null : "/plans/",
                 routes, creditCost),
 
@@ -475,7 +469,11 @@ public sealed class SubscriptionAccessService(
                 matchingPlan?.PlanName, true, creditsRemaining,
                 matchingPlan is null
                     ? $"Tính năng {feature.Name} yêu cầu gói học phù hợp và lượt AI."
-                    : (creditsRemaining >= creditCost ? null : "Bạn không đủ lượt AI để thực hiện thao tác này."),
+                    : (creditsRemaining >= creditCost
+                        ? null
+                        : (creditsRemaining <= 0
+                            ? "Bạn chưa có lượt AI nào. Mua gói lượt AI để sử dụng tính năng này."
+                            : "Bạn không đủ lượt AI để thực hiện thao tác này.")),
                 matchingPlan is not null && creditsRemaining >= creditCost ? null : "/plans/",
                 routes, creditCost),
 
@@ -486,9 +484,6 @@ public sealed class SubscriptionAccessService(
     }
 
     public const string SuspendedMessage = "Tính năng này đang tạm ngừng cung cấp. Bạn có thể quay lại sử dụng khi hệ thống mở lại.";
-
-    private static bool IsTemporaryFreeAiFeature(Feature feature)
-        => string.Equals(feature.Category, "ai_services", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The one mode the engine evaluates: DISABLED while an Admin suspends the feature, otherwise its stored access
@@ -887,27 +882,6 @@ public sealed class SubscriptionAccessService(
         var actor = claims.GetUserClaim();
         if (actor.Role == Role.Mentor && feature is "speaking" or "writing")
             return await operation();
-
-        // TEMPORARY AI TEST ACCESS: comment out this return to restore paid AI credit reservation below.
-        if (actor.Role == Role.Learner)
-        {
-            var testFeatureCode = feature switch
-            {
-                "learning_path" => FeatureCodes.AiLearningPath,
-                "speaking" => FeatureCodes.AiSpeaking,
-                "writing" => FeatureCodes.AiWriting,
-                MockTestExplanationService.CreditFeature => FeatureCodes.AiMockExplanation,
-                _ => null,
-            };
-            if (testFeatureCode is not null)
-            {
-                var decision = await EvaluateFeatureAsync(testFeatureCode, ct);
-                if (!decision.Allowed)
-                    return ApiResponse<T>.Fail(decision.Message ?? SuspendedMessage, decision.StatusCode,
-                        errorCode: decision.ErrorCode ?? "FEATURE_DISABLED");
-            }
-            return await operation();
-        }
 
         var featureCode = FeatureCodeForCreditKey(feature);
         Feature? featureEntity = null;
