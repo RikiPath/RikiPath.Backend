@@ -192,6 +192,7 @@ public static class ZipExcelWorkbookNormalizer
                 throw new InvalidDataException($"PracticeQuestion dòng {question.RowNumber}: không tìm thấy bài tập '{title}'.");
             var fields = Copy(exercise);
             fields.Remove("questiontext");
+            fields.Remove("questionsortorder");
             foreach (var (key, value) in question.Fields) fields[key] = value;
             Alias(fields, "points", "questionpoints");
             Alias(fields, "correctoptions", "correctoptionnumber");
