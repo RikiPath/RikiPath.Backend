@@ -53,6 +53,15 @@ public class PracticeExercisesController(IPracticeQuizService practiceQuizServic
         return StatusCode((int)response.StatusCode, response);
     }
 
+    [HttpPost("attempts/{attemptId:int}/check-question")]
+    [RequireFeature(FeatureCodes.PracticeExercises)]
+    public async Task<IActionResult> CheckQuestion(
+        int attemptId, [FromBody] CheckPracticeQuestionRequest request, CancellationToken cancellationToken)
+    {
+        var response = await practiceQuizService.CheckQuestionAsync(attemptId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpPost("assessment-roadmap/attempts/{attemptId:int}/submit")]
     [RequireFeature(FeatureCodes.PracticeExercises)]
     public async Task<IActionResult> SubmitAssessmentRoadmapAttempt(

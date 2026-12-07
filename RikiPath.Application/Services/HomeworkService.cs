@@ -132,6 +132,8 @@ public sealed partial class HomeworkService(
             return ApiResponse<List<int>>.Fail("Bạn chỉ được giao bài tập cho lớp nhóm do mình phụ trách.", HttpStatusCode.Forbidden);
         if (cohort.Status is "Cancelled" or "Draft")
             return ApiResponse<List<int>>.Fail("Lớp học đã bị hủy hoặc chưa mở; không thể giao bài tập.", HttpStatusCode.Conflict);
+        if (cohort.Status == "Completed")
+            return ApiResponse<List<int>>.Fail(ClassRecordLock.Message, HttpStatusCode.Conflict, ClassRecordLock.ErrorCode);
 
         var validSessions = cohort.Sessions
             .Where(s => s.Availability is not null
@@ -142,9 +144,8 @@ public sealed partial class HomeworkService(
             .ToList();
         var firstValidSessionStartUtc = BusinessDateHelper.EnsureUtc(
             validSessions.FirstOrDefault()?.Availability.StartTime ?? cohort.StartsAt);
-        var eligibleEnrollmentStatus = cohort.Status == "Completed" ? "Completed" : "Active";
         var activeEnrollments = cohort.Enrollments
-            .Where(e => e.PaymentStatus is "Paid" or "PartiallyRefunded" && e.Status == eligibleEnrollmentStatus)
+            .Where(e => e.PaymentStatus is "Paid" or "PartiallyRefunded" && e.Status == "Active")
             .ToList();
         var confirmedLearnerCount = activeEnrollments.Select(e => e.LearnerId).Distinct().Count();
         if (confirmedLearnerCount < 1)
@@ -287,6 +288,11 @@ public sealed partial class HomeworkService(
                 : string.Empty;
             notifications.Add(await NotifyAsync(learnerId, "Bạn được giao bài tập mới", $"{cleanTitle}{dueText}", cohortId, ct,
                 assignmentGroupKey: groupKey));
+        }
+        if (await ClassRecordLock.IsCompletedAsync(unit, cohortId, ct))
+        {
+            await DiscardUnsavedUploadsAsync(uploadedInRequest);
+            return ApiResponse<List<int>>.Fail(ClassRecordLock.Message, HttpStatusCode.Conflict, ClassRecordLock.ErrorCode);
         }
         try
         {

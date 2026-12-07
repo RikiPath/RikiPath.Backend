@@ -4,6 +4,12 @@ namespace RikiPath.Application.Requests.Reviews;
 
 public class EnrollSrsCardRequest
 {
+    /// <summary>
+    /// The learner just got this item wrong (lesson quiz / "Chưa nhớ" flashcard): an existing active card whose next
+    /// review is later than tomorrow is pulled back to tomorrow ("Rescheduled") instead of being skipped.
+    /// </summary>
+    public bool PrioritizeReview { get; set; }
+
     public int? VocabularyId { get; set; }
     public int? KanjiId { get; set; }
     public int? GrammarPatternId { get; set; }

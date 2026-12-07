@@ -739,7 +739,7 @@ namespace RikiPath.Application.Services
                 await unitOfWork.ExecuteInTransactionAsync(async token =>
                 {
                     await unitOfWork.UserAccounts.GetByIdForUpdateAsync(userId, token);
-                    outcome = await EnrollResolvedCandidateAsync(userId, resolved.Result!, request.ReactivateIfArchived, token);
+                    outcome = await EnrollResolvedCandidateAsync(userId, resolved.Result!, request.ReactivateIfArchived, token, request.PrioritizeReview);
                     await unitOfWork.SaveChangesAsync(token);
                 }, cancellationToken);
 
@@ -785,14 +785,16 @@ namespace RikiPath.Application.Services
                 await unitOfWork.ExecuteInTransactionAsync(async token =>
                 {
                     await unitOfWork.UserAccounts.GetByIdForUpdateAsync(userId, token);
-                    foreach (var candidate in candidates)
+                    for (var i = 0; i < candidates.Count; i++)
                     {
-                        var outcome = await EnrollResolvedCandidateAsync(userId, candidate, reactivateIfArchived: true, token);
+                        var outcome = await EnrollResolvedCandidateAsync(
+                            userId, candidates[i], reactivateIfArchived: true, token, request.Cards[i].PrioritizeReview);
                         switch (outcome.Action)
                         {
                             case "Created": result.CreatedCount++; break;
                             case "LinkedSource": result.LinkedCount++; break;
                             case "Reactivated": result.ReactivatedCount++; break;
+                            case "Rescheduled": result.RescheduledCount++; break;
                             default: result.SkippedCount++; break;
                         }
                         result.Cards.Add(outcome.Card);
@@ -1950,7 +1952,8 @@ namespace RikiPath.Application.Services
             int userId,
             ResolvedCardCandidate c,
             bool reactivateIfArchived,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool prioritizeReview = false)
         {
             var utcNow = DateTime.UtcNow;
             var existing = await unitOfWork.ReviewCards.FindExistingCardAsync(
@@ -2001,7 +2004,18 @@ namespace RikiPath.Application.Services
                 }
                 else
                 {
-                    if (sourceAdded)
+                    var tomorrow = utcNow.Date.AddDays(1);
+                    if (prioritizeReview && existing.NextReviewDate > tomorrow)
+                    {
+                        // Fresh mistake on a card scheduled far ahead: review it again tomorrow (idempotent: a second
+                        // sync the same day finds NextReviewDate == tomorrow and reports AlreadyExists/LinkedSource).
+                        existing.NextReviewDate = tomorrow;
+                        existing.ModifiedDate = utcNow;
+                        existing.Revision++;
+                        unitOfWork.ReviewCards.Update(existing);
+                        action = "Rescheduled";
+                    }
+                    else if (sourceAdded)
                     {
                         existing.ModifiedDate = utcNow;
                         unitOfWork.ReviewCards.Update(existing);

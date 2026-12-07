@@ -41,10 +41,12 @@ public sealed class MentorAiClassContentService(IUnitOfWork uow, IClaimService c
             return ApiResponse<MentorAiClassContentDraft>.Fail("Chọn loại nội dung và nhập chủ đề tối đa 600 ký tự.");
 
         var cohort = await uow.StudyCohorts.Query().AsNoTracking()
-            .Where(c => c.Id == request.CohortId && c.MentorId == actor.Id && c.Status != "Cancelled")
-            .Select(c => new { c.Level }).SingleOrDefaultAsync(ct);
-        if (cohort is null)
+            .Where(c => c.Id == request.CohortId && c.MentorId == actor.Id)
+            .Select(c => new { c.Level, c.Status }).SingleOrDefaultAsync(ct);
+        if (cohort is null || cohort.Status == "Cancelled")
             return ApiResponse<MentorAiClassContentDraft>.Forbidden("Bạn không phụ trách lớp này.");
+        if (cohort.Status == "Completed")
+            return ApiResponse<MentorAiClassContentDraft>.Fail(ClassRecordLock.Message, HttpStatusCode.Conflict, ClassRecordLock.ErrorCode);
 
         var selectedLessons = new List<string>();
         if (request.Kind == "Lesson")
