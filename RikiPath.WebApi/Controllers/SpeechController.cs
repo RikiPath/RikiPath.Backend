@@ -38,7 +38,7 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
     [Authorize(Roles = "Learner,Mentor")]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("speech-session")]
     [RequestSizeLimit(27 * 1024 * 1024)]
-    public async Task<IActionResult> Transcribe([FromForm] IFormFile? audioFile, CancellationToken cancellationToken)
+    public async Task<IActionResult> Transcribe(IFormFile? audioFile, CancellationToken cancellationToken)
     {
         if (audioFile is null || audioFile.Length == 0)
             return SpeechError(400, "Vui lòng gửi bản ghi âm.");
@@ -97,7 +97,7 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
     [Authorize(Roles = "Learner,Mentor")]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("speech-session")]
     [RequestSizeLimit(2 * 1024 * 1024)]
-    public async Task<IActionResult> Clean([FromForm] IFormFile? audioFile, CancellationToken cancellationToken)
+    public async Task<IActionResult> Clean(IFormFile? audioFile, CancellationToken cancellationToken)
     {
         if (audioFile is null)
             return SpeechError(400, "Vui lòng gửi bản ghi âm.");
@@ -110,7 +110,7 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
     [HttpPost("grade")]
     [Authorize(Roles = "Learner,Mentor")]
     [RequestSizeLimit(27 * 1024 * 1024)]
-    public async Task<IActionResult> Grade([FromForm] IFormFile? audioFile, [FromForm] int? certificateLevelId = null,
+    public async Task<IActionResult> Grade(IFormFile? audioFile, [FromForm] int? certificateLevelId = null,
         [FromForm] string? topic = null, [FromForm] string? referenceText = null, CancellationToken cancellationToken = default)
     {
         if (audioFile is null || audioFile.Length == 0)
