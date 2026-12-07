@@ -20,6 +20,8 @@ public interface IPracticeQuizService
 
     Task<ApiResponse<PracticeExerciseAttemptResultResponse>> SubmitAttemptAsync(
         int attemptId, SubmitPracticeExerciseAttemptRequest request, CancellationToken cancellationToken);
+    Task<ApiResponse<PracticeQuestionCheckResponse>> CheckQuestionAsync(
+        int attemptId, CheckPracticeQuestionRequest request, CancellationToken cancellationToken);
     Task<ApiResponse<PracticeExerciseAttemptResultResponse>> SubmitAssessmentRoadmapAttemptAsync(
         int attemptId, SubmitPracticeExerciseAttemptRequest request, CancellationToken cancellationToken);
     Task<ApiResponse<PracticeExerciseAttemptResponse>> StartHomeworkAttemptAsync(

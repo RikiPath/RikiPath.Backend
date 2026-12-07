@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using RikiPath.Application.Responses;
+using RikiPath.WebApi.Infrastructure;
 using RikiPath.WebApi.Services;
 
 namespace RikiPath.WebApi.Controllers;
@@ -28,6 +29,7 @@ public sealed class MentorAiClassContentController(MentorAiClassContentService s
         return StatusCode(result.StatusCode, result);
     }
 
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
     [HttpPut("cohorts/{cohortId:int}/sessions/{sessionId:int}/notes")]
     [Authorize(Roles = "Mentor")]
     public async Task<IActionResult> SaveNotes(int cohortId, int sessionId,

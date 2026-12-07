@@ -93,6 +93,8 @@ public sealed class SrsBatchEnrollResponse
     public int CreatedCount { get; set; }
     public int LinkedCount { get; set; }
     public int ReactivatedCount { get; set; }
+    /// <summary>Existing cards whose next review was pulled forward because of <c>PrioritizeReview</c>.</summary>
+    public int RescheduledCount { get; set; }
     public int SkippedCount { get; set; }
     public List<ReviewQueueItemResponse> Cards { get; set; } = [];
 }

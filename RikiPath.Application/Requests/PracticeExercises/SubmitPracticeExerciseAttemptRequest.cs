@@ -10,3 +10,9 @@ public class PracticeExerciseAnswerRequest
     public int QuestionId { get; set; }
     public int? SelectedOptionId { get; set; }
 }
+
+public class CheckPracticeQuestionRequest
+{
+    public int QuestionId { get; set; }
+    public int SelectedOptionId { get; set; }
+}
