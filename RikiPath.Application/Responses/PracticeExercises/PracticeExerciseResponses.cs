@@ -93,7 +93,16 @@ public class PracticeExerciseAttemptResultResponse
     public int TotalQuestions { get; set; }
     public double MinimumPassingScorePercent { get; set; }
     public bool Passed { get; set; }
+
+    /// <summary>Advisory: the score is below the passing score. The attempt still completes the lesson.</summary>
+    public bool NeedsReview { get; set; }
     public bool UnlocksNextLearningPathDay { get; set; }
+
+    /// <summary>
+    /// Lesson vocabulary the learner got wrong in this Quick Check (or keeps getting wrong), not yet in their SRS deck.
+    /// Only suggested; the learner decides whether to add them through the existing SRS enroll endpoint.
+    /// </summary>
+    public List<RikiPath.Application.Responses.Reviews.SrsSuggestedCardResponse> ReviewVocabularySuggestions { get; set; } = [];
 
     /// <summary>
     /// Roadmap progression after this submission (Standard roadmap Quick Checks and checkpoints only), read back
@@ -106,14 +115,15 @@ public class PracticeExerciseAttemptResultResponse
 }
 
 /// <summary>
-/// What a roadmap submission changed. <see cref="Milestone"/> is only set on a real transition (first pass):
-/// LESSON_COMPLETED, STAGE_CHECKPOINT_UNLOCKED (last lesson done → stage check opens), STAGE_COMPLETED,
-/// ROADMAP_COMPLETED. A retake of something already passed reports NONE; a failed attempt reports NOT_PASSED.
+/// What a roadmap submission changed. <see cref="Milestone"/> is only set on a real transition (first completed
+/// attempt, at any score): LESSON_COMPLETED, STAGE_CHECKPOINT_UNLOCKED (last lesson done → stage check opens),
+/// STAGE_COMPLETED, ROADMAP_COMPLETED. A retake of something already completed reports NONE.
 /// </summary>
 public class RoadmapProgressionResponse
 {
     public string Milestone { get; set; } = "NONE";
     public bool WasAlreadyPassed { get; set; }
+    public bool WasAlreadyCompleted { get; set; }
     public int? LessonId { get; set; }
     public string? LessonTitle { get; set; }
     public int? StageId { get; set; }

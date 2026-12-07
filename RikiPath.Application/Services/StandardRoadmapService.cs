@@ -356,24 +356,23 @@ public sealed class StandardRoadmapService(
                     : (double?)null;
                 var stat = hasQc && qc is not null && statsByExercise.TryGetValue(qc.Id, out var s) ? s : null;
                 var qcPassed = hasQc && qcPassing.HasValue && stat is { HasAnyScore: true } && stat.BestScore >= qcPassing.Value;
-                var studied = (progress?.IsCompleted == true || progress?.ProgressPercent >= 100) || qcPassed;
+                var qcAttempted = hasQc && stat is { Count: > 0 };
+                var studied = (progress?.IsCompleted == true || progress?.ProgressPercent >= 100) || qcAttempted;
 
-                // Lesson clears when its QuickCheck passes, OR (no QuickCheck exists and lesson is studied)
-                var cleared = hasQc ? qcPassed : studied;
+                // Completion is separate from mastery: a lesson completes once its Quick Check is submitted at any
+                // score (or, without a Quick Check, once it is studied). The score only drives the advisory flag.
+                var cleared = hasQc ? qcAttempted : studied;
                 if (cleared) clearedLessonIds.Add(lesson.Id);
+                var needsReview = cleared && ((qcAttempted && !qcPassed) || profileResult.FailedLessonIds.Contains(lesson.Id));
 
                 var viewed = progress is not null && (progress.ProgressPercent > 0 || progress.FirstViewedAt.HasValue);
                 var state = cleared
                     ? "Completed"
-                    : profileResult.FailedLessonIds.Contains(lesson.Id) || (stat is { Count: > 0 } && !qcPassed)
-                        ? "NeedsReview"
-                        : stat is { Count: > 0 }
-                            ? "PracticeAttempted"
-                            : studied
-                                ? "Studied"
-                                : viewed
-                                    ? "Viewed"
-                                    : "NotStarted";
+                    : studied
+                        ? "Studied"
+                        : viewed
+                            ? "Viewed"
+                            : "NotStarted";
 
                 var dto = new StandardRoadmapLessonResponse
                 {
@@ -397,6 +396,7 @@ public sealed class StandardRoadmapService(
                     IsStudied = studied,
                     IsCompleted = cleared,
                     CompletionState = state,
+                    NeedsReview = needsReview,
                     BestPracticeScore = stat is { HasAnyScore: true } ? Math.Round(stat.BestScore, 1) : null,
                     PracticeAttemptCount = stat?.Count ?? 0,
                     QuickCheckExerciseId = hasQc && qc is not null ? qc.Id : null,
@@ -451,6 +451,7 @@ public sealed class StandardRoadmapService(
                         statsByExercise.TryGetValue(gq.Id, out var gStat);
                         var gqPassing = gq.PassingScorePercent;
                         var isPassed = gStat is { HasAnyScore: true } && gStat.BestScore >= gqPassing;
+                        var isDone = gStat is { Count: > 0 };
                         var unlocked = allCleared || allStudied;
                         groupQuiz = new RoadmapCheckpointResponse
                         {
@@ -463,23 +464,24 @@ public sealed class StandardRoadmapService(
                             PassingScorePercent = gqPassing,
                             IsUnlocked = unlocked,
                             IsPassed = isPassed,
+                            IsCompleted = isDone,
+                            NeedsReview = isDone && !isPassed,
                             BestScorePercent = gStat is { HasAnyScore: true } ? Math.Round(gStat.BestScore, 1) : null,
                             AttemptCount = gStat?.Count ?? 0,
-                            Status = !unlocked ? "Locked" : isPassed ? "Passed" : gStat is { Count: > 0 } ? "NeedsReview" : "Available",
+                            Status = !unlocked ? "Locked" : isPassed ? "Passed" : isDone ? "Completed" : "Available",
                             LockReason = unlocked ? null : "Hoàn thành các bài học trong chặng để mở Quiz củng cố.",
                         };
                     }
                 }
 
-                var stageHasFailure = stageLessons.Any(l => l.CompletionState == "NeedsReview") || groupQuiz?.Status == "NeedsReview";
+                // Stage completion = every lesson and required check completed, independent of the score.
+                var stageNeedsReview = stageLessons.Any(l => l.NeedsReview) || groupQuiz is { NeedsReview: true };
                 var stageHasProgress = stageLessons.Any(l => l.CompletionState != "NotStarted") || groupQuiz is { AttemptCount: > 0 };
-                var stageStatus = allCleared && (groupQuiz is null || groupQuiz.IsPassed)
+                var stageStatus = allCleared && (groupQuiz is null || groupQuiz.IsCompleted)
                     ? "Completed"
-                    : stageHasFailure
-                        ? "NeedsReview"
-                        : stageHasProgress
-                            ? "InProgress"
-                            : "NotStarted";
+                    : stageHasProgress
+                        ? "InProgress"
+                        : "NotStarted";
 
                 var defaultStageTitle = group.Key.IsBridge
                     ? $"Củng cố nền tảng JLPT {group.Key.LevelCode}"
@@ -498,6 +500,7 @@ public sealed class StandardRoadmapService(
                     IsBridgeStage = group.Key.IsBridge,
                     SortOrder = stageOrder++,
                     Status = stageStatus,
+                    NeedsReview = stageNeedsReview,
                     TotalLessons = stageLessons.Count,
                     CompletedLessons = stageLessons.Count(l => l.IsCompleted),
                     EstimatedMinutesTotal = stageLessons.Sum(l => l.EstimatedMinutes),
@@ -522,6 +525,7 @@ public sealed class StandardRoadmapService(
                 statsByExercise.TryGetValue(sa.Id, out var sStat);
                 var saPassing = sa.PassingScorePercent;
                 var saPassed = sStat is { HasAnyScore: true } && sStat.BestScore >= saPassing;
+                var saDone = sStat is { Count: > 0 };
 
                 anchorStage.StageAssessment = new RoadmapCheckpointResponse
                 {
@@ -534,26 +538,21 @@ public sealed class StandardRoadmapService(
                     PassingScorePercent = saPassing,
                     IsUnlocked = levelReady,
                     IsPassed = saPassed,
+                    IsCompleted = saDone,
+                    NeedsReview = saDone && !saPassed,
                     BestScorePercent = sStat is { HasAnyScore: true } ? Math.Round(sStat.BestScore, 1) : null,
                     AttemptCount = sStat?.Count ?? 0,
-                    Status = !levelReady ? "Locked" : saPassed ? "Passed" : sStat is { Count: > 0 } ? "NeedsReview" : "Available",
+                    Status = !levelReady ? "Locked" : saPassed ? "Passed" : saDone ? "Completed" : "Available",
                     LockReason = levelReady ? null : $"Hoàn thành các bài học cấp {levelGroup.Key} để mở đánh giá cuối chặng.",
                 };
 
                 if (sa.QuestionCount > 0)
                 {
+                    // The level assessment is a required check: the stage completes once it is submitted (any
+                    // score); "Mastered" stays reserved for a passing score.
                     if (anchorStage.Status == "Completed")
-                    {
-                        anchorStage.Status = saPassed
-                            ? "Mastered"
-                            : sStat is { Count: > 0 }
-                                ? "NeedsReview"
-                                : "InProgress";
-                    }
-                    else if (!saPassed && sStat is { Count: > 0 } && anchorStage.Status == "InProgress")
-                    {
-                        anchorStage.Status = "NeedsReview";
-                    }
+                        anchorStage.Status = saPassed ? "Mastered" : saDone ? "Completed" : "InProgress";
+                    if (saDone && !saPassed) anchorStage.NeedsReview = true;
                 }
             }
 
@@ -642,11 +641,11 @@ public sealed class StandardRoadmapService(
     }
 
     /// <summary>
-    /// Sequential gate over the ordered roadmap: once a step is not cleared, every later unfinished lesson is locked
-    /// and every later checkpoint stays closed. Lessons clear by passing their Quick Check (or by being studied when
-    /// they have none); a Group Quiz / Stage Assessment gates the following steps only when it has questions, so an
-    /// empty checkpoint never deadlocks the roadmap. Completed lessons stay open for review; explicit prerequisites
-    /// from Pass 2 are kept.
+    /// Sequential gate over the ordered roadmap: once a step is not completed, every later unfinished lesson is locked
+    /// and every later checkpoint stays closed. Lessons complete by submitting their Quick Check at any score (or by
+    /// being studied when they have none); a Group Quiz / Stage Assessment gates the following steps only until it is
+    /// submitted once (any score) and only when it has questions, so an empty checkpoint never deadlocks the roadmap.
+    /// A low score never re-locks anything. Completed lessons stay open for review; Pass 2 prerequisites are kept.
     /// </summary>
     private static void ApplySequentialLocks(List<StandardRoadmapStageResponse> stages)
     {
@@ -663,13 +662,13 @@ public sealed class StandardRoadmapService(
             foreach (var checkpoint in new[] { stage.GroupQuiz, stage.StageAssessment })
             {
                 if (checkpoint is null || checkpoint.QuestionCount <= 0) continue;
-                if (blocked && !checkpoint.IsPassed && checkpoint.IsUnlocked)
+                if (blocked && !checkpoint.IsCompleted && checkpoint.IsUnlocked)
                 {
                     checkpoint.IsUnlocked = false;
                     checkpoint.Status = "Locked";
                     checkpoint.LockReason = checkpointLockReason;
                 }
-                if (!checkpoint.IsPassed) blocked = true;
+                if (!checkpoint.IsCompleted) blocked = true;
             }
         }
     }

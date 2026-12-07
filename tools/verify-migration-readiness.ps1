@@ -209,10 +209,11 @@ try {
         Write-Warning ("Unexpected DB migration IDs: {0}" -f ($unexpectedExtra -join ', '))
     }
 
-    if ('20261121010126_InitialCreate' -in $pending) {
+    $pendingInitialCreate = $pending | Where-Object { $_ -like '*_InitialCreate' } | Select-Object -First 1
+    if ($pendingInitialCreate) {
         $hasAdminAudit = (Invoke-ReadOnlySql "SELECT (to_regclass('public.""AdminAuditLogs""') IS NOT NULL)::text" | Select-Object -First 1)
         if ($hasAdminAudit -eq 'true') {
-            Write-Warning 'PRE-SQUASH DRIFT DETECTED: 20261121010126_InitialCreate is pending while "AdminAuditLogs" already exists. Do NOT run InitialCreate or blind dotnet ef database update on this database.'
+            Write-Warning "PRE-SQUASH DRIFT DETECTED: $pendingInitialCreate is pending while ""AdminAuditLogs"" already exists. Do NOT run InitialCreate or blind dotnet ef database update on this database."
         }
     }
 
