@@ -30,10 +30,6 @@ public class LearnerEssayController(ILearnerEssayService essayService,
     public async Task<IActionResult> Scan(
         [FromForm] EssayImageRequest request,
         CancellationToken cancellationToken)
-        // TEMPORARY AI TEST ACCESS: restore the purchase check after testing.
-        // => (await subscriptions.GetAccessAsync(cancellationToken)).Writing
-        //     ? Respond(await essayService.ScanAsync(request.Image, cancellationToken))
-        //     : StatusCode(403, new { errorCode = "WRITING_PACKAGE_REQUIRED", errorMessage = "Bạn cần gói luyện viết." });
         => Respond(await essayService.ScanAsync(request.Image, cancellationToken));
 
     [HttpGet]
@@ -57,10 +53,6 @@ public class LearnerEssayController(ILearnerEssayService essayService,
         int id,
         [FromForm] EssayImageRequest request,
         CancellationToken cancellationToken)
-        // TEMPORARY AI TEST ACCESS: restore the purchase check after testing.
-        // => (await subscriptions.GetAccessAsync(cancellationToken)).Writing
-        //     ? Respond(await essayService.RescanAsync(id, request.Image, cancellationToken))
-        //     : StatusCode(403, new { errorCode = "WRITING_PACKAGE_REQUIRED", errorMessage = "Bạn cần gói luyện viết." });
         => Respond(await essayService.RescanAsync(id, request.Image, cancellationToken));
 
     /// <summary>
@@ -91,7 +83,7 @@ public class LearnerEssayController(ILearnerEssayService essayService,
             GradeWithAi = true,
             TextContent = essay.Result.ContentText,
             ImageUrl = essay.Result.ImageUrl,
-            CertificateLevelId = request.CertificateLevelId,
+            CertificateLevelId = request.CertificateLevelId ?? 0,
             Topic = request.Topic,
         };
         var result = await subscriptions.UseAiAsync("writing",
@@ -120,7 +112,7 @@ public class GradeConfirmedEssayRequest
 {
     /// <summary>Nội dung sau khi người học kiểm tra và lưu vào bài viết.</summary>
     public string ConfirmedText { get; set; } = string.Empty;
-    public int CertificateLevelId { get; set; }
+    public int? CertificateLevelId { get; set; }
     public string? Topic { get; set; }
 }
 
