@@ -36,7 +36,6 @@ public static class JlptSkillAssessmentPolicy
         IReadOnlyList<SectionResultItem>? skillEvidence = null)
     {
         const int minimumSample = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel;
-        var comparisonCode = PlacementAssessmentModePolicy.ComparisonLevel(targetCode);
         return Enum.GetValues<JlptStudySkill>().Select(skill =>
         {
             var sections = (skillEvidence ?? placement.Sections).Where(section =>
@@ -52,7 +51,7 @@ public static class JlptSkillAssessmentPolicy
                 if (EvidenceRank(code) == 0 && placement.LevelBreakdowns.Count == 1)
                     code = placement.LevelBreakdowns[0].JlptLevelName;
                 return new { Section = section, Code = (code ?? "").Trim().ToUpperInvariant() };
-            }).Where(x => EvidenceRank(x.Code) > 0)
+            }).Where(x => string.Equals(x.Code, targetCode, StringComparison.OrdinalIgnoreCase))
                 .GroupBy(x => x.Code)
                 .Select(group => new LearningPathSkillLevelEvidence
                 {
@@ -63,44 +62,27 @@ public static class JlptSkillAssessmentPolicy
                     MeetsPlanningThreshold = group.Sum(x => x.Section.TotalCount) >= minimumSample &&
                         group.Sum(x => x.Section.CorrectCount) * 100d / group.Sum(x => x.Section.TotalCount) >= 80
                 }).OrderBy(x => EvidenceRank(x.LevelCode)).ToList();
-            var supported = levels.Where(x => x.MeetsPlanningThreshold).LastOrDefault();
-            var highest = levels.LastOrDefault();
             var targetEvidence = levels.FirstOrDefault(level => level.LevelCode == targetCode && level.TotalCount >= minimumSample);
-            var lowerEvidence = levels.FirstOrDefault(level => level.LevelCode == comparisonCode && level.TotalCount >= minimumSample);
-            var inconsistent = targetEvidence is { MeetsPlanningThreshold: true } && lowerEvidence is { ScorePercent: < 50 };
-            string? recommendedStudyLevel = null;
-            if (targetEvidence is not null && (comparisonCode is null || lowerEvidence is not null))
-            {
-                recommendedStudyLevel = targetEvidence.MeetsPlanningThreshold && !inconsistent
-                    ? targetCode
-                    : comparisonCode ?? targetCode;
-            }
-            var band = lowerEvidence is { MeetsPlanningThreshold: true } && supported == lowerEvidence &&
-                targetEvidence is { MeetsPlanningThreshold: false, ScorePercent: >= 50 }
-                ? $"{lowerEvidence.LevelCode}–{targetEvidence.LevelCode}"
-                : null;
-            var total = sections.Sum(x => x.TotalCount);
-            var correct = sections.Sum(x => x.CorrectCount);
-            var sufficient = !inconsistent && levels.Any(x => x.TotalCount >= minimumSample);
-            var estimated = inconsistent ? null : supported?.LevelCode;
+            var total = levels.Sum(x => x.TotalCount);
+            var correct = levels.Sum(x => x.CorrectCount);
+            var sufficient = targetEvidence is not null;
+            var estimated = targetEvidence is { MeetsPlanningThreshold: true } ? targetCode : null;
             var result = new LearningPathSectionAssessmentResponse
             {
                 SkillCode = skill.ToString().ToLowerInvariant(), Skill = Label(skill), SectionTitle = Label(skill),
                 TargetLevelCode = targetCode, HasData = total > 0, HasSufficientEvidence = sufficient,
-                EstimatedLevelCode = estimated, EstimatedLevelBand = band, HighestTestedLevelCode = highest?.LevelCode,
-                RecommendedStudyLevelCode = recommendedStudyLevel,
+                EstimatedLevelCode = estimated, EstimatedLevelBand = null, HighestTestedLevelCode = levels.LastOrDefault()?.LevelCode,
+                RecommendedStudyLevelCode = targetEvidence is not null ? targetCode : null,
                 CorrectCount = correct, TotalCount = total,
                 ScorePercent = total > 0 ? Math.Round(correct * 100d / total, 2) : null,
                 LevelBreakdowns = levels,
-                Priority = !sufficient ? "needs_assessment" : estimated is null || EvidenceRank(estimated) < EvidenceRank(targetCode) ? "high" : "maintenance"
+                Priority = !sufficient ? "needs_assessment" : estimated is null ? "high" : "maintenance"
             };
-            result.Comment = (inconsistent, sufficient, band, estimated) switch
+            result.Comment = (sufficient, estimated) switch
             {
-                (true, _, _, _) => $"{result.Skill}: kết quả ở {comparisonCode} và {targetCode} chưa nhất quán. Cần thêm dữ liệu để xác nhận cấp độ.",
-                (_, false, _, _) => $"{result.Skill}: chưa đủ câu hỏi hợp lệ để ước lượng cấp độ.",
-                (_, _, not null, _) => $"{result.Skill}: đạt ngưỡng ở {comparisonCode} và đang tiến gần {targetCode}.",
-                (_, _, _, null) => $"{result.Skill}: chưa đạt ngưỡng ở các cấp đã kiểm tra. Nên ôn lại kiến thức nền của kỹ năng này.",
-                _ => $"{result.Skill}: kết quả phù hợp khoảng {estimated}, với mục tiêu ôn {targetCode}.",
+                (false, _) => $"{result.Skill}: chưa đủ câu hỏi hợp lệ ở {targetCode} để ước lượng năng lực.",
+                (_, null) => $"{result.Skill}: chưa đạt ngưỡng ở {targetCode}. Nên ôn lại kỹ năng này ở cùng cấp độ.",
+                _ => $"{result.Skill}: kết quả phù hợp cấp {targetCode}.",
             };
             result.Recommendation = skill switch
             {

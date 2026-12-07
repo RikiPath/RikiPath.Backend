@@ -159,7 +159,6 @@ public sealed class StandardRoadmapService(
                     HttpStatusCode.BadRequest, "STUDY_LEVEL_REQUIRED");
 
             var targetCode = target.Code.Trim().ToUpperInvariant();
-            var comparisonCode = PlacementAssessmentModePolicy.ComparisonLevel(targetCode);
             var profileSvc = skillProfileService ?? new AdaptiveSkillProfileService(unitOfWork);
             var profileResult = await profileSvc.BuildProfileAsync(
                 userId, target.Id, targetCode, user.LastStudyDate, cancellationToken);
@@ -175,45 +174,7 @@ public sealed class StandardRoadmapService(
 
             var skillByCode = profileResult.Skills.ToDictionary(s => s.SkillCode, StringComparer.OrdinalIgnoreCase);
 
-            // Resolve optional foundation bridge level (strictly ascending order: Bridge first, Target second)
-            var allLevels = await unitOfWork.CertificateLevels.GetLearnerVisibleJlptLevelsAsync(cancellationToken);
-            CertificateLevel? bridgeLevel = null;
-            if (comparisonCode is not null)
-            {
-                var explicitStart = user.StartingCertificateLevel is { IsDeleted: false } s &&
-                    s.CertificateTypeId == target.CertificateTypeId &&
-                    JlptCurriculum.Rank(s.Code) > 0 &&
-                    JlptCurriculum.Rank(s.Code) < JlptCurriculum.Rank(targetCode)
-                    ? s
-                    : null;
-
-                var weakPlacementFoundation = profileResult.PlacementAssessments.Any(a =>
-                    a.HasSufficientEvidence &&
-                    !string.Equals(a.EstimatedLevelCode, targetCode, StringComparison.OrdinalIgnoreCase));
-
-                var weakAssessedSkills = profileResult.Skills.Any(s =>
-                    s.ProficiencyStatus == "NEEDS_REVIEW");
-
-                var declaredRank = JlptCurriculum.Rank(user.DeclaredJlptCertificateCode);
-                var lacksFoundationProof = !hasPlacementEvidence &&
-                    JlptCurriculum.Rank(targetCode) >= 3 &&
-                    declaredRank < JlptCurriculum.Rank(comparisonCode);
-
-                if (explicitStart is not null)
-                {
-                    bridgeLevel = explicitStart;
-                }
-                else if (weakPlacementFoundation || weakAssessedSkills || lacksFoundationProof)
-                {
-                    bridgeLevel = allLevels.FirstOrDefault(l =>
-                        l.CertificateTypeId == target.CertificateTypeId &&
-                        l.Code.Equals(comparisonCode, StringComparison.OrdinalIgnoreCase));
-                }
-            }
-
-            var studyLevels = bridgeLevel is not null && bridgeLevel.Id != target.Id
-                ? new[] { bridgeLevel, target }
-                : new[] { target };
+            var studyLevels = new[] { target };
 
             // Collect published catalog lessons across selected levels
             var selected = new List<(AssessmentRoadmapLesson Lesson, string SkillCode, string LevelCode, bool IsBridge)>();
@@ -225,7 +186,7 @@ public sealed class StandardRoadmapService(
             foreach (var level in studyLevels)
             {
                 var levelCode = level.Code.Trim().ToUpperInvariant();
-                var isBridge = bridgeLevel is not null && level.Id == bridgeLevel.Id && level.Id != target.Id;
+                var isBridge = false;
                 var lessons = await unitOfWork.Lessons.GetAssessmentRoadmapLessonsAsync(level.Id, userId, cancellationToken);
                 var levelSkills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -590,21 +551,17 @@ public sealed class StandardRoadmapService(
 
             var adaptiveNotice = !hasPlacementEvidence
                 ? "Lộ trình đang khởi tạo theo mục tiêu JLPT của bạn. Làm bài đánh giá năng lực hoặc các Quick Check để hệ thống đo chính xác từng kỹ năng."
-                : bridgeLevel is not null && bridgeLevel.Id != target.Id
-                    ? $"Đã bổ sung chặng cầu nối JLPT {bridgeLevel.Code} cho những kỹ năng cần củng cố trước khi vào trọn vẹn JLPT {targetCode}."
-                    : $"Lộ trình đã tối ưu theo hồ sơ kỹ năng thực tế cho mục tiêu JLPT {targetCode}.";
-
-            var activeStudyLevel = bridgeLevel ?? target;
+                : $"Lộ trình đã tối ưu theo hồ sơ kỹ năng thực tế cho mục tiêu JLPT {targetCode}.";
 
             return ApiResponse<StandardRoadmapResponse>.Success(new StandardRoadmapResponse
             {
-                CurrentStudyLevelId = activeStudyLevel.Id,
-                CurrentStudyLevelName = activeStudyLevel.Code.Trim().ToUpperInvariant(),
+                CurrentStudyLevelId = target.Id,
+                CurrentStudyLevelName = targetCode,
                 TargetJlptLevelId = target.Id,
                 TargetJlptLevelName = targetCode,
                 LearningMode = user.LearningMode == LearningMode.AiPersonalized ? "AI_PERSONALIZED" : "STANDARD",
                 PlacementAttemptId = profileResult.LatestPlacementAttemptId,
-                ComparisonLevelCode = comparisonCode,
+                ComparisonLevelCode = null,
                 TotalLessons = flatLessons.Count,
                 CompletedLessons = flatLessons.Count(row => row.IsCompleted),
                 NextLessonId = selection.NextLessonId,
