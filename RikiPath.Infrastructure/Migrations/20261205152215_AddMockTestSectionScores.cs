@@ -10,30 +10,26 @@ namespace RikiPath.Infrastructure.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<double>(
-                name: "MaxScore",
-                table: "MockTestSections",
-                type: "double precision",
-                nullable: false,
-                defaultValue: 60.0);
-
-            migrationBuilder.AddColumn<double>(
-                name: "PassingScore",
-                table: "MockTestSections",
-                type: "double precision",
-                nullable: true);
+            migrationBuilder.Sql("""
+                ALTER TABLE "MockTestSections"
+                    ADD COLUMN IF NOT EXISTS "MaxScore" double precision NOT NULL DEFAULT 60.0;
+                ALTER TABLE "MockTestSections"
+                    ALTER COLUMN "MaxScore" SET DEFAULT 60.0;
+                UPDATE "MockTestSections"
+                    SET "MaxScore" = 60.0
+                    WHERE "MaxScore" <= 0.0;
+                ALTER TABLE "MockTestSections"
+                    ADD COLUMN IF NOT EXISTS "PassingScore" double precision NULL;
+                """);
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropColumn(
-                name: "MaxScore",
-                table: "MockTestSections");
-
-            migrationBuilder.DropColumn(
-                name: "PassingScore",
-                table: "MockTestSections");
+            migrationBuilder.Sql("""
+                ALTER TABLE "MockTestSections" DROP COLUMN IF EXISTS "MaxScore";
+                ALTER TABLE "MockTestSections" DROP COLUMN IF EXISTS "PassingScore";
+                """);
         }
     }
 }

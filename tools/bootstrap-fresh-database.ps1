@@ -8,8 +8,9 @@
       1. Refuses populated databases (must have zero existing core tables).
       2. Refuses shared remote Supabase hosts unless -AllowRemoteDatabase is specified.
       3. Generates EF Core per-migration SQL scripts via dotnet-ef (when -MigrationsDir is omitted).
-      4. Ensures "__EFMigrationsHistory" exists, applies 20261121010126_InitialCreate, then
-         20261120112045_SeedFullAccessLearnerDemo, followed by all remaining canonical migrations.
+      4. Ensures "__EFMigrationsHistory" and btree_gist extension exist, applies *_InitialCreate
+         (or 20261121010126_InitialCreate + 20261120112045_SeedFullAccessLearnerDemo when present)
+         first, followed by all remaining canonical migrations in strict MigrationId order.
       5. Verifies full migration parity afterward.
 #>
 [CmdletBinding()]
@@ -136,14 +137,15 @@ try {
     }
 
     $bootstrapIds = [System.Collections.Generic.List[string]]::new()
-    if ('20261121010126_InitialCreate' -in $canonicalList) {
-        $bootstrapIds.Add('20261121010126_InitialCreate')
+    $initialCreateIds = @($canonicalList | Where-Object { $_ -like '*_InitialCreate' })
+    foreach ($ic in $initialCreateIds) {
+        $bootstrapIds.Add($ic)
     }
-    if ('20261120112045_SeedFullAccessLearnerDemo' -in $canonicalList) {
+    if (('20261120112045_SeedFullAccessLearnerDemo' -in $canonicalList) -and ('20261120112045_SeedFullAccessLearnerDemo' -notin $bootstrapIds)) {
         $bootstrapIds.Add('20261120112045_SeedFullAccessLearnerDemo')
     }
     foreach ($id in $canonicalList) {
-        if ($id -ne '20261121010126_InitialCreate' -and $id -ne '20261120112045_SeedFullAccessLearnerDemo') {
+        if ($id -notin $bootstrapIds) {
             $bootstrapIds.Add($id)
         }
     }
@@ -152,6 +154,7 @@ try {
     $runnerSql = Join-Path $MigrationsDir 'fresh_runner.sql'
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add('SELECT pg_advisory_lock(74520198431);')
+    $lines.Add('CREATE EXTENSION IF NOT EXISTS btree_gist;')
     $lines.Add('CREATE TABLE IF NOT EXISTS "__EFMigrationsHistory" ("MigrationId" character varying(150) NOT NULL, "ProductVersion" character varying(32) NOT NULL, CONSTRAINT "PK___EFMigrationsHistory" PRIMARY KEY ("MigrationId"));')
     foreach ($id in $bootstrapIds) {
         $sqlPath = (Join-Path $MigrationsDir "$id.sql").Replace('\', '/')

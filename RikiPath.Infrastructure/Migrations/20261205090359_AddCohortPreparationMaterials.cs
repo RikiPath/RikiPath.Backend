@@ -12,19 +12,6 @@ namespace RikiPath.Infrastructure.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<double>(
-                name: "MaxScore",
-                table: "MockTestSections",
-                type: "double precision",
-                nullable: false,
-                defaultValue: 0.0);
-
-            migrationBuilder.AddColumn<double>(
-                name: "PassingScore",
-                table: "MockTestSections",
-                type: "double precision",
-                nullable: true);
-
             migrationBuilder.CreateTable(
                 name: "StudyCohortPreparationMaterials",
                 columns: table => new
@@ -73,14 +60,6 @@ namespace RikiPath.Infrastructure.Migrations
         {
             migrationBuilder.DropTable(
                 name: "StudyCohortPreparationMaterials");
-
-            migrationBuilder.DropColumn(
-                name: "MaxScore",
-                table: "MockTestSections");
-
-            migrationBuilder.DropColumn(
-                name: "PassingScore",
-                table: "MockTestSections");
         }
     }
 }
