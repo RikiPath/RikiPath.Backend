@@ -81,6 +81,19 @@ public class PracticeQuestionReviewResponse
     public string? Explanation { get; set; }
 }
 
+public class PracticeQuestionCheckResponse
+{
+    public int QuestionId { get; set; }
+    public int SelectedOptionId { get; set; }
+    public string? SelectedOptionText { get; set; }
+    public int? CorrectOptionId { get; set; }
+    public string? CorrectOptionText { get; set; }
+    public bool IsCorrect { get; set; }
+    public string? Explanation { get; set; }
+    public string? AudioTranscript { get; set; }
+    public string? PassageText { get; set; }
+}
+
 public class PracticeExerciseAttemptResultResponse
 {
     public int AttemptId { get; set; }

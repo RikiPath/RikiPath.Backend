@@ -144,11 +144,16 @@ public sealed partial class HomeworkService
 
         var authorized = await AssignmentsFor(actor, null).AsNoTracking()
             .Where(a => ids.Contains(a.Id) && a.Submission != null && !a.Submission.IsDeleted)
-            .Select(a => a.LearnerId).ToListAsync(ct);
+            .Select(a => new { a.LearnerId, a.CohortId }).ToListAsync(ct);
         if (authorized.Count != ids.Length)
             return ApiResponse<List<HomeworkAiBatchItem>>.NotFound("Có bài nộp không thuộc quyền chấm của bạn hoặc chưa được nộp.");
-        if (authorized.Distinct().Count() != 1)
+        if (authorized.Select(a => a.LearnerId).Distinct().Count() != 1)
             return ApiResponse<List<HomeworkAiBatchItem>>.Fail("Mỗi lần AI chỉ chấm bài của một học viên.");
+        foreach (var cohortId in authorized.Select(a => a.CohortId).Distinct())
+        {
+            if (await ClassRecordLock.IsCompletedAsync(unit, cohortId, ct))
+                return ApiResponse<List<HomeworkAiBatchItem>>.Fail(ClassRecordLock.Message, HttpStatusCode.Conflict, ClassRecordLock.ErrorCode);
+        }
 
         var results = new List<HomeworkAiBatchItem>(ids.Length);
         foreach (var id in ids)

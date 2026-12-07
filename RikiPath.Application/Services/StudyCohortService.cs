@@ -346,7 +346,9 @@ public sealed partial class StudyCourseService
                 IsWorkScheduleEligible = isWorkScheduleEligible,
                 IsWorkspaceOpen = isWorkspaceOpen,
                 CanAssignHomework = isMentorView && isWorkspaceOpen
-                    && confirmedEnrollments.Any(c => c.Status == (statusNormalized == "Completed" ? "Completed" : "Active")),
+                    && statusNormalized != "Completed"
+                    && statusNormalized != "Cancelled"
+                    && confirmedEnrollments.Any(c => c.Status == "Active"),
                 CanCloseEnrollment = isMentorView
                     && x.Status == "Published" && !x.EnrollmentClosedAtUtc.HasValue && confirmedEnrolledCount > 0,
                 RequiresEntitlement = false,
