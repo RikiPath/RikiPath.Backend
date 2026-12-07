@@ -11,8 +11,12 @@ namespace RikiPath.Application.Services;
 
 public sealed partial class StudyCourseService
 {
-    private static DateTime AsUtc(DateTime value)
-        => value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    private static DateTime AsUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+    };
 
     private static DateTime? AsUtc(DateTime? value)
         => value.HasValue ? AsUtc(value.Value) : null;

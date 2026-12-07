@@ -133,8 +133,9 @@ namespace RikiPath.Application.Services
                 var lessonIds = lessons.Select(lesson => lesson.Id).ToArray();
                 var withExercises = await LessonPracticeProgress.WithExercisesAsync(unitOfWork, lessonIds, cancellationToken);
                 var passed = await LessonPracticeProgress.PassedAsync(unitOfWork, userId, lessonIds, cancellationToken);
+                var attempted = await LessonPracticeProgress.AttemptedAsync(unitOfWork, userId, lessonIds, cancellationToken);
                 var lessonResponses = lessons.Select(lesson => MapToSummary(
-                    lesson, withExercises.Contains(lesson.Id), passed.Contains(lesson.Id))).ToList();
+                    lesson, withExercises.Contains(lesson.Id), passed.Contains(lesson.Id), attempted.Contains(lesson.Id))).ToList();
                 var completedLessons = lessonResponses.Count(item => item.IsCompleted);
                 var overallProgress = lessonResponses.Count == 0
                     ? 0
@@ -692,7 +693,8 @@ namespace RikiPath.Application.Services
             return suggestions;
         }
 
-        private static LearningLessonSummaryResponse MapToSummary(Lesson lesson, bool hasPracticeExercise, bool practicePassed)
+        private static LearningLessonSummaryResponse MapToSummary(
+            Lesson lesson, bool hasPracticeExercise, bool practicePassed, bool practiceAttempted)
         {
             var progress = lesson.LessonProgresses?.SingleOrDefault();
             return new LearningLessonSummaryResponse
@@ -700,6 +702,7 @@ namespace RikiPath.Application.Services
                 LessonId = lesson.Id,
                 HasPracticeExercise = hasPracticeExercise,
                 PracticePassed = practicePassed,
+                PracticeAttempted = practiceAttempted,
                 Title = lesson.Title,
                 Description = lesson.Description,
                 HasAudio = !string.IsNullOrWhiteSpace(lesson.AudioUrl),
