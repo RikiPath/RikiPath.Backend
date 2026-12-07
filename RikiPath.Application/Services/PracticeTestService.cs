@@ -1845,6 +1845,21 @@ namespace RikiPath.Application.Services
         /// </summary>
         internal static void ApplyEvaluationCounts(PlacementTestResultResponse result, IReadOnlyCollection<PlacementSnapshotQuestionItem>? questions)
         {
+            if (questions is { Count: > 0 })
+            {
+                // A recorded answer is still gradable when an older snapshot lost the
+                // question-level audio reference (for example, audio lived on its passage).
+                foreach (var section in (result.Sections ?? []).Where(s =>
+                             JlptSkillAssessmentPolicy.Classify(s.LanguageSkillName) == JlptStudySkill.Listening))
+                {
+                    var sectionQuestions = questions.Where(q =>
+                        q.MockTestSectionId == section.MockTestSectionId &&
+                        (section.JlptLevelId <= 0 || q.JlptLevelId == section.JlptLevelId)).ToList();
+                    if (sectionQuestions.Count > 0)
+                        section.HasAudioEvidence = sectionQuestions.All(HasAudioOrRecordedResponse);
+                }
+            }
+
             var unevaluated = (result.Sections ?? [])
                 .Where(s => JlptSkillAssessmentPolicy.Classify(s.LanguageSkillName) == JlptStudySkill.Listening && s.HasAudioEvidence == false)
                 .Select(s => (s.MockTestSectionId, s.JlptLevelId))
@@ -1892,8 +1907,13 @@ namespace RikiPath.Application.Services
                 snapshot.CompletedResult is not { } completed || !IsValidCompletedResultSnapshot(completed) ||
                 snapshot.Questions.Count == 0) return null;
             return BuildSectionResultsFromSnapshot(0, snapshot.Questions.Where(q =>
-                JlptSkillAssessmentPolicy.Classify(q.LanguageSkillName) != JlptStudySkill.Listening || !string.IsNullOrWhiteSpace(q.AudioUrl)).ToList()).Responses;
+                JlptSkillAssessmentPolicy.Classify(q.LanguageSkillName) != JlptStudySkill.Listening || HasAudioOrRecordedResponse(q)).ToList()).Responses;
         }
+
+        private static bool HasAudioOrRecordedResponse(PlacementSnapshotQuestionItem question)
+            => !string.IsNullOrWhiteSpace(question.AudioUrl) ||
+               question.SelectedOptionId is > 0 ||
+               question.OrderingResponse is { Length: > 0 };
 
         private static bool IsValidCompletedResultSnapshot(PlacementTestResultResponse result)
             => result.TotalQuestions > 0 &&
@@ -2264,7 +2284,9 @@ namespace RikiPath.Application.Services
 
             var audioMissingSections = answers
                 .Where(a => JlptSkillAssessmentPolicy.Classify(a.MockQuestion?.MockTestSection?.LanguageSkill?.Name) == JlptStudySkill.Listening
-                    && string.IsNullOrWhiteSpace(a.MockQuestion?.AudioUrl))
+                    && string.IsNullOrWhiteSpace(a.MockQuestion?.AudioUrl)
+                    && a.SelectedOptionId is not > 0
+                    && string.IsNullOrWhiteSpace(a.ResponseJson))
                 .Select(a => a.MockQuestion!.MockTestSectionId)
                 .ToHashSet();
 
@@ -2316,7 +2338,9 @@ namespace RikiPath.Application.Services
                             JlptLevelId = sec.MockTest?.CertificateLevelId ?? 0,
                             JlptLevelName = IsSupportedLevel(lvlCode) ? lvlCode : string.Empty,
                             HasAudioEvidence = JlptSkillAssessmentPolicy.Classify(skillName) != JlptStudySkill.Listening
-                                || g.All(a => !string.IsNullOrWhiteSpace(a.MockQuestion.AudioUrl)),
+                                || g.All(a => !string.IsNullOrWhiteSpace(a.MockQuestion.AudioUrl)
+                                    || a.SelectedOptionId is > 0
+                                    || !string.IsNullOrWhiteSpace(a.ResponseJson)),
                             CorrectCount = correct,
                             TotalCount = total,
                             Score = pct,
@@ -2415,6 +2439,7 @@ namespace RikiPath.Application.Services
                 {
                     QuestionId = question.Id,
                     question.AudioUrl,
+                    PassageAudioUrl = question.Passage == null ? null : question.Passage.AudioUrl,
                     SectionId = question.MockTestSection == null ? (int?)null : question.MockTestSection.Id,
                     SectionTitle = question.MockTestSection == null ? null : question.MockTestSection.Title,
                     SectionSortOrder = question.MockTestSection == null ? (int?)null : question.MockTestSection.SortOrder,
@@ -2474,7 +2499,7 @@ namespace RikiPath.Application.Services
                 answer.MockQuestion = new MockQuestion
                 {
                     Id = row.QuestionId,
-                    AudioUrl = row.AudioUrl,
+                    AudioUrl = !string.IsNullOrWhiteSpace(row.AudioUrl) ? row.AudioUrl : row.PassageAudioUrl,
                     MockTestSectionId = row.SectionId,
                     MockTestSection = section,
                 };
@@ -2509,7 +2534,7 @@ namespace RikiPath.Application.Services
                         LanguageSkillName: g.Key.LanguageSkillName,
                         JlptLevelId: g.Key.JlptLevelId,
                         JlptLevelName: g.Key.JlptLevelName,
-                        HasAudioEvidence: g.All(q => !string.IsNullOrWhiteSpace(q.AudioUrl)),
+                        HasAudioEvidence: g.All(HasAudioOrRecordedResponse),
                         Correct: correct,
                         Total: total,
                         Score: score);

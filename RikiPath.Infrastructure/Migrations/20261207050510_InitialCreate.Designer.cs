@@ -12,8 +12,8 @@ using RikiPath.Infrastructure;
 namespace RikiPath.Infrastructure.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261204114325_MakeLessonCertificateLevelOptional")]
-    partial class MakeLessonCertificateLevelOptional
+    [Migration("20261207050510_InitialCreate")]
+    partial class InitialCreate
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -5214,7 +5214,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("LanguageSkillId")
+                    b.Property<int?>("LanguageSkillId")
                         .HasColumnType("integer")
                         .HasColumnName("SkillId");
 
@@ -8583,6 +8583,9 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("SkillId");
 
+                    b.Property<double>("MaxScore")
+                        .HasColumnType("double precision");
+
                     b.Property<int>("MockTestId")
                         .HasColumnType("integer")
                         .HasColumnName("MockTestId");
@@ -8592,6 +8595,9 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Property<DateTime?>("ModifiedDate")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<double?>("PassingScore")
+                        .HasColumnType("double precision");
 
                     b.Property<string>("SectionPolicyJson")
                         .HasColumnType("jsonb");
@@ -10285,6 +10291,70 @@ namespace RikiPath.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_CohortMentorInvitation_ChangeReason", "\"Status\" <> 'ChangeRequested' OR length(btrim(coalesce(\"ChangeReason\", ''))) > 0");
 
                             t.HasCheckConstraint("CK_CohortMentorInvitation_DeclineReason", "\"Status\" <> 'Declined' OR length(btrim(coalesce(\"DeclineReason\", ''))) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.StudyCohortPreparationMaterial", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CohortId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FileKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("ObjectPath")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StorageReference")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UploadedByUserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FileKey")
+                        .IsUnique();
+
+                    b.HasIndex("CohortId", "SortOrder", "Id");
+
+                    b.ToTable("StudyCohortPreparationMaterials", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_StudyCohortPreparationMaterial_Size", "\"SizeBytes\" > 0 AND \"SizeBytes\" <= 104857600");
+
+                            t.HasCheckConstraint("CK_StudyCohortPreparationMaterial_SortOrder", "\"SortOrder\" >= 0");
                         });
                 });
 
@@ -12738,8 +12808,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
                         .WithMany("Lessons")
                         .HasForeignKey("LanguageSkillId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("RikiPath.Domain.Entities.Lesson", "PrerequisiteLesson")
                         .WithMany()
@@ -14146,6 +14215,17 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("Mentor");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.StudyCohortPreparationMaterial", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.StudyCohort", "Cohort")
+                        .WithMany("PreparationMaterials")
+                        .HasForeignKey("CohortId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Cohort");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.StudyCohortSession", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.MentorAvailability", "Availability")
@@ -14625,6 +14705,8 @@ namespace RikiPath.Infrastructure.Migrations
             modelBuilder.Entity("RikiPath.Domain.Entities.StudyCohort", b =>
                 {
                     b.Navigation("Enrollments");
+
+                    b.Navigation("PreparationMaterials");
 
                     b.Navigation("Sessions");
                 });

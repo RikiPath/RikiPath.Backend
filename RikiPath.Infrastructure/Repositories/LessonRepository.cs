@@ -107,11 +107,18 @@ namespace RikiPath.Infrastructure.Repositories
 
             var topics = visible
                 .GroupBy(lesson => new { lesson.TopicId, lesson.Topic!.Title, lesson.Topic.Description })
-                .Select(group => new LearnerTopicSummary(
-                    group.Key.TopicId!.Value, group.Key.Title, group.Key.Description, group.Count()));
+                .Select(group => new
+                {
+                    Id = group.Key.TopicId!.Value,
+                    group.Key.Title,
+                    group.Key.Description,
+                    LessonCount = group.Count(),
+                });
             var total = await topics.CountAsync(cancellationToken);
-            var items = await topics.OrderBy(item => item.Title).ThenBy(item => item.Id)
+            var pageItems = await topics.OrderBy(item => item.Title).ThenBy(item => item.Id)
                 .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
+            var items = pageItems.Select(item => new LearnerTopicSummary(
+                item.Id, item.Title, item.Description, item.LessonCount)).ToList();
             return (total, items);
         }
 
