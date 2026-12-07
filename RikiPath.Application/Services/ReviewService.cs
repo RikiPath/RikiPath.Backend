@@ -188,14 +188,6 @@ namespace RikiPath.Application.Services
                     .Where(d => d.Date == studyTodayDateOnly || d.DueScheduledCount > 0 || d.ReviewedCount > 0)
                     .ToList();
 
-                var activeSession = await unitOfWork.SrsReviewSessions.GetActiveByUserIdAsync(userId, "Scheduled", cancellationToken);
-                var activeSessionPendingCount = 0;
-                if (activeSession is not null)
-                {
-                    var hydratedScheduled = await HydrateSessionAsync(activeSession, userId, cancellationToken);
-                    activeSessionPendingCount = hydratedScheduled.PendingItems.Count;
-                }
-
                 var activePracticeSession = await unitOfWork.SrsReviewSessions.GetActiveByUserIdAsync(userId, "Practice", cancellationToken);
                 var activePracticePendingCount = 0;
                 if (activePracticeSession is not null)
@@ -242,10 +234,10 @@ namespace RikiPath.Application.Services
                     ReminderHour = Math.Clamp(pref.ReminderHour, 0, 23),
                     ReminderMinute = Math.Clamp(pref.ReminderMinute, 0, 59),
                     DailyReminderEnabled = pref.DailyReminderEnabled,
-                    HasActiveSession = activeSession is not null && activeSessionPendingCount > 0,
-                    ActiveSessionKey = activeSessionPendingCount > 0 ? activeSession?.SessionKey : null,
-                    ActiveSessionStudyMode = activeSessionPendingCount > 0 ? activeSession?.StudyMode : null,
-                    ActiveSessionPendingCount = activeSessionPendingCount,
+                    HasActiveSession = false,
+                    ActiveSessionKey = null,
+                    ActiveSessionStudyMode = null,
+                    ActiveSessionPendingCount = 0,
                     HasActivePracticeSession = activePracticeSession is not null && activePracticePendingCount > 0,
                     ActivePracticeSessionKey = activePracticePendingCount > 0 ? activePracticeSession?.SessionKey : null,
                     ActivePracticeSessionStudyMode = activePracticePendingCount > 0 ? activePracticeSession?.StudyMode : null,
@@ -2605,30 +2597,9 @@ namespace RikiPath.Application.Services
             await unitOfWork.ExecuteInTransactionAsync(async token =>
             {
                 await unitOfWork.UserAccounts.GetByIdForUpdateAsync(userId, token);
-                var activeCards = await unitOfWork.ReviewCards.GetAllForUserAsync(userId, token);
-                var activeIdSet = activeCards
-                    .Where(c => !c.IsDeleted && c.Status == SrsCardStatus.Active && c.Mode == ReviewMode.Recognition)
-                    .Select(c => c.Id)
-                    .ToHashSet();
-
                 var existingActive = await unitOfWork.SrsReviewSessions.GetActiveByUserIdAsync(userId, "Scheduled", token);
                 if (existingActive is not null)
                 {
-                    var existingQueueIds = DeserializeIntList(existingActive.QueueCardIdsJson);
-                    var existingCompletedSet = DeserializeIntList(existingActive.CompletedCardIdsJson).ToHashSet();
-                    var existingRetryIds = DeserializeIntList(existingActive.RetryCardIdsJson);
-                    var hasRemainingInExisting = existingQueueIds.Concat(existingRetryIds)
-                        .Any(id => !existingCompletedSet.Contains(id) && activeIdSet.Contains(id));
-
-                    // Prevent duplicate session creation on double-click or multi-tab start in the same mode
-                    if (hasRemainingInExisting
-                        && string.Equals(existingActive.StudyMode, mode, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(existingActive.FilterCardType, NormalizeOptional(request.CardType), StringComparison.OrdinalIgnoreCase))
-                    {
-                        session = existingActive;
-                        return;
-                    }
-
                     existingActive.Status = "Abandoned";
                     existingActive.CompletedAtUtc = utcNow;
                     existingActive.ModifiedDate = utcNow;
@@ -2877,6 +2848,9 @@ namespace RikiPath.Application.Services
             var normalizedKind = string.IsNullOrWhiteSpace(sessionKind)
                 ? "Scheduled"
                 : NormalizeSessionKind(sessionKind);
+            if (normalizedKind == "Scheduled")
+                return ApiResponse<SrsReviewSessionResponse?>.Success(null);
+
             var session = await unitOfWork.SrsReviewSessions.GetActiveByUserIdAsync(userId, normalizedKind, cancellationToken);
             if (session is null)
                 return ApiResponse<SrsReviewSessionResponse?>.Success(null);

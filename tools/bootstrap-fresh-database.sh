@@ -2,14 +2,14 @@
 # Fail-closed, automated Fresh Database Bootstrap for RikiPath.Backend.
 #
 # Why this script exists:
-#   Historical migration 20261120112045_SeedFullAccessLearnerDemo carries a timestamp
-#   earlier than the Nov 21 squash migration 20261121010126_InitialCreate.
+#   Squashed InitialCreate migrations may have timestamps later than an earlier canonical
+#   migration (such as RemoveLegacyMockPublishMetadata or SeedFullAccessLearnerDemo).
 #   Existing databases already record their migration history in "__EFMigrationsHistory"
 #   and must be upgraded via standard reviewed EF Core migration procedures. For a brand-new
 #   empty local or isolated Docker PostgreSQL database, this script automatically orders:
-#     1) Ensure "__EFMigrationsHistory" exists
-#     2) Apply 20261121010126_InitialCreate
-#     3) Apply 20261120112045_SeedFullAccessLearnerDemo
+#     1) Ensure "__EFMigrationsHistory" and btree_gist extension exist
+#     2) Apply *_InitialCreate first
+#     3) Apply 20261120112045_SeedFullAccessLearnerDemo (when present)
 #     4) Apply all remaining canonical migrations in strict MigrationId order
 #   without modifying historical Migration IDs or tampering with migration history.
 #
@@ -197,25 +197,27 @@ if [[ "$EXISTING_CORE" == "true" ]]; then
   exit 10
 fi
 
-BOOTSTRAP_IDS=()
-HAS_INITIAL="false"
-HAS_PRE_SQUASH_SEED="false"
+BOOT_INITIAL_IDS=()
 for id in "${CANONICAL_IDS[@]}"; do
-  if [[ "$id" == "20261121010126_InitialCreate" ]]; then HAS_INITIAL="true"; fi
-  if [[ "$id" == "20261120112045_SeedFullAccessLearnerDemo" ]]; then HAS_PRE_SQUASH_SEED="true"; fi
+  if [[ "$id" == *_InitialCreate ]]; then
+    BOOT_INITIAL_IDS+=("$id")
+  fi
 done
 
-if [[ "$HAS_INITIAL" == "true" ]]; then
-  BOOTSTRAP_IDS+=("20261121010126_InitialCreate")
-fi
-if [[ "$HAS_PRE_SQUASH_SEED" == "true" ]]; then
-  BOOTSTRAP_IDS+=("20261120112045_SeedFullAccessLearnerDemo")
-fi
+BOOT_SEED_IDS=()
 for id in "${CANONICAL_IDS[@]}"; do
-  if [[ "$id" == "20261121010126_InitialCreate" || "$id" == "20261120112045_SeedFullAccessLearnerDemo" ]]; then
-    continue
+  if [[ "$id" == "20261120112045_SeedFullAccessLearnerDemo" ]]; then
+    BOOT_SEED_IDS+=("$id")
   fi
-  BOOTSTRAP_IDS+=("$id")
+done
+
+BOOTSTRAPPED_SET=" "
+BOOTSTRAP_IDS=()
+for id in "${BOOT_INITIAL_IDS[@]}" "${BOOT_SEED_IDS[@]}" "${CANONICAL_IDS[@]}"; do
+  if [[ "$BOOTSTRAPPED_SET" != *" ${id} "* ]]; then
+    BOOTSTRAP_IDS+=("$id")
+    BOOTSTRAPPED_SET="${BOOTSTRAPPED_SET}${id} "
+  fi
 done
 
 echo "=== 2. Applying ${#BOOTSTRAP_IDS[@]} Migrations to Fresh Database ==="
@@ -229,6 +231,7 @@ BEGIN
         RAISE EXCEPTION 'MIGRATION_LOCK_BUSY: Another session holds advisory lock ${ADVISORY_LOCK_KEY}.';
     END IF;
 END \$lock\$;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE TABLE IF NOT EXISTS "__EFMigrationsHistory" (
     "MigrationId" character varying(150) NOT NULL,
     "ProductVersion" character varying(32) NOT NULL,

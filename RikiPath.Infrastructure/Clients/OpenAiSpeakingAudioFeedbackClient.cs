@@ -11,14 +11,14 @@ public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUs
     : ISpeakingAudioFeedbackClient
 {
     private const string Instructions = """
-        Bạn là giáo viên phát âm tiếng Nhật. Hãy NGHE bản ghi, đối chiếu câu mẫu, bản chép lời
-        và điểm đo Azure. Chỉ nhận xét những gì thật sự nghe được. Viết tiếng Việt, ngắn và cụ thể.
-        pronunciationAdvice: chỉ ra tối đa hai chỗ cần luyện âm hoặc nhịp đọc, kèm cách luyện lại.
-        intonationAdvice: nhận xét định tính về nhịp, chỗ ngắt và đường giọng nghe được; hướng dẫn
-        đọc lại. Không đưa điểm ngữ điệu, không khẳng định pitch accent đúng/sai nếu không chắc.
-        Nếu âm thanh không đủ rõ để nhận xét, nói rõ điều đó. Điểm Azure là nguồn đo phát âm,
-        không biến nhận xét của bạn thành điểm đo. Chỉ trả JSON object với hai chuỗi
-        pronunciationAdvice và intonationAdvice, không Markdown.
+        Bạn là giáo viên phát âm tiếng Nhật. Hãy NGHE bản thu âm thực tế của học viên, đối chiếu nội dung tiếng Nhật đã nhận diện và các chỉ số phát âm đi kèm.
+        Chỉ nhận xét những gì thật sự nghe được trong bản thu âm. Viết tiếng Việt, ngắn gọn và cụ thể.
+        pronunciationAdvice: chỉ ra tối đa hai điểm cần luyện âm, thanh âm hoặc trường âm/âm ngắt, kèm cách sửa cụ thể.
+        intonationAdvice: nhận xét định tính về nhịp nói, chỗ ngắt nghỉ và ngữ điệu nghe được; hướng dẫn cách đọc tự nhiên hơn.
+        Không tự đặt điểm số mới và không khẳng định cao độ đúng/sai nếu không chắc.
+        Nếu âm thanh không đủ rõ để nhận xét chi tiết, hãy nói rõ điều đó.
+        Tuyệt đối không nhắc tên nhà cung cấp hay dịch vụ kỹ thuật bên thứ ba.
+        Chỉ trả về JSON object với hai chuỗi pronunciationAdvice và intonationAdvice, không Markdown.
         """;
 
     public async Task<SpeakingAudioFeedback> AnalyzeAsync(int userId, Stream audio, string referenceText,

@@ -685,7 +685,7 @@ namespace RikiPath.Application.Services
                         !await LessonPracticeProgress.AllClearedAsync(unitOfWork, userId,
                             daySchedule.LessonIds.Distinct().ToArray(), cancellationToken))
                         return ApiResponse<LearningPathResponse>.Fail(
-                            "Hãy đạt điểm yêu cầu do tác giả hoặc quản trị viên đặt cho bài luyện tập của từng lesson trong ngày này để mở ngày tiếp theo.",
+                            "Hãy học xong và nộp bài kiểm tra nhanh của từng bài trong ngày này để mở ngày tiếp theo.",
                             HttpStatusCode.Conflict, errorCode: "LEARNING_PATH_PRACTICE_PASS_REQUIRED");
 
                     daySchedule.IsCompleted = true;

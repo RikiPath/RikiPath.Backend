@@ -22,6 +22,14 @@ namespace RikiPath.Application.Responses.Practice
         public string Reason { get; set; } = string.Empty;
     }
 
+    /// <summary>Gợi ý cách diễn đạt tự nhiên hơn trong ngữ cảnh giao tiếp tiếng Nhật.</summary>
+    public sealed class NaturalExpressionSuggestionResponse
+    {
+        public string Original { get; set; } = string.Empty;
+        public string Natural { get; set; } = string.Empty;
+        public string Explanation { get; set; } = string.Empty;
+    }
+
     public sealed class GradingResultResponse
     {
         /// <summary>Thang điểm 0-100, quy đổi từ các tiêu chí.</summary>
@@ -31,6 +39,9 @@ namespace RikiPath.Application.Responses.Practice
         public List<string> Strengths { get; set; } = new();
         public List<string> Improvements { get; set; } = new();
         public List<EssayCorrectionResponse> Corrections { get; set; } = new();
+        public List<NaturalExpressionSuggestionResponse> NaturalExpressions { get; set; } = new();
+        public string? EvaluationMode { get; set; }
+        public bool AcousticAnalysisAvailable { get; set; }
         public DateTime GradedAt { get; set; }
         public PronunciationAssessmentResult? Pronunciation { get; set; }
         public SpeakingAudioFeedback? SpeakingAudioFeedback { get; set; }

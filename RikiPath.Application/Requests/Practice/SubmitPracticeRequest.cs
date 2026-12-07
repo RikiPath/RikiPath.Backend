@@ -20,7 +20,7 @@ namespace RikiPath.Application.Requests.Practice
         /// <summary>Đường dẫn ghi âm nếu bài nói có lưu tệp.</summary>
         public string? AudioUrl { get; set; }
 
-        /// <summary>Cấp độ JLPT dùng làm rubric chấm (bắt buộc).</summary>
+        /// <summary>Cấp độ JLPT dùng làm rubric chấm (bắt buộc với Writing/Kanji; có thể bỏ trống khi Speaking tự do).</summary>
         public int CertificateLevelId { get; set; }
 
         /// <summary>Tùy chọn: đề bài/chủ đề học viên đã viết, giúp AI chấm đúng ngữ cảnh hơn
