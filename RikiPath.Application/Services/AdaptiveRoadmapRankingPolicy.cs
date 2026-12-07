@@ -43,7 +43,8 @@ internal static class AdaptiveRoadmapRankingPolicy
                 var skillCode = lesson.SkillCode ?? "vocabulary";
                 skillByCode.TryGetValue(skillCode, out var skillProf);
                 var skillLabel = skillProf?.SkillLabel ?? JlptCurriculum.SkillLabel(skillCode);
-                var isFailed = failedLessonIds.Contains(lesson.LessonId) || lesson.CompletionState == "NeedsReview";
+                // Advisory only: weak evidence raises priority and explains why, but never forces a retake or locks.
+                var isFailed = failedLessonIds.Contains(lesson.LessonId) || lesson.NeedsReview;
 
                 lesson.IsRemediation = isFailed || stage.IsBridgeStage;
 
@@ -56,8 +57,8 @@ internal static class AdaptiveRoadmapRankingPolicy
                 if (isFailed)
                 {
                     lesson.RecommendationReason = string.IsNullOrWhiteSpace(stage.Title)
-                        ? $"Cần ôn lại kiến thức {skillLabel} và làm lại Quick Check của bài này."
-                        : $"Cần ôn lại {skillLabel} và làm lại Quick Check trong {stage.Title}.";
+                        ? $"Bài này giúp củng cố kiến thức {skillLabel} bạn đang cần ôn lại."
+                        : $"Bài này giúp củng cố kiến thức {skillLabel} bạn đang cần ôn lại trong {stage.Title}.";
                 }
                 else if (stage.IsBridgeStage)
                 {
@@ -98,7 +99,7 @@ internal static class AdaptiveRoadmapRankingPolicy
 
                 // 4. Explicit prerequisite met or in-progress momentum
                 score += PrerequisiteReadyWeight;
-                if (lesson.CompletionState == "Studied" && lesson.HasPracticeExercise && !lesson.PracticePassed)
+                if (lesson.CompletionState == "Studied" && lesson.HasPracticeExercise)
                     score += 12d; // learner already studied content; finish Quick Check next
 
                 // 5. Preserve stage sequence so lessons remain predictable & stable
@@ -115,12 +116,13 @@ internal static class AdaptiveRoadmapRankingPolicy
             }
         }
 
-        // Prefer completing an unlocked failed/pending stage checkpoint when its stage's lessons are all done
+        // Prefer an unlocked stage checkpoint the learner has not submitted yet once its stage's lessons are all done.
+        // A checkpoint completed below its passing score is not re-proposed: retaking it is the learner's choice.
         foreach (var stage in stages)
         {
             if (stage.TotalLessons > 0 && stage.CompletedLessons == stage.TotalLessons)
             {
-                if (stage.GroupQuiz is { IsUnlocked: true, IsPassed: false } gq)
+                if (stage.GroupQuiz is { IsUnlocked: true, IsCompleted: false } gq)
                 {
                     selection = new RecommendationSelection(
                         null,
@@ -129,7 +131,7 @@ internal static class AdaptiveRoadmapRankingPolicy
                         $"Bạn đã hoàn thành toàn bộ bài học trong \"{stage.Title}\". Hãy làm \"{gq.Title}\" để kiểm tra tổng hợp chặng.");
                     return;
                 }
-                if (stage.StageAssessment is { IsUnlocked: true, IsPassed: false } sa)
+                if (stage.StageAssessment is { IsUnlocked: true, IsCompleted: false } sa)
                 {
                     selection = new RecommendationSelection(
                         null,
@@ -151,7 +153,7 @@ internal static class AdaptiveRoadmapRankingPolicy
         if (top.Lesson is not null)
         {
             top.Lesson.IsRecommendedNext = true;
-            var actionType = top.Lesson.IsStudied && top.Lesson.HasPracticeExercise && !top.Lesson.PracticePassed
+            var actionType = top.Lesson.IsStudied && top.Lesson.HasPracticeExercise && !top.Lesson.IsCompleted
                 ? "QuickCheck"
                 : "Lesson";
             selection = new RecommendationSelection(top.Lesson.LessonId, actionType, null, top.Reason);

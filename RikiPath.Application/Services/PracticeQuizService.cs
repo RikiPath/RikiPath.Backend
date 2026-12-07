@@ -536,9 +536,10 @@ public class PracticeQuizService(
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
             var passingScore = exercise.PassingScorePercent;
+            // Mastery only: the submitted attempt completes the lesson/check at any score.
             var passed = scorePercent >= passingScore;
             var unlockedNextDay = false;
-            if (passed && !assignmentId.HasValue && !fromAssessmentRoadmap && !isCheckpoint && exercise.LessonId is int completedLessonId)
+            if (!assignmentId.HasValue && !fromAssessmentRoadmap && !isCheckpoint && exercise.LessonId is int completedLessonId)
             {
                 var latestPath = await learningPathService.GetLatestLearningPathAsync(cancellationToken);
                 var activeDay = latestPath.Result?.DailySchedules.FirstOrDefault(day =>
@@ -552,8 +553,13 @@ public class PracticeQuizService(
             }
 
             var progression = fromAssessmentRoadmap || isCheckpoint
-                ? await BuildProgressionAsync(userId, attempt.Id, exercise, passingScore, passed, cancellationToken)
+                ? await BuildProgressionAsync(userId, attempt.Id, exercise, passingScore, cancellationToken)
                 : null;
+
+            var reviewSuggestions = !assignmentId.HasValue && exercise.Scope == PracticeExerciseScopes.LessonQuickCheck
+                ? await BuildReviewSuggestionsAsync(userId, attempt.Id, exercise, questions,
+                    questionResults.Where(r => !r.IsCorrect).Select(r => r.QuestionId).ToHashSet(), cancellationToken)
+                : [];
 
             var weakAreas = passed ? [] : new List<string> { exercise.Title };
             var nextRecommendation = passed
@@ -561,8 +567,8 @@ public class PracticeQuizService(
                     ? "Xuất sắc! Bạn đã hoàn thành đánh giá cuối chặng và cập nhật hồ sơ năng lực."
                     : exercise.Scope == PracticeExerciseScopes.GroupQuiz
                         ? "Bạn đã nắm vững kiến thức chặng này và sẵn sàng sang chặng tiếp theo."
-                        : "Bạn đã vượt qua Quick Check và cập nhật tiến độ học tập.")
-                : "Hãy xem kỹ phần giải thích từng câu bên dưới, ôn lại kiến thức trọng tâm và thử làm lại.";
+                        : "Bạn đã hoàn thành bài kiểm tra nhanh và cập nhật tiến độ học tập.")
+                : "Bạn đã hoàn thành bài. Hãy xem phần giải thích các câu chưa đúng bên dưới và ôn lại khi có thời gian.";
 
             return ApiResponse<PracticeExerciseAttemptResultResponse>.Success(new PracticeExerciseAttemptResultResponse
             {
@@ -576,7 +582,9 @@ public class PracticeQuizService(
                 TotalQuestions = questions.Count,
                 MinimumPassingScorePercent = passingScore,
                 Passed = passed,
+                NeedsReview = !passed,
                 UnlocksNextLearningPathDay = unlockedNextDay,
+                ReviewVocabularySuggestions = reviewSuggestions,
                 Progression = progression,
                 QuestionResults = questionResults,
                 WeakAreas = weakAreas,
@@ -592,20 +600,47 @@ public class PracticeQuizService(
     }
 
     /// <summary>
+    /// Wrong-answer vocabulary for the SRS suggestion popup. Never fails the submission: on any problem the learner
+    /// simply gets no suggestion.
+    /// </summary>
+    private async Task<List<RikiPath.Application.Responses.Reviews.SrsSuggestedCardResponse>> BuildReviewSuggestionsAsync(
+        int userId, int attemptId, PracticeExercise exercise, List<PracticeQuestion> questions,
+        HashSet<int> wrongQuestionIds, CancellationToken cancellationToken)
+    {
+        if (exercise.LessonId is not int lessonId || questions.Count == 0) return [];
+        try
+        {
+            var lesson = await unitOfWork.Lessons.GetLearnerVisibleByIdAsync(lessonId, cancellationToken);
+            return lesson is null
+                ? []
+                : await QuickCheckReviewSuggestions.BuildAsync(unitOfWork, userId, attemptId, exercise.Id, lesson,
+                    questions, wrongQuestionIds, cancellationToken);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
     /// Reads the roadmap back (same service the Stage Detail page uses) after the attempt is saved and reports the
-    /// transition this submission caused. A milestone is only reported on the first passing attempt, so retakes,
-    /// duplicate requests (rejected earlier as already submitted) and refreshes never produce a second celebration.
-    /// Never fails the submission: progression problems return null and the page simply refetches the roadmap.
+    /// transition this submission caused. A milestone is only reported on the first completed attempt (any score),
+    /// so retakes, duplicate requests (rejected earlier as already submitted) and refreshes never produce a second
+    /// celebration. Never fails the submission: progression problems return null and the page refetches the roadmap.
     /// </summary>
     private async Task<RoadmapProgressionResponse?> BuildProgressionAsync(
-        int userId, int attemptId, PracticeExercise exercise, double passingScore, bool passed, CancellationToken cancellationToken)
+        int userId, int attemptId, PracticeExercise exercise, double passingScore, CancellationToken cancellationToken)
     {
         try
         {
-            var wasAlreadyPassed = await unitOfWork.PracticeExerciseAttempts.Query().AsNoTracking()
-                .AnyAsync(a => a.UserId == userId && a.PracticeExerciseId == exercise.Id && a.Id != attemptId
-                    && !a.IsDeleted && a.HomeworkAssignmentId == null && a.IsCompleted
-                    && a.ScorePercent >= passingScore, cancellationToken);
+            var earlierScores = await unitOfWork.PracticeExerciseAttempts.Query().AsNoTracking()
+                .Where(a => a.UserId == userId && a.PracticeExerciseId == exercise.Id && a.Id != attemptId
+                    && !a.IsDeleted && a.HomeworkAssignmentId == null && a.IsCompleted)
+                .Select(a => a.ScorePercent)
+                .ToListAsync(cancellationToken);
+            var wasAlreadyCompleted = earlierScores.Count > 0;
+            var wasAlreadyPassed = earlierScores.Any(score => score >= passingScore);
 
             var roadmapResult = await (standardRoadmapService ?? new StandardRoadmapService(unitOfWork, claimService))
                 .GetAssessmentRoadmapAsync(cancellationToken);
@@ -621,10 +656,10 @@ public class PracticeQuizService(
             };
             if (stage is null) return null;
 
-            // A stage is done only when every required check on it is passed (group quiz and, on the last stage of a
-            // level, the level assessment) — the same rule the server uses to open the next stage.
+            // A stage is done when every lesson and required check on it is completed at any score (group quiz and,
+            // on the last stage of a level, the level assessment) — the same rule the server uses to open the next stage.
             static bool StageDone(StandardRoadmapStageResponse s) => s.Status is "Completed" or "Mastered"
-                && s.GroupQuiz is not { IsPassed: false } && s.StageAssessment is not { IsPassed: false };
+                && s.GroupQuiz is not { IsCompleted: false } && s.StageAssessment is not { IsCompleted: false };
             var stageIndex = stages.IndexOf(stage);
             var nextStage = stageIndex >= 0 && stageIndex + 1 < stages.Count ? stages[stageIndex + 1] : null;
             var lesson = exercise.LessonId is int lid ? stage.Lessons.FirstOrDefault(l => l.LessonId == lid) : null;
@@ -632,13 +667,14 @@ public class PracticeQuizService(
                 .Where(l => !l.IsCompleted && !l.IsLocked)
                 .OrderBy(l => l.SortOrder)
                 .FirstOrDefault();
-            var checkpoint = stage.GroupQuiz is { IsPassed: false } gq ? gq
-                : stage.StageAssessment is { IsPassed: false } sa ? sa
+            var checkpoint = stage.GroupQuiz is { IsCompleted: false } gq ? gq
+                : stage.StageAssessment is { IsCompleted: false } sa ? sa
                 : null;
 
             var progression = new RoadmapProgressionResponse
             {
                 WasAlreadyPassed = wasAlreadyPassed,
+                WasAlreadyCompleted = wasAlreadyCompleted,
                 LessonId = lesson?.LessonId,
                 LessonTitle = lesson?.Title,
                 StageId = stage.StageId,
@@ -660,13 +696,8 @@ public class PracticeQuizService(
                 TargetLevelCode = roadmap.TargetJlptLevelName,
             };
 
-            if (!passed)
-            {
-                // A lower retake never re-locks or "un-completes" a step: the best passing attempt still counts.
-                progression.Milestone = wasAlreadyPassed ? "NONE" : "NOT_PASSED";
-                return progression;
-            }
-            if (wasAlreadyPassed)
+            // Completion does not depend on the score, and a retake never re-locks or "un-completes" a step.
+            if (wasAlreadyCompleted)
             {
                 progression.Milestone = "NONE";
                 return progression;
@@ -692,13 +723,13 @@ public class PracticeQuizService(
             }
             else if (checkpoint is { IsUnlocked: true } && checkpoint.ExerciseId != exercise.Id)
             {
-                // Group quiz passed and the level assessment on this stage is now the next required check.
+                // Group quiz completed and the level assessment on this stage is now the next required check.
                 progression.Milestone = "STAGE_CHECKPOINT_UNLOCKED";
                 progression.MomentOccurrenceKey = $"moment:group-quiz:{userId}:{exercise.Id}";
             }
             else
             {
-                // Checkpoint passed but the stage still has open requirements (e.g. an unfinished lesson).
+                // Checkpoint completed but the stage still has open requirements (e.g. an unfinished lesson).
                 progression.Milestone = "NONE";
             }
 

@@ -19,7 +19,13 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
     ISpeakingAudioFeedbackClient audioFeedbackClient, IClaimService claims,
     ILogger<SpeechController> logger) : ControllerBase
 {
-    /// <summary>Issues a temporary Azure token for compatible streaming clients.</summary>
+    private static readonly System.Text.RegularExpressions.Regex JapaneseScriptRegex =
+        new(@"[\u3040-\u30FF\u3400-\u9FFF]", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private ObjectResult SpeechError(int statusCode, string message)
+        => StatusCode(statusCode, new { message, errorMessage = message });
+
+    /// <summary>Issues a temporary token for compatible streaming clients.</summary>
     [HttpGet("get-token")]
     public async Task<IActionResult> GetToken(CancellationToken cancellationToken)
     {
@@ -27,28 +33,63 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
         return StatusCode((int)result.StatusCode, result);
     }
 
-    /// <summary>Save audio to S3 and transcribe Japanese with the dedicated AwsAudio configuration.</summary>
+    /// <summary>Cleans and transcribes recorded Japanese speech from audio without deducting grading credits.</summary>
     [HttpPost("transcribe")]
     [Authorize(Roles = "Learner,Mentor")]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("speech-session")]
     [RequestSizeLimit(27 * 1024 * 1024)]
-    public async Task<IActionResult> Transcribe(IFormFile audioFile, CancellationToken cancellationToken)
+    public async Task<IActionResult> Transcribe([FromForm] IFormFile? audioFile, CancellationToken cancellationToken)
     {
+        if (audioFile is null || audioFile.Length == 0)
+            return SpeechError(400, "Vui lòng gửi bản ghi âm.");
+
         try
         {
-            var result = await subscriptions.UseAiAsync("speaking", async () =>
+            if (claims.GetUserClaim().Role == Role.Learner)
             {
-                var audio = await speechService.ConvertAndSaveAudioAsync(audioFile, cancellationToken);
-                return ApiResponse<RikiPath.Application.Responses.SpeechToText.RecordedSpeechResult>.Success(audio);
-            }, cancellationToken);
-            return result.IsSuccess ? Ok(new { text = result.Result?.Transcript, audioUrl = result.Result?.AudioUrl })
-                : StatusCode(result.StatusCode, result);
+                var access = await subscriptions.EvaluateFeatureAsync(FeatureCodes.AiSpeaking, cancellationToken);
+                if (!access.Allowed)
+                {
+                    return StatusCode((int)access.StatusCode, new
+                    {
+                        errorCode = access.ErrorCode ?? "AI_CREDIT_REQUIRED",
+                        errorMessage = access.Message,
+                    });
+                }
+            }
+
+            var cleaned = await SpeakingAudioNoiseReducer.CleanWavAsync(audioFile, cancellationToken);
+            var recordingFile = cleaned is null ? audioFile : new BufferedSpeakingAudioFile(cleaned);
+            var audio = await speechService.ConvertAndSaveAudioAsync(recordingFile, cancellationToken);
+            var transcript = (audio.Transcript ?? string.Empty).Trim();
+            var recognized = !string.IsNullOrWhiteSpace(transcript) && JapaneseScriptRegex.IsMatch(transcript);
+
+            return Ok(new
+            {
+                text = recognized ? transcript : string.Empty,
+                recognized,
+                audioUrl = audio.AudioUrl,
+            });
         }
-        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-        catch (AiQuotaExceededException ex) { return StatusCode(429, new { message = ex.Message }); }
-        catch (AiServiceException ex) { return StatusCode(502, new { message = ex.Message }); }
-        catch (InvalidOperationException) { return StatusCode(503, new { message = "Dịch vụ audio AWS chưa sẵn sàng. Kiểm tra cấu hình AwsAudio." }); }
-        catch (Amazon.Runtime.AmazonServiceException) { return StatusCode(502, new { message = "Không thể lưu hoặc nhận dạng audio trên AWS. Kiểm tra quyền S3 và Transcribe." }); }
-        catch (HttpRequestException) { return StatusCode(502, new { message = "Không thể kết nối dịch vụ nhận dạng audio." }); }
+        catch (ArgumentException ex) { return SpeechError(400, ex.Message); }
+        catch (AiQuotaExceededException ex) { return SpeechError(429, ex.Message); }
+        catch (AiServiceException ex) { return SpeechError(502, ex.Message); }
+        catch (InvalidOperationException ex)
+        {
+            if (ex.Message.Contains("chưa nhận dạng", StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogInformation(ex, "Speech audio transcription returned no recognizable Japanese speech.");
+                return Ok(new { text = string.Empty, recognized = false, audioUrl = string.Empty });
+            }
+            logger.LogWarning(ex, "Speech audio transcription service unavailable.");
+            return SpeechError(503, "Dịch vụ xử lý âm thanh tạm thời chưa sẵn sàng. Vui lòng thử lại sau.");
+        }
+        catch (Amazon.Runtime.AmazonServiceException ex)
+        {
+            logger.LogWarning(ex, "Speech audio storage or transcription provider failed.");
+            return SpeechError(502, "Không thể xử lý hoặc nhận dạng bản thu âm lúc này. Vui lòng thử lại sau.");
+        }
+        catch (HttpRequestException) { return SpeechError(502, "Không thể kết nối dịch vụ nhận dạng âm thanh."); }
     }
 
     /// <summary>Returns the noise-reduced WAV used for speaking replay before grading.</summary>
@@ -56,75 +97,96 @@ public class SpeechController(ISpeechToTextService speechService, SubscriptionAc
     [Authorize(Roles = "Learner,Mentor")]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("speech-session")]
     [RequestSizeLimit(2 * 1024 * 1024)]
-    public async Task<IActionResult> Clean(IFormFile? audioFile, CancellationToken cancellationToken)
+    public async Task<IActionResult> Clean([FromForm] IFormFile? audioFile, CancellationToken cancellationToken)
     {
         if (audioFile is null)
-            return BadRequest(new { message = "Vui lòng gửi bản ghi âm." });
+            return SpeechError(400, "Vui lòng gửi bản ghi âm.");
         var cleaned = await SpeakingAudioNoiseReducer.CleanWavAsync(audioFile, cancellationToken);
         if (cleaned is null)
-            return BadRequest(new { message = "Bản ghi phải là WAV PCM mono 16 kHz, tối đa 30 giây." });
+            return SpeechError(400, "Bản ghi phải là WAV PCM mono 16 kHz, tối đa 30 giây.");
         return File(cleaned, "audio/wav");
     }
 
     [HttpPost("grade")]
     [Authorize(Roles = "Learner,Mentor")]
     [RequestSizeLimit(27 * 1024 * 1024)]
-    public async Task<IActionResult> Grade(IFormFile audioFile, [FromForm] int certificateLevelId,
-        [FromForm] string? topic, [FromForm] string? referenceText, CancellationToken cancellationToken)
+    public async Task<IActionResult> Grade([FromForm] IFormFile? audioFile, [FromForm] int? certificateLevelId = null,
+        [FromForm] string? topic = null, [FromForm] string? referenceText = null, CancellationToken cancellationToken = default)
     {
-        if (certificateLevelId <= 0)
-            return BadRequest(new { message = "Vui lòng chọn cấp độ JLPT." });
-        if (referenceText?.Length > 500)
-            return BadRequest(new { message = "Câu mẫu tối đa 500 ký tự." });
+        if (audioFile is null || audioFile.Length == 0)
+            return SpeechError(400, "Vui lòng ghi âm trước khi gửi đánh giá AI.");
+
+        var normalizedReference = string.IsNullOrWhiteSpace(referenceText) ? null : referenceText.Trim();
+        if (normalizedReference?.Length > 500)
+            normalizedReference = normalizedReference[..500];
 
         try
         {
-            // Use the same cleaned signal for Azure, AI feedback and the stored replay.
+            // Use the same cleaned signal for acoustic assessment, AI feedback and the stored replay.
             var cleaned = await SpeakingAudioNoiseReducer.CleanWavAsync(audioFile, cancellationToken);
             var recordingFile = cleaned is null ? audioFile : new BufferedSpeakingAudioFile(cleaned);
             var result = await subscriptions.UseAiAsync("speaking", async () =>
             {
                 PronunciationAssessmentResult? assessment = null;
                 SpeakingAudioFeedback? audioFeedback = null;
-                if (!string.IsNullOrWhiteSpace(referenceText))
+                if (!string.IsNullOrWhiteSpace(normalizedReference))
                 {
                     await using var recording = recordingFile.OpenReadStream();
-                    assessment = await azurePronunciation.AssessAsync(recording, referenceText, cancellationToken);
+                    assessment = await azurePronunciation.AssessAsync(recording, normalizedReference, cancellationToken);
+                    var effectiveTranscript = !string.IsNullOrWhiteSpace(assessment.Transcript)
+                        ? assessment.Transcript
+                        : normalizedReference;
                     try
                     {
                         await using var recordingForAi = recordingFile.OpenReadStream();
                         audioFeedback = await audioFeedbackClient.AnalyzeAsync(claims.GetUserClaim().Id,
-                            recordingForAi, referenceText, assessment.Transcript, assessment, cancellationToken);
+                            recordingForAi, normalizedReference, effectiveTranscript, assessment, cancellationToken);
                     }
                     catch (Exception ex) when (ex is AiQuotaExceededException or AiServiceException or HttpRequestException)
                     {
-                        logger.LogWarning(ex, "Audio coaching unavailable; Azure assessment will still be saved.");
+                        logger.LogWarning(ex, "Audio coaching unavailable; pronunciation assessment will still be saved.");
                     }
                 }
                 var audio = assessment is null
                     ? await speechService.ConvertAndSaveAudioAsync(recordingFile, cancellationToken)
                     : new RikiPath.Application.Responses.SpeechToText.RecordedSpeechResult(
-                        assessment.Transcript, await speechService.SaveAudioAsync(recordingFile, cancellationToken));
+                        !string.IsNullOrWhiteSpace(assessment.Transcript) ? assessment.Transcript : normalizedReference!,
+                        await speechService.SaveAudioAsync(recordingFile, cancellationToken));
+                if (string.IsNullOrWhiteSpace(audio.Transcript) || !JapaneseScriptRegex.IsMatch(audio.Transcript))
+                {
+                    return ApiResponse<RikiPath.Application.Responses.Practice.SubmitPracticeResponse>.Fail(
+                        "Chưa nhận diện được nội dung giọng nói tiếng Nhật trong bản thu âm. Vui lòng ghi âm lại và nói rõ hơn.",
+                        System.Net.HttpStatusCode.BadRequest);
+                }
+
                 return await practice.SubmitAsync(new SubmitPracticeRequest
                 {
                     Type = SubmissionType.Speaking,
-                    CertificateLevelId = certificateLevelId,
+                    CertificateLevelId = certificateLevelId ?? 0,
                     TextContent = audio.Transcript,
                     AudioUrl = audio.AudioUrl,
-                    Topic = referenceText ?? topic,
+                    Topic = topic,
                     PronunciationAssessment = assessment,
                     SpeakingAudioFeedback = audioFeedback,
                 }, cancellationToken);
             }, cancellationToken, value => value?.Grading is not null);
             return StatusCode(result.StatusCode, result);
         }
-        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-        catch (InvalidDataException) { return UnprocessableEntity(new { message = "Azure Speech không nhận dạng được câu đọc. Vui lòng thu âm lại." }); }
-        catch (AiQuotaExceededException ex) { return StatusCode(429, new { message = ex.Message }); }
-        catch (AiServiceException ex) { return StatusCode(502, new { message = ex.Message }); }
-        catch (InvalidOperationException) { return StatusCode(503, new { message = "Azure Speech hoặc dịch vụ lưu audio chưa sẵn sàng." }); }
-        catch (Amazon.Runtime.AmazonServiceException) { return StatusCode(502, new { message = "Không thể lưu hoặc nhận dạng audio trên AWS. Kiểm tra quyền S3 và Transcribe." }); }
-        catch (HttpRequestException) { return StatusCode(502, new { message = "Không thể kết nối dịch vụ chấm bài." }); }
+        catch (ArgumentException ex) { return SpeechError(400, ex.Message); }
+        catch (InvalidDataException) { return SpeechError(422, "Hệ thống chưa nhận dạng được lời nói tiếng Nhật trong bản thu âm. Vui lòng thu âm lại."); }
+        catch (AiQuotaExceededException ex) { return SpeechError(429, ex.Message); }
+        catch (AiServiceException ex) { return SpeechError(502, ex.Message); }
+        catch (InvalidOperationException ex)
+        {
+            logger.LogWarning(ex, "Speech grading service unavailable.");
+            return SpeechError(503, "Dịch vụ xử lý âm thanh tạm thời chưa sẵn sàng. Vui lòng thử lại sau.");
+        }
+        catch (Amazon.Runtime.AmazonServiceException ex)
+        {
+            logger.LogWarning(ex, "Speech audio storage or transcription provider failed.");
+            return SpeechError(502, "Không thể xử lý hoặc nhận dạng bản thu âm lúc này. Vui lòng thử lại sau.");
+        }
+        catch (HttpRequestException) { return SpeechError(502, "Không thể kết nối dịch vụ chấm bài."); }
     }
 
     /// <summary>Creates a short-lived Japanese PCM streaming session for Amazon Transcribe.</summary>

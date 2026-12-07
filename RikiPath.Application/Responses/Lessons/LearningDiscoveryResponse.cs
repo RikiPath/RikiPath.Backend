@@ -16,6 +16,8 @@ namespace RikiPath.Application.Responses.Lessons
         public bool HasPracticeExercise { get; init; }
         public bool HasAudio { get; init; }
         public bool PracticePassed { get; init; }
+        /// <summary>The Quick Check was submitted at least once (any score): the lesson counts as completed.</summary>
+        public bool PracticeAttempted { get; init; }
         public string Title { get; init; } = string.Empty;
         public string? Description { get; init; }
         public int SortOrder { get; init; }
