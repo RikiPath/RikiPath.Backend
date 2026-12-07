@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -5,6 +6,7 @@ using RikiPath.Application;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
+using RikiPath.Application.Services;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 
@@ -108,11 +110,17 @@ public sealed class CohortLearningFeedbackService(AppDbContext db, IUnitOfWork u
         var response = request.Response?.Trim() ?? "";
         if (response.Length is < 1 or > 2000) return ApiResponse<object>.Fail("Phản hồi từ 1 đến 2000 ký tự.");
         object? result = null;
+        ApiResponse<object>? blocked = null;
         int recipient = 0;
         try {
             await uow.ExecuteInTransactionAsync(async token => {
                 var f = await Details.SingleOrDefaultAsync(f => f.Id == id, token);
                 if (f is null || !CanRead(f)) throw new UnauthorizedAccessException();
+                if (f.Course.Cohort?.Status == "Completed")
+                {
+                    blocked = ApiResponse<object>.Fail(ClassRecordLock.Message, HttpStatusCode.Conflict, ClassRecordLock.ErrorCode);
+                    return;
+                }
                 if (f.Response == response) { result = View(f); return; }
                 if (f.Response is not null || f.Revision != request.ExpectedRevision) return;
                 f.Response = response; f.RespondedById = actor.Id; f.RespondedAtUtc = DateTime.UtcNow; f.Revision++;
@@ -121,6 +129,7 @@ public sealed class CohortLearningFeedbackService(AppDbContext db, IUnitOfWork u
                 await db.SaveChangesAsync(token); result = View(f);
             }, ct);
         } catch (DbUpdateConcurrencyException) { return ApiResponse<object>.Conflict("Góp ý vừa thay đổi; vui lòng tải lại."); }
+        if (blocked is not null) return blocked;
         if (recipient > 0) await counters.NotifyUsersAsync([recipient, actor.Id], "learning_feedback", ct);
         return result is null ? ApiResponse<object>.Conflict("Góp ý đã được phản hồi hoặc vừa thay đổi.") : ApiResponse<object>.Success(result);
     }

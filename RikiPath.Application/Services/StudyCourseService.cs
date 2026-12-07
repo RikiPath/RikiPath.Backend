@@ -26,7 +26,6 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
     ILogger<StudyCourseService>? logger = null,
     ICohortEnrollmentDeadlineService? enrollmentDeadlines = null,
     ISidebarCounterNotifier? sidebarNotifier = null,
-    SupabaseFileStorageService? preparationStorage = null,
     ICohortPreparationMaterialService? preparationMaterials = null) : IStudyCourseService
 {
     private ClaimDTO Actor => claims.GetUserClaim();

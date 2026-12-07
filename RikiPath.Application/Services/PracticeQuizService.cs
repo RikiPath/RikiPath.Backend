@@ -15,7 +15,8 @@ public class PracticeQuizService(
     IUnitOfWork unitOfWork,
     IClaimService claimService,
     ILearningPathService learningPathService,
-    IStandardRoadmapService? standardRoadmapService = null) : IPracticeQuizService
+    IStandardRoadmapService? standardRoadmapService = null,
+    IContentAudioTranscriptionService? audioTranscriptions = null) : IPracticeQuizService
 {
 
     private static List<PracticePassageResponse> MapPassages(PracticeExercise exercise) =>
@@ -385,6 +386,82 @@ public class PracticeQuizService(
         {
             return ApiResponse<PracticeExerciseAttemptResponse>.Fail(
                 "Không thể bắt đầu bài Practice Exercise.", HttpStatusCode.InternalServerError);
+        }
+    }
+
+    public async Task<ApiResponse<PracticeQuestionCheckResponse>> CheckQuestionAsync(
+        int attemptId, CheckPracticeQuestionRequest request, CancellationToken cancellationToken)
+    {
+        if (attemptId <= 0 || request is null || request.QuestionId <= 0 || request.SelectedOptionId <= 0)
+            return ApiResponse<PracticeQuestionCheckResponse>.Fail("Dữ liệu kiểm tra câu hỏi chưa hợp lệ.");
+
+        try
+        {
+            var userId = claimService.GetUserClaim().Id;
+            var attempt = await unitOfWork.PracticeExerciseAttempts.GetByIdAsync(attemptId, cancellationToken);
+            if (attempt is null || attempt.IsDeleted || attempt.UserId != userId || attempt.HomeworkAssignmentId != null)
+                return ApiResponse<PracticeQuestionCheckResponse>.NotFound("Không tìm thấy lượt làm bài.");
+            if (attempt.IsCompleted)
+                return ApiResponse<PracticeQuestionCheckResponse>.Fail(
+                    "Lượt làm này đã được nộp. Hãy tạo lượt mới nếu muốn làm lại.",
+                    HttpStatusCode.Conflict, "PRACTICE_ATTEMPT_ALREADY_SUBMITTED");
+
+            var exercise = await unitOfWork.PracticeExercises.GetWithQuestionsAndOptionsAsync(
+                attempt.PracticeExerciseId, cancellationToken);
+            if (exercise is null || exercise.IsDeleted)
+                return ApiResponse<PracticeQuestionCheckResponse>.NotFound("Không tìm thấy bài Practice Exercise.");
+            if (exercise.Scope != PracticeExerciseScopes.LessonQuickCheck)
+                return ApiResponse<PracticeQuestionCheckResponse>.Fail(
+                    "Chế độ kiểm tra từng câu chỉ áp dụng cho bài luyện tập trong bài học.",
+                    HttpStatusCode.Conflict, "CHECK_QUESTION_SCOPE_NOT_ALLOWED");
+
+            var question = GetVisibleQuestions(exercise).FirstOrDefault(q => q.Id == request.QuestionId);
+            if (question is null)
+                return ApiResponse<PracticeQuestionCheckResponse>.Fail("Câu hỏi không thuộc bài luyện tập này.");
+
+            var visibleOptions = (question.Options ?? []).Where(o => !o.IsDeleted).ToList();
+            var selectedOpt = visibleOptions.FirstOrDefault(o => o.Id == request.SelectedOptionId);
+            if (selectedOpt is null)
+                return ApiResponse<PracticeQuestionCheckResponse>.Fail("Lựa chọn trả lời không thuộc câu hỏi này.");
+
+            var correctOpt = visibleOptions.FirstOrDefault(o => o.IsCorrect);
+            var activePassages = (exercise.Passages ?? []).Where(p => !p.IsDeleted).ToList();
+            var passage = question.ContentPassage
+                ?? activePassages.FirstOrDefault(p =>
+                    !string.IsNullOrWhiteSpace(p.AudioTranscript) || !string.IsNullOrWhiteSpace(p.PassageText))
+                ?? activePassages.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.AudioUrl));
+
+            var audioTranscript = passage?.AudioTranscript;
+            if (string.IsNullOrWhiteSpace(audioTranscript)
+                && audioTranscriptions is not null
+                && !string.IsNullOrWhiteSpace(passage?.AudioUrl))
+            {
+                try
+                {
+                    audioTranscript = (await audioTranscriptions.GetAsync(passage.AudioUrl, cancellationToken))?.Transcript;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { /* Non-blocking transcript fallback */ }
+            }
+
+            return ApiResponse<PracticeQuestionCheckResponse>.Success(new PracticeQuestionCheckResponse
+            {
+                QuestionId = question.Id,
+                SelectedOptionId = selectedOpt.Id,
+                SelectedOptionText = selectedOpt.OptionText,
+                CorrectOptionId = correctOpt?.Id,
+                CorrectOptionText = correctOpt?.OptionText,
+                IsCorrect = selectedOpt.IsCorrect,
+                Explanation = question.Explanation,
+                AudioTranscript = audioTranscript,
+                PassageText = passage?.PassageText,
+            });
+        }
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            return ApiResponse<PracticeQuestionCheckResponse>.Fail(
+                "Không thể kiểm tra câu hỏi lúc này.", HttpStatusCode.InternalServerError);
         }
     }
 
