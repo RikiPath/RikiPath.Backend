@@ -4,6 +4,6 @@ public sealed record SpeakingAudioFeedback(string PronunciationAdvice, string In
 
 public interface ISpeakingAudioFeedbackClient
 {
-    Task<SpeakingAudioFeedback> AnalyzeAsync(int userId, Stream audio, string referenceText,
-        string transcript, PronunciationAssessmentResult assessment, CancellationToken cancellationToken);
+    Task<SpeakingAudioFeedback> AnalyzeAsync(int userId, Stream audio, string? referenceText,
+        string transcript, CancellationToken cancellationToken);
 }

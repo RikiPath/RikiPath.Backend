@@ -1,43 +1,47 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using RikiPath.Application.Exceptions;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
 
 namespace RikiPath.Infrastructure.Clients;
 
-/// <summary>Qualitative coaching from the actual recording; Azure remains the source of measured scores.</summary>
+/// <summary>Qualitative pronunciation guidance from the actual recording, without scores.</summary>
 public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUsageQuotaService quota)
     : ISpeakingAudioFeedbackClient
 {
     private const string Instructions = """
-        Bạn là giáo viên phát âm tiếng Nhật. Hãy NGHE bản thu âm thực tế của học viên, đối chiếu nội dung tiếng Nhật đã nhận diện và các chỉ số phát âm đi kèm.
-        Chỉ nhận xét những gì thật sự nghe được trong bản thu âm. Viết tiếng Việt, ngắn gọn và cụ thể.
+        Bạn là giáo viên phát âm tiếng Nhật. Hãy NGHE bản thu âm thực tế của học viên và đối chiếu với bản chép lời. Nếu có câu mẫu, chỉ dùng để hiểu ngữ cảnh.
+        Chỉ nhận xét những gì thật sự nghe được trong bản thu âm. Viết tiếng Việt, ngắn gọn và cụ thể. Không tự suy đoán lỗi nếu âm thanh không rõ.
         pronunciationAdvice: chỉ ra tối đa hai điểm cần luyện âm, thanh âm hoặc trường âm/âm ngắt, kèm cách sửa cụ thể.
         intonationAdvice: nhận xét định tính về nhịp nói, chỗ ngắt nghỉ và ngữ điệu nghe được; hướng dẫn cách đọc tự nhiên hơn.
-        Không tự đặt điểm số mới và không khẳng định cao độ đúng/sai nếu không chắc.
+        Không chấm điểm, không đưa thang điểm hoặc xếp hạng JLPT; không khẳng định cao độ đúng/sai nếu không chắc.
         Nếu âm thanh không đủ rõ để nhận xét chi tiết, hãy nói rõ điều đó.
         Tuyệt đối không nhắc tên nhà cung cấp hay dịch vụ kỹ thuật bên thứ ba.
         Chỉ trả về JSON object với hai chuỗi pronunciationAdvice và intonationAdvice, không Markdown.
         """;
 
-    public async Task<SpeakingAudioFeedback> AnalyzeAsync(int userId, Stream audio, string referenceText,
-        string transcript, PronunciationAssessmentResult assessment, CancellationToken cancellationToken)
+    public async Task<SpeakingAudioFeedback> AnalyzeAsync(int userId, Stream audio, string? referenceText,
+        string transcript, CancellationToken cancellationToken)
     {
         await quota.EnsureWithinQuotaAsync(userId, AiFeature.Grading, cancellationToken);
         using var buffer = new MemoryStream();
         await audio.CopyToAsync(buffer, cancellationToken);
         if (buffer.Length is < 45 or > 1_000_000)
-            throw new ArgumentException("Bản ghi WAV phải dài tối đa 30 giây.", nameof(audio));
+            throw new ArgumentException("Bản ghi âm không hợp lệ hoặc vượt quá 1 MB.", nameof(audio));
+
+        var bytes = buffer.ToArray();
+        var format = bytes.AsSpan(0, 4).SequenceEqual("RIFF"u8) ? "wav"
+            : bytes.AsSpan(0, 3).SequenceEqual("ID3"u8) || bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0
+                ? "mp3" : null;
+        if (format is null)
+            throw new ArgumentException("Phân tích phát âm chỉ hỗ trợ bản ghi WAV hoặc MP3.", nameof(audio));
 
         var context = JsonSerializer.Serialize(new
         {
             ReferenceText = referenceText,
             Transcript = transcript,
-            assessment.AccuracyScore,
-            assessment.FluencyScore,
-            WeakWords = assessment.Words.Where(w => w.AccuracyScore < 75 || w.ErrorType is not (null or "None"))
-                .Take(12).Select(w => new { w.Text, w.AccuracyScore, w.ErrorType })
         });
         var payload = new
         {
@@ -52,7 +56,7 @@ public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUs
                     content = new object[]
                     {
                         new { type = "text", text = context },
-                        new { type = "input_audio", input_audio = new { data = Convert.ToBase64String(buffer.ToArray()), format = "wav" } }
+                        new { type = "input_audio", input_audio = new { data = Convert.ToBase64String(bytes), format } }
                     }
                 }
             },
@@ -82,6 +86,10 @@ public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUs
             if (string.IsNullOrWhiteSpace(pronunciation) || string.IsNullOrWhiteSpace(intonation)
                 || pronunciation.Length > 1000 || intonation.Length > 1000)
                 throw new JsonException("OpenAI audio feedback was incomplete.");
+            if (Regex.IsMatch(pronunciation + " " + intonation,
+                @"\b\d+(?:[.,]\d+)?\s*(?:/\s*(?:10|100)\b|điểm\b)|\bN[1-5]\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+                throw new JsonException("OpenAI audio feedback contained a score or JLPT level.");
             var tokens = root.TryGetProperty("usage", out var usage)
                 && usage.TryGetProperty("total_tokens", out var total) ? total.GetInt32() : 0;
             await quota.RecordUsageAsync(userId, AiFeature.Grading, tokens, cancellationToken);

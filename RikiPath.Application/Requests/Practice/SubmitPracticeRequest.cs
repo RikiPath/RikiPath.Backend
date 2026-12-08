@@ -20,16 +20,16 @@ namespace RikiPath.Application.Requests.Practice
         /// <summary>Đường dẫn ghi âm nếu bài nói có lưu tệp.</summary>
         public string? AudioUrl { get; set; }
 
-        /// <summary>Cấp độ JLPT tùy chọn dùng làm rubric tham chiếu (bắt buộc với Kanji; có thể bỏ trống khi Writing hoặc Speaking tự do).</summary>
+        /// <summary>Cấp độ JLPT cho Writing hoặc Kanji; Speaking bỏ qua trường này.</summary>
         public int CertificateLevelId { get; set; }
 
         /// <summary>Tùy chọn: đề bài/chủ đề học viên đã viết, giúp AI chấm đúng ngữ cảnh hơn
         /// (vd: "Hãy viết về kỳ nghỉ hè của bạn"). Không có cũng chấm được, chỉ là kém ngữ cảnh hơn.</summary>
         public string? Topic { get; set; }
 
-        // Set only by the trusted Speech endpoint after a server-to-server Azure assessment.
+        // Set only by the trusted Speech endpoint for later pronunciation review.
         [JsonIgnore]
-        public PronunciationAssessmentResult? PronunciationAssessment { get; set; }
+        public string? ReferenceText { get; set; }
 
         [JsonIgnore]
         public SpeakingAudioFeedback? SpeakingAudioFeedback { get; set; }

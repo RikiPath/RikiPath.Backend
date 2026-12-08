@@ -1,5 +1,6 @@
 using RikiPath.Domain.Enums;
 using RikiPath.Application.IClients;
+using System.Text.Json.Serialization;
 
 namespace RikiPath.Application.Responses.Practice
 {
@@ -32,10 +33,12 @@ namespace RikiPath.Application.Responses.Practice
 
     public sealed class GradingResultResponse
     {
-        /// <summary>Thang điểm 0-100, quy đổi từ các tiêu chí.</summary>
-        public double OverallScore { get; set; }
+        /// <summary>Điểm bài viết; không có với Speaking.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? OverallScore { get; set; }
 
-        public List<GradingCriterionResponse> Criteria { get; set; } = new();
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<GradingCriterionResponse>? Criteria { get; set; } = new();
         public List<string> Strengths { get; set; } = new();
         public List<string> Improvements { get; set; } = new();
         public List<EssayCorrectionResponse> Corrections { get; set; } = new();
@@ -43,7 +46,6 @@ namespace RikiPath.Application.Responses.Practice
         public string? EvaluationMode { get; set; }
         public bool AcousticAnalysisAvailable { get; set; }
         public DateTime GradedAt { get; set; }
-        public PronunciationAssessmentResult? Pronunciation { get; set; }
         public SpeakingAudioFeedback? SpeakingAudioFeedback { get; set; }
     }
 
@@ -54,7 +56,7 @@ namespace RikiPath.Application.Responses.Practice
         public DateTime SubmittedAt { get; set; }
         public string? Transcript { get; set; }
 
-        /// <summary>null nếu loại bài này chưa hỗ trợ chấm tự động, hoặc AI chấm thất bại.</summary>
+        /// <summary>null nếu chưa có kết quả AI; Speaking chỉ có nhận xét, không có điểm.</summary>
         public GradingResultResponse? Grading { get; set; }
 
         /// <summary>Lý do chưa có Grading (vd: "Loại bài này chưa hỗ trợ chấm tự động." hoặc lỗi AI tạm thời).
@@ -69,6 +71,8 @@ namespace RikiPath.Application.Responses.Practice
         public string? TextContent { get; set; }
         public string? ImageUrl { get; set; }
         public string? AudioUrl { get; set; }
+        public string? Topic { get; set; }
+        public string? ReferenceText { get; set; }
         public string CertificateLevelCode { get; set; } = string.Empty;
         public DateTime SubmittedAt { get; set; }
         public GradingResultResponse? Grading { get; set; }
@@ -81,6 +85,7 @@ namespace RikiPath.Application.Responses.Practice
         public string CertificateLevelCode { get; set; } = string.Empty;
         public DateTime SubmittedAt { get; set; }
         public bool IsGraded { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public double? OverallScore { get; set; }
     }
 }

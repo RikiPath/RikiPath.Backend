@@ -629,11 +629,11 @@ public sealed class MentorLearnerSkillProfileService(
                 && g.PracticeSubmission != null
                 && !g.PracticeSubmission.IsDeleted
                 && g.PracticeSubmission.UserId == learnerId
-                && (g.PracticeSubmission.Type == SubmissionType.Writing || g.PracticeSubmission.Type == SubmissionType.Speaking))
+                && g.PracticeSubmission.Type == SubmissionType.Writing
+                && g.OverallScore.HasValue)
             .Select(g => new
             {
-                Type = g.PracticeSubmission!.Type,
-                g.OverallScore,
+                OverallScore = g.OverallScore!.Value,
                 At = g.GradedAt
             })
             .ToListAsync(cancellationToken);
@@ -684,7 +684,7 @@ public sealed class MentorLearnerSkillProfileService(
         foreach (var g in practiceAiGrades)
         {
             var atUtc = BusinessDateHelper.EnsureUtc(g.At);
-            var key = g.Type == SubmissionType.Speaking ? "speaking" : "writing";
+            var key = "writing";
             var clamped = Math.Clamp(g.OverallScore, 0, 100);
             if (!hasClassStarted || atUtc < baselineCutoffUtc)
                 AddBucketSample(preCourseBuckets, key, SkillLabelVi(key), clamped, atUtc, "AiPracticeGrading");

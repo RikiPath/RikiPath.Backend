@@ -65,7 +65,7 @@ public sealed class OpenAiEssayGradingClient(OpenAiClient client, IAiUsageQuotaS
         await quota.EnsureWithinQuotaAsync(userId, AiFeature.Grading, cancellationToken);
         var result = await client.CompleteAsync(client.Settings.GradingModel,
             systemPrompt + "\nChỉ trả JSON object hợp lệ.", userPrompt, true,
-            cancellationToken, maxOutputTokens: Math.Clamp(maxOutputTokens, 1, 4000));
+            cancellationToken, maxOutputTokens: Math.Clamp(maxOutputTokens, 1, 8000));
         await quota.RecordUsageAsync(userId, AiFeature.Grading, result.TotalTokens, cancellationToken);
         return result.Text;
     }
