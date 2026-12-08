@@ -27,7 +27,8 @@ namespace RikiPath.Application.Services
         IEnumerable<IApprovalDiffBuilder> diffBuilders,
         IContentApprovalNotifierService notifier,
         IContentAudioTranscriptionService? audioTranscriptions = null,
-        ILogger<ContentApprovalService>? logger = null) : IContentApprovalService
+        ILogger<ContentApprovalService>? logger = null,
+        INotificationService? notificationService = null) : IContentApprovalService
     {
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -449,6 +450,7 @@ namespace RikiPath.Application.Services
                 var reviewerName = await ResolveReviewerNameAsync(cancellationToken);
                 ApiResponse<bool>? conflictOrFail = null;
                 ContentApprovalRequest? processed = null;
+                List<Notification> mockTestNotifications = [];
 
                 await unitOfWork.ExecuteInTransactionAsync(async token =>
                 {
@@ -467,6 +469,7 @@ namespace RikiPath.Application.Services
 
                     req.ReviewedByName = reviewerName;
                     await ApplyReviewAsync(req, request.Approve, request.ReviewNote, token, request.RequestChanges, actor.Id);
+                    mockTestNotifications = await QueueApprovedMockTestNotificationsAsync(req, token);
 
                     if (unitOfWork.AdminAuditLogs is not null)
                     {
@@ -488,6 +491,7 @@ namespace RikiPath.Application.Services
 
                 if (conflictOrFail is not null) return conflictOrFail;
                 if (processed is not null) await TryNotifyAuthorsAsync([processed], cancellationToken);
+                await BroadcastMockTestNotificationsAsync(mockTestNotifications, cancellationToken);
 
                 return ApiResponse<bool>.Success(true);
             }
@@ -713,6 +717,7 @@ namespace RikiPath.Application.Services
                     _stagedLessonLinks.Clear();
                     ContentApprovalRequest? processed = null;
                     List<ContentApprovalRequest> cascaded = [];
+                    List<Notification> mockTestNotifications = [];
                     await unitOfWork.ExecuteInTransactionAsync(async token =>
                     {
                         var approval = await unitOfWork.ContentApprovalRequests
@@ -734,6 +739,7 @@ namespace RikiPath.Application.Services
 
                         approval.ReviewedByName = reviewerName;
                         await ApplyReviewAsync(approval, item.Approve, item.ReviewNote, token, item.RequestChanges, actor.Id);
+                        mockTestNotifications = await QueueApprovedMockTestNotificationsAsync(approval, token);
                         cascaded = relatedCandidates
                             .Where(row => row.Status == ContentApprovalStatus.Approved)
                             .ToList();
@@ -764,6 +770,7 @@ namespace RikiPath.Application.Services
 
                     reviewed.Add(processed!);
                     result.SuccessCount++;
+                    await BroadcastMockTestNotificationsAsync(mockTestNotifications, cancellationToken);
                     foreach (var related in cascaded)
                         approvedWithLesson.TryAdd(related.Id, related);
                     // Mỗi mục đã commit riêng. Giữ entity của các Lesson trước trong
@@ -916,6 +923,68 @@ namespace RikiPath.Application.Services
             {
                 // Approval is already committed; notification failure must not turn it into a false 500.
                 logger?.LogError(ex, "Content approval was saved but author notification failed.");
+            }
+        }
+
+        private async Task<List<Notification>> QueueApprovedMockTestNotificationsAsync(
+            ContentApprovalRequest request, CancellationToken ct)
+        {
+            if (request.Status != ContentApprovalStatus.Approved || request.EntityType != ImportEntityType.MockTest
+                || request.TargetEntityId is not int testId)
+                return [];
+
+            var test = await unitOfWork.MockTests.Query().AsNoTracking()
+                .Where(t => t.Id == testId && !t.IsDeleted && !t.IsArchivedVersion
+                    && t.ExamKind == ExamKind.FullMockTest && !t.CertificateLevel.IsDeleted)
+                .Select(t => new { t.Id, t.Title, t.CertificateLevelId, LevelCode = t.CertificateLevel.Code })
+                .SingleOrDefaultAsync(ct);
+            if (test is null || string.IsNullOrWhiteSpace(test.LevelCode)) return [];
+
+            var learnerIds = await unitOfWork.StudyCourses.Query().AsNoTracking()
+                .Where(course => course.CertificateLevelId == test.CertificateLevelId
+                    && course.Status == "Active"
+                    && (course.PaymentStatus == "Paid" || course.PaymentStatus == "PartiallyRefunded")
+                    && !course.Learner.IsDeleted && course.Learner.Role == Role.Learner
+                    && course.Learner.SystemNotificationsEnabled)
+                .Select(course => course.LearnerId).Distinct().ToListAsync(ct);
+            if (learnerIds.Count == 0) return [];
+
+            var keyPrefix = $"mock-test-approved:{test.Id}:";
+            var notifiedLearners = await unitOfWork.Notifications.Query().AsNoTracking()
+                .Where(notification => notification.IdempotencyKey != null
+                    && notification.IdempotencyKey.StartsWith(keyPrefix))
+                .Select(notification => notification.UserId).ToListAsync(ct);
+            var alreadyNotified = notifiedLearners.ToHashSet();
+            var now = DateTime.UtcNow;
+            var link = $"/mock-tests/?level={Uri.EscapeDataString(test.LevelCode)}&testId={test.Id}";
+            var notifications = learnerIds.Where(id => !alreadyNotified.Contains(id))
+                .Select(id => new Notification
+                {
+                    UserId = id,
+                    Title = "Đề thi thử mới",
+                    Message = $"Đề thi thử {test.Title} ({test.LevelCode}) đã được duyệt. Nhấn để xem và tham gia làm bài.",
+                    Type = "MockTestPublished",
+                    IsRead = false,
+                    CreatedDate = now,
+                    LinkUrl = link,
+                    IdempotencyKey = $"{keyPrefix}{id}"
+                }).ToList();
+            if (notifications.Count > 0)
+                await unitOfWork.Notifications.AddRangeAsync(notifications, ct);
+            return notifications;
+        }
+
+        private async Task BroadcastMockTestNotificationsAsync(IReadOnlyList<Notification> notifications, CancellationToken ct)
+        {
+            if (notificationService is null) return;
+            foreach (var notification in notifications)
+            {
+                try { await notificationService.BroadcastPersistedNotificationAsync(notification, ct); }
+                catch (Exception ex)
+                {
+                    // The approval and the notification row are committed; realtime delivery is best effort.
+                    logger?.LogWarning(ex, "Mock test notification {NotificationId} could not be broadcast.", notification.Id);
+                }
             }
         }
 

@@ -30,10 +30,14 @@ public sealed record GradeHomeworkAssignmentRequest(
     [Required, MaxLength(4000)] string Feedback,
     [Range(0, 100)] double? Score = null,
     bool PublishAiDraft = false,
-    [Range(1, int.MaxValue)] int? ExpectedRevision = null);
+    [Range(1, int.MaxValue)] int? ExpectedRevision = null,
+    IReadOnlyList<HomeworkQuestionReview>? QuestionReviews = null,
+    IReadOnlyList<HomeworkCorrection>? Corrections = null);
 
 public sealed record PublishHomeworkGradeRequest(int SubmissionId, decimal Score, string Feedback,
-    IReadOnlyList<RikiPath.Application.Responses.Homework.HomeworkCorrection>? Corrections = null);
+    IReadOnlyList<HomeworkCorrection>? Corrections = null,
+    IReadOnlyList<HomeworkQuestionReview>? QuestionReviews = null,
+    [Range(1, int.MaxValue)] int? ExpectedRevision = null);
 
 public sealed record EvaluateMentorBookingRequest(
     [property: Range(0, 100)] int Score,

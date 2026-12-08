@@ -93,7 +93,7 @@ namespace RikiPath.Application.Services
                     .ToHashSet();
 
                 var built = await BuildAssessmentSnapshotAsync(
-                    level.Id, scopeCode, false, PlacementAssessmentModePolicy.ComparisonLevel(scopeCode),
+                    level.Id, scopeCode, false,
                     level.CertificateTypeId, allLevelsRaw, seenQuestionIds, cancellationToken);
                 if (built.Failure is not null) return built.Failure;
 
@@ -206,7 +206,6 @@ namespace RikiPath.Application.Services
             var levelCode = NormalizeLevelCode(!string.IsNullOrWhiteSpace(course.Cohort?.Level)
                 ? course.Cohort!.Level
                 : course.CertificateLevel?.Code);
-            var comparisonLevel = string.IsNullOrWhiteSpace(levelCode) ? null : PlacementAssessmentModePolicy.ComparisonLevel(levelCode);
             var canStart = state.Availability is CourseFinalAvailability.Available or CourseFinalAvailability.InProgress
                 && (state.Availability == CourseFinalAvailability.InProgress
                     || state.AttemptsUsed < CourseCompetencyPolicy.FinalAttemptLimit);
@@ -227,7 +226,7 @@ namespace RikiPath.Application.Services
                 PendingSubmissionAttemptId = state.PendingSubmission?.Id,
                 CompletedAttemptId = state.Official?.Id,
                 CompletedAtUtc = state.Official?.SubmittedAt is { } sub ? EnsureUtc(sub) : null,
-                PlannedLevelCodes = new[] { comparisonLevel, levelCode }
+                PlannedLevelCodes = new[] { levelCode }
                     .Where(code => !string.IsNullOrWhiteSpace(code) && JlptCurriculum.IsSupportedStudyLevel(code))
                     .Select(code => code!)
                     .Distinct()

@@ -3,9 +3,8 @@ using RikiPath.Domain.Enums;
 namespace RikiPath.Domain.Entities
 {
     /// <summary>
-    /// A writing or kanji-practice submission from a learner. TextContent is used for
-    /// Writing submissions, ImageUrl for handwritten/typed Kanji submissions. JlptLevelId
-    /// is required so the AI grading pipeline knows which rubric to grade against.
+    /// A writing, speaking, or kanji-practice submission from a learner.
+    /// Speaking feedback has no JLPT level.
     /// </summary>
     public class PracticeSubmission : Base
     {
@@ -18,9 +17,11 @@ namespace RikiPath.Domain.Entities
         public string? TextContent { get; set; }
         public string? ImageUrl { get; set; }
         public string? AudioUrl { get; set; }
+        public string? Topic { get; set; }
+        public string? ReferenceText { get; set; }
 
-        public int CertificateLevelId { get; set; }
-        public CertificateLevel CertificateLevel { get; set; }
+        public int? CertificateLevelId { get; set; }
+        public CertificateLevel? CertificateLevel { get; set; }
 
         public DateTime SubmittedAt { get; set; }
 

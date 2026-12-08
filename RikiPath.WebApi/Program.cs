@@ -183,7 +183,6 @@ internal class Program
         // 3. Infrastructure & Helpers
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddHttpClient();
-        builder.Services.AddScoped<IAzurePronunciationAssessmentClient, AzurePronunciationAssessmentClient>();
         builder.Services.AddHttpClient<RikiPath.Application.Services.SupabaseFileStorageService>(c =>
             c.Timeout = TimeSpan.FromMinutes(10));
         var calendarProtection = builder.Services.AddDataProtection().SetApplicationName("RikiPath.MentorCalendar");

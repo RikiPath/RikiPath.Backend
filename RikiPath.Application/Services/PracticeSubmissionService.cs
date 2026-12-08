@@ -11,6 +11,7 @@ using RikiPath.Domain.Enums;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace RikiPath.Application.Services
 {
@@ -18,7 +19,8 @@ namespace RikiPath.Application.Services
         IUnitOfWork unitOfWork,
         IAiEssayGradingClient aiClient,
         IClaimService claimService,
-        ILogger<PracticeSubmissionService> logger, IFileStorageService? storage = null,
+        ILogger<PracticeSubmissionService> logger, ISpeakingAudioFeedbackClient speakingAudioClient,
+        IFileStorageService? storage = null,
         IAwsAudioFileStorageService? audioStorage = null) : IPracticeSubmissionService
     {
         private const int MaxAiAttempts = 2;
@@ -44,62 +46,16 @@ namespace RikiPath.Application.Services
               "corrections": [ { "original": string, "suggestion": string, "reason": string } ] }
             """;
 
-        private const string SpeakingGradingSystemPrompt = """
-            Bạn chấm kỹ năng nói tiếng Nhật theo tiêu chí luyện nói của RikiPath, dựa trên bản chép lời thực tế
-            và số đo phát âm từ bản thu âm (nếu hệ thống có cung cấp).
-            Mã cấp độ (nếu có) chỉ dùng để tham khảo kỳ vọng về kỹ năng nói, không quy đổi điểm sang JLPT hoặc suy đoán khả năng đỗ.
-            Đối chiếu đoạn văn hoặc đề bài nếu được cung cấp. Chấm 5 tiêu chí, mỗi tiêu chí từ 0-10:
-            "Mức độ đáp ứng đề", "Ngữ pháp", "Từ vựng", "Cách diễn đạt", "Mức độ tự nhiên".
-            overallScore là trung bình điểm 5 tiêu chí nhân 10, làm tròn 0-100.
-            BẮT BUỘC TRUNG THỰC: Điểm phát âm và độ trôi chảy chỉ được nhận xét khi có số đo âm thanh đi kèm.
-            Nếu hệ thống không cung cấp số đo phát âm, TUYỆT ĐỐI KHÔNG chấm điểm, nhận xét hay suy đoán về phát âm, ngữ điệu hay tốc độ nói.
-            Nếu có từ điểm thấp trong số đo, chỉ ra từ đó, đưa cách đọc bằng kana và hướng dẫn chia nhịp luyện đọc lại bằng tiếng Việt.
-            Tuyệt đối không nhắc tên dịch vụ hay nhà cung cấp kỹ thuật bên thứ ba trong phần nhận xét cho học viên.
-            Liệt kê lỗi cụ thể trong corrections (nếu có) và gợi ý cách nói tự nhiên hơn trong naturalExpressions (nếu có câu cần trau chuốt).
-            BẮT BUỘC: Toàn bộ nhận xét (comment, strengths, improvements, reason, explanation) viết 100% bằng TIẾNG VIỆT, không dùng tiếng Anh.
-            Chỉ trả về một JSON object hợp lệ, không Markdown, đúng cấu trúc:
-            { "overallScore": number, "criteria": [ { "name": string, "score": number, "comment": string } ],
-              "strengths": string[], "improvements": string[],
-              "corrections": [ { "original": string, "suggestion": string, "reason": string } ],
-              "naturalExpressions": [ { "original": string, "natural": string, "explanation": string } ] }
-            """;
-
-        private const string FreeFormSpeakingGradingSystemPrompt = """
-            Bạn là trợ lý Riki AI đánh giá luyện nói tiếng Nhật tự do cho học viên người Việt trên RikiPath.
-            Học viên có thể nói tự do về BẤT KỲ chủ đề nào họ muốn; KHÔNG yêu cầu bám theo câu mẫu hay đề bài cố định.
-            Không quy đổi điểm sang JLPT và không đánh giá tiêu chí "Mức độ đáp ứng đề".
-            Đánh giá dựa trên lời nói tiếng Nhật thực tế trong bản chép lời theo đúng 4 tiêu chí, mỗi tiêu chí từ 0-10:
-            "Ngữ pháp", "Từ vựng", "Cách diễn đạt", "Mức độ tự nhiên".
-            overallScore là trung bình điểm 4 tiêu chí nhân 10, trong khoảng 0-100.
-            BẮT BUỘC TRUNG THỰC: Hệ thống hiện chỉ nhận bản chép lời văn bản, KHÔNG phân tích sóng âm.
-            TUYỆT ĐỐI KHÔNG giả lập điểm phát âm, ngữ điệu, cao độ (pitch accent) hay độ trôi chảy âm thanh.
-            Trong corrections: chỉ nêu lỗi ngữ pháp/từ vựng/trợ từ thực sự có trong bản chép lời, kèm cách sửa đúng và giải thích ngắn gọn bằng tiếng Việt.
-            Trong naturalExpressions: gợi ý cách diễn đạt tự nhiên hơn giống người bản xứ nói trong ngữ cảnh đó, kèm giải thích tiếng Việt.
-            BẮT BUỘC: Toàn bộ nhận xét (comment, strengths, improvements, reason, explanation) viết 100% bằng TIẾNG VIỆT, không dùng tiếng Anh.
-            Chỉ trả về một JSON object hợp lệ, không Markdown, đúng cấu trúc:
-            { "overallScore": number, "criteria": [ { "name": string, "score": number, "comment": string } ],
-              "strengths": string[], "improvements": string[],
-              "corrections": [ { "original": string, "suggestion": string, "reason": string } ],
-              "naturalExpressions": [ { "original": string, "natural": string, "explanation": string } ] }
-            """;
-
-        private const string AcousticFreeFormSpeakingGradingSystemPrompt = """
-            Bạn là trợ lý Riki AI đánh giá luyện nói và phát âm tiếng Nhật tự do cho học viên người Việt trên RikiPath.
-            Học viên nói tự do (không có đề bài hay câu mẫu cố định); KHÔNG quy đổi điểm sang JLPT và KHÔNG đánh giá "Mức độ đáp ứng đề".
-            Đánh giá dựa trên nội dung tiếng Nhật nhận diện được từ bản thu âm kết hợp số đo phát âm âm thanh được cung cấp, theo đúng 4 tiêu chí (0-10):
-            "Ngữ pháp", "Từ vựng", "Cách diễn đạt", "Mức độ tự nhiên".
-            overallScore là trung bình điểm 4 tiêu chí nhân 10, trong khoảng 0-100.
-            BẮT BUỘC TRUNG THỰC: Chỉ nhận xét phát âm và độ trôi chảy dựa trên số đo âm thanh thực tế đã cung cấp.
-            Nếu có từ điểm phát âm thấp trong weakWords, nêu cụ thể trong improvements hoặc nhận xét kèm cách đọc bằng kana và gợi ý chia nhịp luyện lại bằng tiếng Việt.
-            Tuyệt đối không nhắc tên dịch vụ hay nhà cung cấp kỹ thuật bên thứ ba.
-            Trong corrections: nêu lỗi ngữ pháp/từ vựng/trợ từ thực sự có trong lời nói nhận diện được, kèm cách sửa và giải thích tiếng Việt.
-            Trong naturalExpressions: gợi ý cách diễn đạt tự nhiên hơn phù hợp ngữ cảnh nói, kèm giải thích tiếng Việt.
-            BẮT BUỘC: Toàn bộ nhận xét (comment, strengths, improvements, reason, explanation) viết 100% bằng TIẾNG VIỆT, không dùng tiếng Anh.
-            Chỉ trả về một JSON object hợp lệ, không Markdown, đúng cấu trúc:
-            { "overallScore": number, "criteria": [ { "name": string, "score": number, "comment": string } ],
-              "strengths": string[], "improvements": string[],
-              "corrections": [ { "original": string, "suggestion": string, "reason": string } ],
-              "naturalExpressions": [ { "original": string, "natural": string, "explanation": string } ] }
+        private const string SpeakingFeedbackSystemPrompt = """
+            Bạn là trợ lý Riki AI nhận xét luyện nói tiếng Nhật cho học viên người Việt.
+            Chỉ dựa vào bản chép lời để nhận xét ngữ pháp và từ vựng. Nếu có chủ đề hoặc câu mẫu, dùng làm ngữ cảnh; nếu không, học viên được nói tự do.
+            Chỉ nêu lỗi ngữ pháp, trợ từ hoặc từ vựng thực sự có trong bản chép lời. Với mỗi lỗi, trích cụm gốc, đưa cách sửa và giải thích ngắn bằng tiếng Việt.
+            Nêu điểm làm tốt và điều nên luyện thêm về ngữ pháp hoặc từ vựng. Không đánh giá phát âm, ngữ điệu hoặc độ trôi chảy từ văn bản; phần đó được xử lý riêng từ bản ghi âm.
+            Không chấm điểm, không đưa thang điểm, không xếp hạng JLPT hoặc suy đoán khả năng đỗ. Không nhắc nhà cung cấp dịch vụ kỹ thuật.
+            Toàn bộ nhận xét viết bằng tiếng Việt, không dùng tiếng Anh.
+            Chỉ trả về JSON object, không Markdown, đúng cấu trúc:
+            { "strengths": string[], "improvements": string[],
+              "corrections": [ { "original": string, "suggestion": string, "reason": string } ] }
             """;
 
         public async Task<ApiResponse<SubmitPracticeResponse>> SubmitAsync(
@@ -118,8 +74,10 @@ namespace RikiPath.Application.Services
                         HttpStatusCode.Forbidden);
 
                 var hasExplicitLevel = request.CertificateLevelId > 0;
-                var level = await ResolveSubmissionLevelAsync(userId, request.CertificateLevelId, cancellationToken);
-                if (level is null)
+                CertificateLevel? level = null;
+                if (request.Type != SubmissionType.Speaking)
+                    level = await ResolveSubmissionLevelAsync(userId, request.CertificateLevelId, cancellationToken);
+                if (request.Type != SubmissionType.Speaking && level is null)
                     return ApiResponse<SubmitPracticeResponse>.Fail(
                         hasExplicitLevel ? "Cấp độ JLPT không hợp lệ." : "Hệ thống chưa có cấp độ JLPT khả dụng.",
                         HttpStatusCode.BadRequest);
@@ -131,7 +89,9 @@ namespace RikiPath.Application.Services
                     TextContent = request.TextContent?.Trim(),
                     ImageUrl = request.ImageUrl,
                     AudioUrl = request.AudioUrl,
-                    CertificateLevelId = level.Id,
+                    Topic = request.Topic?.Trim(),
+                    ReferenceText = request.Type == SubmissionType.Speaking ? request.ReferenceText : null,
+                    CertificateLevelId = level?.Id,
                     SubmittedAt = DateTime.UtcNow,
                 };
 
@@ -152,42 +112,40 @@ namespace RikiPath.Application.Services
                     });
                 }
 
-                var levelCodeForAi = hasExplicitLevel ? level.Code : string.Empty;
+                var levelCodeForAi = request.Type != SubmissionType.Speaking && hasExplicitLevel
+                    ? level!.Code : string.Empty;
                 var (grading, gradingNote) = await GradeAsync(
-                    userId, submission.Type, submission.TextContent!, levelCodeForAi, request.Topic,
-                    request.PronunciationAssessment, cancellationToken);
+                    userId, submission.Type, submission.TextContent!, levelCodeForAi, submission.Topic,
+                    cancellationToken);
 
-                if (request.PronunciationAssessment is { } assessment)
+                if (submission.Type == SubmissionType.Speaking)
                 {
-                    grading ??= new GradingResultResponse
+                    var audioFeedback = request.SpeakingAudioFeedback
+                        ?? await AnalyzeStoredSpeakingAsync(userId, submission, cancellationToken);
+                    if (grading is null && audioFeedback is not null)
+                        grading = new GradingResultResponse { Criteria = null, GradedAt = DateTime.UtcNow };
+                    if (grading is not null)
                     {
-                        OverallScore = assessment.PronunciationScore,
-                        Criteria =
-                        [
-                            new() { Name = "Phát âm", Score = assessment.AccuracyScore / 10, Comment = "Điểm đo trực tiếp từ bản thu âm." },
-                            new() { Name = "Độ trôi chảy", Score = assessment.FluencyScore / 10, Comment = "Điểm đo trực tiếp từ bản thu âm." },
-                        ],
-                        Improvements = ["Nghe lại bản thu và luyện đọc các từ có điểm phát âm thấp."],
-                        EvaluationMode = "audio_and_transcript",
-                        AcousticAnalysisAvailable = true,
-                        GradedAt = DateTime.UtcNow,
-                    };
-                    grading.Pronunciation = assessment;
-                    grading.EvaluationMode = "audio_and_transcript";
-                    grading.AcousticAnalysisAvailable = true;
+                        grading.SpeakingAudioFeedback = audioFeedback;
+                        grading.EvaluationMode = audioFeedback is null ? "transcript_only" : "audio_and_transcript";
+                        grading.AcousticAnalysisAvailable = audioFeedback is not null;
+                    }
+                    if (grading is not null && audioFeedback is null && gradingNote is null)
+                        gradingNote = string.IsNullOrWhiteSpace(submission.AudioUrl)
+                            ? "Không có bản ghi âm để nhận xét phát âm; hiện chỉ có nhận xét ngữ pháp và từ vựng."
+                            : "Chưa phân tích được phát âm từ bản ghi âm; hiện chỉ có nhận xét ngữ pháp và từ vựng.";
                 }
 
                 if (grading is not null)
-                    grading.SpeakingAudioFeedback = request.SpeakingAudioFeedback;
-
-                if (grading is not null)
                 {
+                    var gradedAt = DateTime.UtcNow;
+                    grading.GradedAt = gradedAt;
                     var gradingResult = new GradingResult
                     {
                         PracticeSubmissionId = submission.Id,
                         OverallScore = grading.OverallScore,
                         FeedbackJson = JsonSerializer.Serialize(grading),
-                        GradedAt = DateTime.UtcNow,
+                        GradedAt = gradedAt,
                     };
                     await unitOfWork.GradingResults.AddAsync(gradingResult, cancellationToken);
                     await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -241,7 +199,10 @@ namespace RikiPath.Application.Services
                     TextContent = submission.TextContent,
                     ImageUrl = submission.ImageUrl,
                     AudioUrl = audioUrl,
-                    CertificateLevelCode = submission.CertificateLevel?.Code ?? string.Empty,
+                    Topic = submission.Topic,
+                    ReferenceText = submission.ReferenceText,
+                    CertificateLevelCode = submission.Type == SubmissionType.Speaking
+                        ? string.Empty : submission.CertificateLevel?.Code ?? string.Empty,
                     SubmittedAt = submission.SubmittedAt,
                     Grading = DeserializeGrading(submission.GradingResult, submission.Type),
                 });
@@ -272,10 +233,11 @@ namespace RikiPath.Application.Services
                 {
                     Id = s.Id,
                     Type = s.Type,
-                    CertificateLevelCode = s.CertificateLevel?.Code ?? string.Empty,
+                    CertificateLevelCode = s.Type == SubmissionType.Speaking
+                        ? string.Empty : s.CertificateLevel?.Code ?? string.Empty,
                     SubmittedAt = s.SubmittedAt,
                     IsGraded = s.GradingResult is not null,
-                    OverallScore = s.GradingResult?.OverallScore,
+                    OverallScore = s.Type == SubmissionType.Speaking ? null : s.GradingResult?.OverallScore,
                 }).ToList();
 
                 return ApiResponse<List<PracticeSubmissionSummaryResponse>>.Success(history);
@@ -310,29 +272,38 @@ namespace RikiPath.Application.Services
                         $"Loại bài {submission.Type} chưa hỗ trợ chấm tự động.", HttpStatusCode.BadRequest);
 
                 var previousGrading = DeserializeGrading(submission.GradingResult, submission.Type);
-                var savedAssessment = previousGrading?.Pronunciation;
                 var (grading, gradingNote) = await GradeAsync(
-                    userId, submission.Type, submission.TextContent!, submission.CertificateLevel?.Code ?? string.Empty,
-                    topic: savedAssessment?.ReferenceText, savedAssessment, cancellationToken);
+                    userId, submission.Type, submission.TextContent!,
+                    submission.Type == SubmissionType.Speaking ? string.Empty : submission.CertificateLevel?.Code ?? string.Empty,
+                    submission.Topic, cancellationToken);
 
-                if (grading is not null)
+                if (submission.Type == SubmissionType.Speaking)
                 {
-                    grading.Pronunciation = savedAssessment;
-                    grading.SpeakingAudioFeedback = previousGrading?.SpeakingAudioFeedback;
-                    if (savedAssessment is not null)
+                    var freshAudioFeedback = await AnalyzeStoredSpeakingAsync(userId, submission, cancellationToken);
+                    var audioFeedback = freshAudioFeedback ?? previousGrading?.SpeakingAudioFeedback;
+                    if (grading is null && freshAudioFeedback is not null)
+                        grading = previousGrading ?? new GradingResultResponse { Criteria = null, GradedAt = DateTime.UtcNow };
+                    if (grading is not null)
                     {
-                        grading.EvaluationMode = "audio_and_transcript";
-                        grading.AcousticAnalysisAvailable = true;
+                        grading.SpeakingAudioFeedback = audioFeedback;
+                        grading.EvaluationMode = audioFeedback is null ? "transcript_only" : "audio_and_transcript";
+                        grading.AcousticAnalysisAvailable = audioFeedback is not null;
                     }
+                    if (grading is not null && audioFeedback is null && gradingNote is null)
+                        gradingNote = string.IsNullOrWhiteSpace(submission.AudioUrl)
+                            ? "Không có bản ghi âm để nhận xét phát âm; hiện chỉ có nhận xét ngữ pháp và từ vựng."
+                            : "Chưa phân tích được phát âm từ bản ghi âm; hiện chỉ có nhận xét ngữ pháp và từ vựng.";
                 }
 
                 if (grading is not null)
                 {
+                    var gradedAt = DateTime.UtcNow;
+                    grading.GradedAt = gradedAt;
                     if (submission.GradingResult is not null)
                     {
                         submission.GradingResult.OverallScore = grading.OverallScore;
                         submission.GradingResult.FeedbackJson = JsonSerializer.Serialize(grading);
-                        submission.GradingResult.GradedAt = DateTime.UtcNow;
+                        submission.GradingResult.GradedAt = gradedAt;
                         unitOfWork.GradingResults.Update(submission.GradingResult);
                     }
                     else
@@ -342,7 +313,7 @@ namespace RikiPath.Application.Services
                             PracticeSubmissionId = submission.Id,
                             OverallScore = grading.OverallScore,
                             FeedbackJson = JsonSerializer.Serialize(grading),
-                            GradedAt = DateTime.UtcNow,
+                            GradedAt = gradedAt,
                         }, cancellationToken);
                     }
                     await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -390,31 +361,38 @@ namespace RikiPath.Application.Services
             return visibleLevels.FirstOrDefault();
         }
 
+        private async Task<SpeakingAudioFeedback?> AnalyzeStoredSpeakingAsync(
+            int userId, PracticeSubmission submission, CancellationToken cancellationToken)
+        {
+            if (storage is null ||
+                string.IsNullOrWhiteSpace(submission.AudioUrl) ||
+                audioStorage?.IsRecordingOwnedBy(submission.AudioUrl, userId) != true)
+                return null;
+
+            try
+            {
+                var recording = await storage.OpenPrivateVerificationAsync(submission.AudioUrl, cancellationToken);
+                await using var stream = recording.Content;
+                return await speakingAudioClient.AnalyzeAsync(userId, stream, submission.ReferenceText,
+                    submission.TextContent!, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning("Pronunciation feedback unavailable for submission {SubmissionId}: {ErrorType}.",
+                    submission.Id, ex.GetType().Name);
+                return null;
+            }
+        }
+
         // =====================================================================
         // AI GRADING PIPELINE
         // =====================================================================
         private async Task<(GradingResultResponse? Grading, string? Note)> GradeAsync(
             int userId, SubmissionType type, string essayText, string certificateLevelCode, string? topic,
-            PronunciationAssessmentResult? assessment, CancellationToken cancellationToken)
+            CancellationToken cancellationToken)
         {
-            var isFreeFormTopic = type == SubmissionType.Speaking && string.IsNullOrWhiteSpace(topic);
-            var systemPrompt = type != SubmissionType.Speaking
-                ? EssayGradingSystemPrompt
-                : isFreeFormTopic
-                    ? (assessment is not null ? AcousticFreeFormSpeakingGradingSystemPrompt : FreeFormSpeakingGradingSystemPrompt)
-                    : SpeakingGradingSystemPrompt;
-            var userPrompt = BuildGradingUserPrompt(essayText, type, certificateLevelCode, topic, assessment is not null);
-            if (type == SubmissionType.Speaking && assessment is not null)
-                userPrompt += "\n[KẾT QUẢ ĐO PHÁT ÂM TỪ BẢN THU ÂM; chỉ nhận xét theo dữ liệu này]\n"
-                    + JsonSerializer.Serialize(new
-                    {
-                        assessment.AccuracyScore,
-                        assessment.FluencyScore,
-                        assessment.CompletenessScore,
-                        assessment.PronunciationScore,
-                        weakWords = assessment.Words.Where(w => w.AccuracyScore < 75 || w.ErrorType is not (null or "None"))
-                            .Take(20).Select(w => new { w.Text, w.AccuracyScore, w.ErrorType }),
-                    });
+            var systemPrompt = type == SubmissionType.Speaking ? SpeakingFeedbackSystemPrompt : EssayGradingSystemPrompt;
+            var userPrompt = BuildGradingUserPrompt(essayText, type, certificateLevelCode, topic);
             string? lastError = null;
 
             for (var attempt = 1; attempt <= MaxAiAttempts; attempt++)
@@ -441,7 +419,7 @@ namespace RikiPath.Application.Services
                     return (null, "Dịch vụ AI hiện không phản hồi; bài đã được lưu, vui lòng dùng chức năng chấm lại sau.");
                 }
 
-                var parsed = TryParseGrading(rawJson, type, assessment is not null, out lastError);
+                var parsed = TryParseGrading(rawJson, type, out lastError);
                 if (parsed is not null)
                     return (parsed, null);
 
@@ -453,14 +431,14 @@ namespace RikiPath.Application.Services
         }
 
         private static string BuildGradingUserPrompt(
-            string essayText, SubmissionType type, string certificateLevelCode, string? topic, bool hasAcousticAssessment)
+            string essayText, SubmissionType type, string certificateLevelCode, string? topic)
         {
             var sb = new StringBuilder();
             if (!string.IsNullOrWhiteSpace(certificateLevelCode))
                 sb.AppendLine($"[ĐỘ KHÓ THAM CHIẾU CỦA BÀI LUYỆN]: {certificateLevelCode}");
             if (!string.IsNullOrWhiteSpace(topic))
                 sb.AppendLine($"[ĐỀ BÀI]: {topic.Trim()}");
-            else if (type == SubmissionType.Speaking && !hasAcousticAssessment)
+            else if (type == SubmissionType.Speaking)
                 sb.AppendLine("[CHẾ ĐỘ]: Luyện nói tự do (học viên tự chọn chủ đề)");
             sb.AppendLine("\n[BÀI LÀM CỦA HỌC VIÊN]");
             sb.AppendLine(essayText);
@@ -473,6 +451,8 @@ namespace RikiPath.Application.Services
 
         private static string? ValidateSubmitRequest(SubmitPracticeRequest request)
         {
+            if (request.Topic?.Trim().Length > 500)
+                return "Đề bài/chủ đề không được vượt quá 500 ký tự.";
             if (request.Type is not (SubmissionType.Speaking or SubmissionType.Writing) && request.CertificateLevelId <= 0)
                 return "Vui lòng chọn cấp độ JLPT.";
 
@@ -506,6 +486,11 @@ namespace RikiPath.Application.Services
             List<EssayCorrectionResponse>? Corrections,
             List<NaturalExpressionSuggestionResponse>? NaturalExpressions);
 
+        private sealed record SpeakingAiResponse(
+            List<string>? Strengths,
+            List<string>? Improvements,
+            List<EssayCorrectionResponse>? Corrections);
+
         private static readonly string[] EnglishTellSigns =
         {
             " the ", " and ", " you ", " your ", " is ", " are ", " with ", " this ", " that ",
@@ -519,12 +504,48 @@ namespace RikiPath.Application.Services
             return EnglishTellSigns.Count(sign => padded.Contains(sign)) >= 2;
         }
 
+        private static bool ContainsSpeakingScoreOrLevel(string? text) =>
+            !string.IsNullOrWhiteSpace(text) && Regex.IsMatch(text,
+                @"\b\d+(?:[.,]\d+)?\s*(?:/\s*(?:10|100)\b|điểm\b)|\bN[1-5]\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
         private static GradingResultResponse? TryParseGrading(
-            string rawJson, SubmissionType type, bool hasAcousticAssessment, out string? error)
+            string rawJson, SubmissionType type, out string? error)
         {
             try
             {
                 var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                if (type == SubmissionType.Speaking)
+                {
+                    var feedback = JsonSerializer.Deserialize<SpeakingAiResponse>(rawJson, options);
+                    if (feedback?.Strengths is null || feedback.Improvements is null || feedback.Corrections is null)
+                    {
+                        error = "thiếu nhận xét ngữ pháp hoặc từ vựng";
+                        return null;
+                    }
+                    var feedbackTexts = feedback.Strengths.Concat(feedback.Improvements)
+                        .Concat(feedback.Corrections.Select(c => c.Reason));
+                    if (feedbackTexts.Any(LooksEnglish))
+                    {
+                        error = "nhận xét lẫn tiếng Anh, phải viết hoàn toàn bằng tiếng Việt";
+                        return null;
+                    }
+                    if (feedbackTexts.Any(ContainsSpeakingScoreOrLevel))
+                    {
+                        error = "nhận xét bài nói không được có điểm hoặc cấp độ JLPT";
+                        return null;
+                    }
+                    error = null;
+                    return new GradingResultResponse
+                    {
+                        Criteria = null,
+                        Strengths = feedback.Strengths,
+                        Improvements = feedback.Improvements,
+                        Corrections = feedback.Corrections,
+                        EvaluationMode = "transcript_only",
+                        GradedAt = DateTime.UtcNow,
+                    };
+                }
                 var parsed = JsonSerializer.Deserialize<GradingAiResponse>(rawJson, options);
                 if (parsed is null || parsed.Criteria is null || parsed.Criteria.Count == 0)
                 {
@@ -561,10 +582,6 @@ namespace RikiPath.Application.Services
                     Improvements = parsed.Improvements ?? new List<string>(),
                     Corrections = parsed.Corrections ?? new List<EssayCorrectionResponse>(),
                     NaturalExpressions = parsed.NaturalExpressions ?? new List<NaturalExpressionSuggestionResponse>(),
-                    EvaluationMode = type == SubmissionType.Speaking
-                        ? (hasAcousticAssessment ? "audio_and_transcript" : "transcript_only")
-                        : null,
-                    AcousticAnalysisAvailable = type == SubmissionType.Speaking && hasAcousticAssessment,
                     GradedAt = DateTime.UtcNow,
                 };
             }
@@ -586,11 +603,21 @@ namespace RikiPath.Application.Services
                 if (parsed is not null)
                 {
                     parsed.GradedAt = result.GradedAt;
-                    if (type == SubmissionType.Speaking && string.IsNullOrWhiteSpace(parsed.EvaluationMode))
+                    if (type == SubmissionType.Speaking)
                     {
-                        var hasAcoustic = parsed.Pronunciation is not null;
-                        parsed.EvaluationMode = hasAcoustic ? "audio_and_transcript" : "transcript_only";
-                        parsed.AcousticAnalysisAvailable = hasAcoustic;
+                        parsed.OverallScore = null;
+                        parsed.Criteria = null;
+                        parsed.NaturalExpressions = [];
+                        parsed.Strengths = (parsed.Strengths ?? []).Where(s => !ContainsSpeakingScoreOrLevel(s)).ToList();
+                        parsed.Improvements = (parsed.Improvements ?? []).Where(s => !ContainsSpeakingScoreOrLevel(s)).ToList();
+                        parsed.Corrections = (parsed.Corrections ?? [])
+                            .Where(c => !ContainsSpeakingScoreOrLevel(c.Reason)).ToList();
+                        if (parsed.SpeakingAudioFeedback is { } audioFeedback &&
+                            (ContainsSpeakingScoreOrLevel(audioFeedback.PronunciationAdvice) ||
+                             ContainsSpeakingScoreOrLevel(audioFeedback.IntonationAdvice)))
+                            parsed.SpeakingAudioFeedback = null;
+                        parsed.EvaluationMode = parsed.SpeakingAudioFeedback is null ? "transcript_only" : "audio_and_transcript";
+                        parsed.AcousticAnalysisAvailable = parsed.SpeakingAudioFeedback is not null;
                     }
                 }
                 return parsed;

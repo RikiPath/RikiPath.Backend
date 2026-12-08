@@ -132,29 +132,25 @@ namespace RikiPath.Application.Services
                 }
 
                 // Resolve assessment scope independently of Learning Goal.
-                var normalizedMode = (assessmentMode ?? string.Empty).Trim().ToUpperInvariant();
                 int? scopeLevelId = null;
-                var effectiveMode = "COMPREHENSIVE";
+                string? scopeLevelCode = null;
+                const string effectiveMode = "TARGETED";
 
-                if (normalizedMode == "COMPREHENSIVE")
-                {
-                    scopeLevelId = null;
-                    effectiveMode = "COMPREHENSIVE";
-                }
-                else if (assessmentLevelId is int requestedLevelId)
+                if (assessmentLevelId is int requestedLevelId)
                 {
                     var requestedLevel = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(
                         requestedLevelId, cancellationToken);
-                    if (requestedLevel is not null && JlptCurriculum.IsSupportedStudyLevel(requestedLevel.Code))
-                    {
-                        scopeLevelId = requestedLevel.Id;
-                        effectiveMode = "TARGETED";
-                    }
+                    if (requestedLevel is null || !JlptCurriculum.IsSupportedStudyLevel(requestedLevel.Code))
+                        return ApiResponse<PlacementTestStatusResponse>.Fail(
+                            "Cấp độ đánh giá không hợp lệ. Hệ thống hiện hỗ trợ từ N5 đến N2.",
+                            HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_UNSUPPORTED");
+                    scopeLevelId = requestedLevel.Id;
+                    scopeLevelCode = NormalizeLevelCode(requestedLevel.Code);
                 }
                 else if (goalId is int existingGoalId)
                 {
                     scopeLevelId = existingGoalId;
-                    effectiveMode = "TARGETED";
+                    scopeLevelCode = NormalizeLevelCode(goalLevelName);
                 }
 
                 var activeEntry = FindCanonicalActiveAttempt(placementAttempts, serverNow, scopeLevelId)
@@ -244,13 +240,9 @@ namespace RikiPath.Application.Services
                     RecommendedTargetJlptLevelName = recommendedLevelName,
                     TargetJlptLevelId = hasConfirmedGoal ? user.TargetCertificateLevelId : null,
                     TargetJlptLevelName = hasConfirmedGoal ? goalLevelName : null,
-                    // Scope of the one general assessment for the confirmed goal, from the same policy the start uses
-                    // (goal level + one lower comparison level when it exists; the four assessed JLPT skills).
-                    PlannedAssessmentLevelCodes = hasConfirmedGoal && !string.IsNullOrWhiteSpace(goalLevelName)
-                        ? new[] { PlacementAssessmentModePolicy.ComparisonLevel(NormalizeLevelCode(goalLevelName)), NormalizeLevelCode(goalLevelName) }
-                            .Where(code => !string.IsNullOrWhiteSpace(code) && JlptCurriculum.IsSupportedStudyLevel(code))
-                            .Select(code => code!)
-                            .ToList()
+                    // Report the selected assessment level, which can differ from the learning goal.
+                    PlannedAssessmentLevelCodes = hasConfirmedGoal && JlptCurriculum.IsSupportedStudyLevel(scopeLevelCode)
+                        ? [scopeLevelCode!]
                         : [],
                     PlannedSkillCodes = hasConfirmedGoal
                         ? Enum.GetValues<JlptStudySkill>().Select(skill => skill.ToString().ToLowerInvariant()).ToList()
@@ -475,7 +467,6 @@ namespace RikiPath.Application.Services
         {
             var retakeTargetAssessment = request?.RetakeTargetAssessment == true;
             var restartExisting = request?.RestartExisting == true;
-            var requestedMode = (request?.AssessmentMode ?? string.Empty).Trim().ToUpperInvariant();
             var userId = 0;
             SemaphoreSlim? userLock = null;
             try
@@ -505,35 +496,17 @@ namespace RikiPath.Application.Services
                         "Vui lòng đặt mục tiêu JLPT trước khi làm bài đánh giá năng lực.",
                         HttpStatusCode.BadRequest, errorCode: "LEARNING_GOAL_REQUIRED");
                 }
-                if (confirmedGoalId is not null)
-                {
-                    // One general assessment for the confirmed goal: level/mode choices from older clients are ignored.
-                    requestedMode = string.Empty;
-                    if (request is not null)
-                    {
-                        request.AssessmentLevelId = null;
-                        request.MockTestId = 0;
-                    }
-                }
                 var allLevelsRaw = (await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken))
                     .Where(l => !l.IsDeleted && l.Id > 0 && !string.IsNullOrWhiteSpace(l.Code))
                     .ToList();
 
-                // Resolve assessment scope independently from Learning Goal:
-                // 1) Explicit COMPREHENSIVE -> multi-level assessment (AssessmentTargetLevelId = null)
-                // 2) Explicit AssessmentLevelId or MockTestId -> targeted assessment for that level WITHOUT mutating TargetCertificateLevelId
-                // 3) Fallback to confirmed goal level if set
-                // 4) Otherwise untargeted COMPREHENSIVE multi-level assessment
+                // An explicit level selects that level's question bank; otherwise use the confirmed goal.
                 int? scopeLevelId = null;
                 string? scopeCode = null;
-                bool isComprehensive = false;
+                const bool isComprehensive = false;
                 CertificateLevel? explicitLevel = null;
 
-                if (requestedMode == "COMPREHENSIVE")
-                {
-                    isComprehensive = true;
-                }
-                else if (request?.AssessmentLevelId is int requestedAssessmentLevelId)
+                if (request?.AssessmentLevelId is int requestedAssessmentLevelId)
                 {
                     explicitLevel = allLevelsRaw.FirstOrDefault(l =>
                         l.Id == requestedAssessmentLevelId && JlptCurriculum.IsSupportedStudyLevel(NormalizeLevelCode(l.Code)));
@@ -566,10 +539,6 @@ namespace RikiPath.Application.Services
                     scopeCode = NormalizeLevelCode(goal?.TargetCertificateLevel?.Code);
                     explicitLevel = goal?.TargetCertificateLevel ?? allLevelsRaw.FirstOrDefault(l => l.Id == existingGoalId);
                 }
-                else
-                {
-                    isComprehensive = true;
-                }
 
                 var attempts = await LoadUserPlacementAttemptsAsync(userId, cancellationToken);
                 var preExistingActive = FindCanonicalActiveAttempt(attempts, serverNow, scopeLevelId)
@@ -590,7 +559,6 @@ namespace RikiPath.Application.Services
                 var unavailable = CheckStartAllowance(allowance, latestForScope, retakeTargetAssessment);
                 if (unavailable is not null) return unavailable;
 
-                var comparisonLevel = scopeCode is not null ? PlacementAssessmentModePolicy.ComparisonLevel(scopeCode) : null;
                 var previousQuestionIds = latestForScope is not null && TryDeserializeSnapshot(
                     attempts.FirstOrDefault(attempt => attempt.Id == latestForScope.AttemptId)?.QuestionSnapshotJson,
                     out var previousSnapshot)
@@ -599,7 +567,7 @@ namespace RikiPath.Application.Services
 
                 var certificateFamilyId = explicitLevel?.CertificateTypeId ?? goal?.TargetCertificateLevel?.CertificateTypeId;
                 var built = await BuildAssessmentSnapshotAsync(
-                    scopeLevelId, scopeCode, isComprehensive, comparisonLevel, certificateFamilyId,
+                    scopeLevelId, scopeCode, isComprehensive, certificateFamilyId,
                     allLevelsRaw, previousQuestionIds, cancellationToken);
                 if (built.Failure is not null) return built.Failure;
                 var snapshotDoc = built.Snapshot!;
@@ -739,7 +707,7 @@ namespace RikiPath.Application.Services
 
         /// <summary>
         /// Shared question selection for the competency assessment engine (Placement and CourseFinal):
-        /// same per-skill structure, level scope (target + one lower comparison level), audio/passage validity rules,
+        /// same per-skill structure, target-level scope, audio/passage validity rules,
         /// and preference for questions the learner has not seen before.
         /// </summary>
         private async Task<(PlacementAttemptSnapshotDocument? Snapshot, List<int> QuestionIds, ApiResponse<PlacementAttemptSnapshotResponse>? Failure)>
@@ -747,7 +715,6 @@ namespace RikiPath.Application.Services
                 int? scopeLevelId,
                 string? scopeCode,
                 bool isComprehensive,
-                string? comparisonLevel,
                 int? certificateFamilyId,
                 List<CertificateLevel> allLevelsRaw,
                 HashSet<int> previousQuestionIds,
@@ -772,9 +739,6 @@ namespace RikiPath.Application.Services
                 .Select(l => (LevelId: l.Id, LevelCode: NormalizeLevelCode(l.Code), Rank: GetLevelRank(l.Code)))
                 .Where(l => JlptCurriculum.Rank(l.LevelCode) > 0)
                 .ToDictionary(l => l.LevelId);
-            var comparisonLevelId = comparisonLevel is not null && supportedCatalogLevels.TryGetValue(comparisonLevel, out var lowerLevel)
-                ? (int?)lowerLevel.LevelId : null;
-
             var eligibleCandidates = new List<(
                 MockTest Test,
                 MockTestSection Section,
@@ -815,7 +779,7 @@ namespace RikiPath.Application.Services
                 }
 
                 if (resolvedCode is null || JlptCurriculum.Rank(resolvedCode) == 0 || resolvedLevelId <= 0 ||
-                    (scopeLevelId.HasValue && resolvedLevelId != scopeLevelId.Value && resolvedLevelId != comparisonLevelId))
+                    (scopeLevelId.HasValue && resolvedLevelId != scopeLevelId.Value))
                 {
                     continue;
                 }
@@ -910,11 +874,7 @@ namespace RikiPath.Application.Services
                     "Vui lòng đặt mục tiêu JLPT trước khi làm bài đánh giá năng lực.",
                     HttpStatusCode.BadRequest, errorCode: "LEARNING_GOAL_REQUIRED"));
 
-            // Chia đều câu giữa cấp mục tiêu và cấp liền dưới để vẫn so sánh năng lực;
-            // N5 không có cấp so sánh nên dùng toàn bộ câu ở N5.
-            var selectionLevels = comparisonLevel is null
-                ? new[] { scopeCode }
-                : new[] { comparisonLevel, scopeCode };
+            var selectionLevels = new[] { scopeCode };
             var selectedQuestions = eligibleCandidates.GetRange(0, 0);
             var selectedReadingPassageIds = new HashSet<int>();
             foreach (var skill in Enum.GetValues<JlptStudySkill>())

@@ -8,10 +8,16 @@ public sealed record HomeworkCatalogItem(HomeworkLesson Lesson, List<HomeworkExe
 // Các record phục vụ bài tập tự soạn (Trắc nghiệm / Viết / Nói) và chấm AI
 public sealed record HomeworkAuthoredQuestion(string Question, string[] Options, int? CorrectOptionIndex = null, string? Explanation = null);
 public sealed record HomeworkCorrection(string Category, string Original, string Reason, string Correction, string? Location = null);
+// Verdict: Correct | Incorrect | Unverifiable. Unverifiable means the PDF/key/answer does not provide enough readable evidence.
+public sealed record HomeworkOptionReview(string Label, string Text, bool IsCorrect, string Explanation);
+public sealed record HomeworkQuestionReview(string QuestionNumber, string Verdict, string? LearnerAnswer,
+    string? ExpectedAnswer, string Explanation, string? Location = null, string? QuestionText = null,
+    IReadOnlyList<HomeworkOptionReview>? Options = null);
 // Score stays on the stored 0–100 scale (Web shows /10). Null when the AI had too little readable evidence to score.
 public sealed record HomeworkAiGradeDraft(int SubmissionId, decimal? Score, string Feedback, string? Transcription,
     IReadOnlyList<HomeworkCorrection> Corrections, bool HasUnlistedQuizErrors, IReadOnlyList<string> GradingLevels,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null, IReadOnlyList<HomeworkQuestionReview>? QuestionReviews = null,
+    int? RevisionCount = null);
 public sealed record HomeworkAiBatchItem(int AssignmentId, HomeworkAiGradeDraft? Draft, string? ErrorMessage);
 
 // Private file metadata exposed to clients by public key only (storage references never leave the server).
@@ -19,7 +25,8 @@ public sealed record HomeworkAiBatchItem(int AssignmentId, HomeworkAiGradeDraft?
 public sealed record HomeworkFileView(Guid Key, string FileName, string ContentType, long SizeBytes, string? Kind = null);
 
 // PR #70 (teammate) + Task 02 + Authored Homework: đã gộp đầy đủ tham số của cả hai nhánh
-public sealed record HomeworkGrade(double Score, string Feedback, DateTime PublishedAt, IReadOnlyList<HomeworkCorrection>? Corrections = null);
+public sealed record HomeworkGrade(double Score, string Feedback, DateTime PublishedAt,
+    IReadOnlyList<HomeworkCorrection>? Corrections = null, IReadOnlyList<HomeworkQuestionReview>? QuestionReviews = null);
 public sealed record HomeworkSubmissionDetail(int Id, string? TextContent, string? FileUrl, DateTime SubmittedAt,
     int RevisionCount = 1, DateTime? LastRevisedAtUtc = null, bool HasScan = false, HomeworkGrade? Grade = null,
     bool HasAudio = false, int[]? SelectedOptions = null, IReadOnlyList<HomeworkFileView>? Files = null);
