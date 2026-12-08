@@ -2688,7 +2688,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<DateTime?>("ModifiedDate")
                         .HasColumnType("timestamp without time zone");
 
-                    b.Property<double>("OverallScore")
+                    b.Property<double?>("OverallScore")
                         .HasColumnType("double precision");
 
                     b.Property<int?>("PracticeSubmissionId")
@@ -9279,7 +9279,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<string>("AudioUrl")
                         .HasColumnType("text");
 
-                    b.Property<int>("CertificateLevelId")
+                    b.Property<int?>("CertificateLevelId")
                         .HasColumnType("integer")
                         .HasColumnName("CertificationLevelId");
 
@@ -9301,10 +9301,16 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<DateTime?>("ModifiedDate")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("ReferenceText")
+                        .HasColumnType("text");
+
                     b.Property<DateTime>("SubmittedAt")
                         .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("TextContent")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Topic")
                         .HasColumnType("text");
 
                     b.Property<string>("Type")
@@ -13975,8 +13981,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
                         .WithMany("PracticeSubmissions")
                         .HasForeignKey("CertificateLevelId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("RikiPath.Domain.Entities.UserAccount", "UserAccount")
                         .WithMany("PracticeSubmissions")

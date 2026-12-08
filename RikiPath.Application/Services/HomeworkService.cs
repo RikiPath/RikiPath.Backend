@@ -673,7 +673,8 @@ public sealed partial class HomeworkService(
         if (score is null)
             return ApiResponse<HomeworkPublishedGradeView>.Fail("Nhập điểm từ 0 đến 100 trước khi công bố.");
         var published = await PublishGradeCoreAsync(assignmentId,
-            new PublishHomeworkGradeRequest(submissionId, (decimal)score.Value, feedback), request.Passed, ct, request.ExpectedRevision);
+            new PublishHomeworkGradeRequest(submissionId, (decimal)score.Value, feedback,
+                request.Corrections, request.QuestionReviews), request.Passed, ct, request.ExpectedRevision);
         return published.IsSuccess
             ? ApiResponse<HomeworkPublishedGradeView>.Success(new HomeworkPublishedGradeView(request.Passed, published.Result!.Score,
                 published.Result.Feedback, published.Result.PublishedAt, actor.Id))

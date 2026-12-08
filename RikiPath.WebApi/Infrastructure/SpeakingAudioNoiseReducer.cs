@@ -106,7 +106,7 @@ internal static class SpeakingAudioNoiseReducer
 
 }
 
-/// <summary>Lets Azure, AI and storage reopen the same cleaned recording independently.</summary>
+/// <summary>Lets transcription, audio feedback, and storage reopen the same cleaned recording independently.</summary>
 internal sealed class BufferedSpeakingAudioFile(byte[] bytes) : IFormFile
 {
     public string ContentType { get; set; } = "audio/wav";

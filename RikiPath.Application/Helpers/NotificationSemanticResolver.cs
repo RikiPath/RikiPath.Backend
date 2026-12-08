@@ -895,6 +895,10 @@ public static partial class NotificationSemanticResolver
             return new SemanticResolution(CategorySuccess, false, null);
         }
 
+        if (string.Equals(type, "MockTestPublished", StringComparison.OrdinalIgnoreCase))
+            return new SemanticResolution(CategorySakura, false, null,
+                EntityType: "MockTest", EntityId: ExtractQueryInt(link, "testId"));
+
         // 13. 1-on-1 Mentor Booking & Disputes
         if (string.Equals(type, "MentorBooking", StringComparison.OrdinalIgnoreCase))
         {

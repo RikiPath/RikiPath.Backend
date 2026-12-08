@@ -17,10 +17,10 @@ namespace RikiPath.WebApi.Controllers
         /// </summary>
         /// <remarks>
         /// - Màn hình sử dụng: Màn hình nộp bài luyện tập (Practice / Submission) trong ứng dụng Learner.
-        /// - Luồng nghiệp vụ: API lưu bản ghi nộp bài vào CSDL, sau đó có thể gọi ngầm dịch vụ chấm (AI grading) để trả về điểm và phản hồi. Có thể cập nhật tiến trình học hoặc lịch sử làm bài của người dùng.
-        /// - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Gọi có thể mất 1-5s nếu có chấm AI; hiển thị spinner/đang xử lý. Body là JSON, trường bắt buộc tối thiểu: PracticeId và (TextContent hoặc ImageUrl). Các enum/định dạng file phải theo tài liệu schema của SubmitPracticeRequest.
+        /// - Luồng nghiệp vụ: API lưu bài nộp rồi có thể gọi AI. Writing trả điểm và nhận xét; Speaking chỉ trả nhận xét phát âm, ngữ pháp, từ vựng khi có dữ liệu tương ứng.
+        /// - Lưu ý cho FE: Yêu cầu Bearer Token. Đặt gradeWithAi=false để lưu Writing/Speaking trước; dùng submissionId để xem hoặc đánh giá lại sau.
         /// </remarks>
-        /// <param name="request">Yêu cầu nộp bài. Required: PracticeId (int), ít nhất phải có TextContent (string) hoặc ImageUrl (string). Optional: Attachment, Metadata.</param>
+        /// <param name="request">Yêu cầu nộp bài Writing/Speaking/Kanji theo SubmitPracticeRequest.</param>
         /// <param name="cancellationToken">Token hủy request (Optional).</param>
         /// <response code="200">Thành công: Trả về kết quả nộp bài và (nếu có) kết quả chấm/feedback.</response>
         /// <response code="400">Dữ liệu không hợp lệ: Thiếu PracticeId hoặc không có nội dung nộp.</response>
@@ -46,7 +46,7 @@ namespace RikiPath.WebApi.Controllers
         /// </summary>
         /// <remarks>
         /// - Màn hình sử dụng: Màn hình xem chi tiết nộp bài hoặc modal chi tiết kết quả chấm.
-        /// - Luồng nghiệp vụ: Trả về thông tin nộp bài, điểm chấm, feedback, trạng thái chấm, và metadata liên quan. Không gọi AI nữa — chỉ đọc từ CSDL.
+        /// - Luồng nghiệp vụ: Trả về nội dung đã lưu, đề bài/câu mẫu, điểm Writing hoặc nhận xét Speaking hiện tại. Không gọi AI nữa.
         /// - Lưu ý cho FE: Yêu cầu Bearer Token. Nếu bài không thuộc người dùng và user không phải admin, trả 403/404 tuỳ chính sách.
         /// </remarks>
         /// <param name="submissionId">ID của bài nộp (Required).</param>
@@ -70,8 +70,8 @@ namespace RikiPath.WebApi.Controllers
         /// </summary>
         /// <remarks>
         /// - Màn hình sử dụng: Màn hình Lịch sử luyện tập / My Submissions.
-        /// - Luồng nghiệp vụ: Truy vấn danh sách các nộp bài của user, có phân trang/lọc nếu cần (FE nên gọi kèm tham số phân trang nếu endpoint hỗ trợ).
-        /// - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Kết quả có thể lớn, nên FE cần hỗ trợ lazy-loading/pagination; response thường trả nhanh (&lt;200ms) nếu có index trên DB.
+        /// - Luồng nghiệp vụ: Truy vấn các bài đã lưu của người dùng hiện tại, mới nhất trước.
+        /// - Lưu ý cho FE: Yêu cầu Bearer Token. Dùng ID trong danh sách để gọi API chi tiết.
         /// </remarks>
         /// <param name="cancellationToken">Token hủy request (Optional).</param>
         /// <response code="200">Thành công: Trả về danh sách nộp bài (có thể kèm metadata phân trang).</response>
@@ -91,7 +91,7 @@ namespace RikiPath.WebApi.Controllers
         /// </summary>
         /// <remarks>
         /// - Màn hình sử dụng: Tính năng Regrade trên chi tiết nộp bài (Learner).
-        /// - Luồng nghiệp vụ: Gửi yêu cầu chấm lại; API có thể enqueue job hoặc gọi trực tiếp dịch vụ chấm AI. Có thể cập nhật trạng thái chấm và gửi thông báo khi xong.
+        /// - Luồng nghiệp vụ: Gọi AI đánh giá lại bài đã lưu, dùng ngữ cảnh đề bài/câu mẫu nếu có và cập nhật phản hồi hiện tại khi thành công.
         /// - Lưu ý cho FE: Yêu cầu Bearer Token (Role = Learner). Thao tác có thể mất vài giây (nếu chấm đồng bộ) hoặc trả nhanh + gửi thông báo khi hoàn tất (nếu chấm bất đồng bộ). FE nên hiển thị trạng thái "Đang chấm lại" sau khi gọi.
         /// </remarks>
         /// <param name="submissionId">ID của bài nộp cần chấm lại (Required).</param>

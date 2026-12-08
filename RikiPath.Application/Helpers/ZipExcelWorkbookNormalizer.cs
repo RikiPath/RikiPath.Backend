@@ -54,6 +54,10 @@ public static class ZipExcelWorkbookNormalizer
                 .ToDictionary(sheet => ExcelSheetReader.Normalize(sheet.Name), StringComparer.OrdinalIgnoreCase);
             if (sourceSheets.Count == 0)
                 throw new InvalidDataException($"Excel {source.Name} không có trang tính.");
+            var practiceQuestionTitles = Read(sourceSheets, "practicequestion")
+                .Select(row => Get(row, "exercisetitle"))
+                .OfType<string>()
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var recognized = false;
             var topicDescriptions = Read(sourceSheets, "topic")
                 .Where(row => Get(row, "title") is not null)
@@ -108,11 +112,11 @@ public static class ZipExcelWorkbookNormalizer
                 }
                 recognized = true;
                 recognizedTargets.Add(target);
-                if (name == "practiceexercise" && sourceSheets.TryGetValue("practicequestion", out var questionSheet)
-                    && ExcelSheetReader.ReadRows(questionSheet).Count > 0)
-                    continue; // The separate PracticeQuestion sheet is authoritative in this format.
                 foreach (var row in rows)
                 {
+                    if (name == "practiceexercise" &&
+                        practiceQuestionTitles.Contains(Get(row, "exercisetitle") ?? string.Empty))
+                        continue; // PracticeQuestion supplies these exercises; keep the other exercise rows.
                     var fields = Copy(row);
                     if (name == "lesson")
                     {
