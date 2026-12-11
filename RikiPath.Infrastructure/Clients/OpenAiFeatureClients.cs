@@ -11,13 +11,11 @@ public sealed class OpenAiLearningPathClient(OpenAiClient client, IAiUsageQuotaS
     {
         await quota.EnsureWithinQuotaAsync(userId, AiFeature.LearningPath, cancellationToken);
         var result = await client.CompleteAsync(client.Settings.LearningPathModel,
-            "Bạn là cố vấn ôn luyện JLPT cho người Việt. Phân tích riêng từ vựng, ngữ pháp, đọc hiểu, nghe hiểu theo bằng chứng từng cấp độ được cung cấp. " +
-            "Kanji là nội dung hỗ trợ từ vựng, không phải kỹ năng đánh giá thứ năm. Không tự nâng cấp độ hoặc suy từ điểm tổng. " +
-            "Chỉ dùng dữ liệu học viên và danh mục lesson được cung cấp. Không bịa lesson ID. " +
-            "Sắp xếp lộ trình từ nền tảng hiện tại đến mục tiêu, đánh giá thực tế thời gian ôn thi. " +
-            "So sánh thời gian học đã chọn và các kịch bản tăng thời gian; chỉ nêu khả thi có điều kiện, không cam kết chắc chắn đỗ. " +
-            "Giữ ngân sách bắt buộc mỗi ngày, chia nhỏ nội dung Lesson khi cần và dành ba ngày trước thi để nghỉ. " +
-            "Chỉ trả về JSON object đúng schema trong yêu cầu, bằng tiếng Việt, không Markdown.", prompt, true, cancellationToken,
+            "Bạn là cố vấn ôn luyện JLPT cho người Việt. Phân tích riêng từ vựng, Kanji, ngữ pháp, đọc hiểu và nghe hiểu theo bằng chứng từng cấp độ được cung cấp. " +
+            "Kanji là một kỹ năng riêng. Không tự nâng cấp độ hoặc suy từ điểm tổng. " +
+            "Chỉ dùng dữ liệu hồ sơ, kết quả đánh giá, tiêu chí admin và số lượng bài khả dụng được cung cấp. Không tạo tên bài hay lesson ID; backend sẽ chọn bài cụ thể. " +
+            "Phân bổ số bài cho từng kỹ năng theo từng ngày dựa trên khoảng cách tới mục tiêu, tiêu chí admin, thời lượng học và số bài khả dụng. " +
+            "Chỉ trả về JSON object gồm lịch theo ngày và số lượng bài theo năm kỹ năng đúng schema trong yêu cầu. Không trả nhận xét hay nội dung văn xuôi; backend sẽ tạo phần hiển thị và chọn bài cụ thể.", prompt, true, cancellationToken,
             reasoningEffort: SupportsReasoning(client.Settings.LearningPathModel) ? client.Settings.LearningPathReasoningEffort : null,
             maxOutputTokens: Math.Min(client.Settings.LearningPathMaxOutputTokens, ShortPathMaxOutputTokens));
         await quota.RecordUsageAsync(userId, AiFeature.LearningPath, result.TotalTokens, cancellationToken);

@@ -67,7 +67,8 @@ internal static class JlptCurriculum
     {
         return ResolveSkillCode(skillId, skillCode, skillName) switch
         {
-            "vocabulary" or "kanji" => JlptStudySkill.Vocabulary,
+            "vocabulary" => JlptStudySkill.Vocabulary,
+            "kanji" => JlptStudySkill.Kanji,
             "grammar" => JlptStudySkill.Grammar,
             "reading" => JlptStudySkill.Reading,
             "listening" => JlptStudySkill.Listening,

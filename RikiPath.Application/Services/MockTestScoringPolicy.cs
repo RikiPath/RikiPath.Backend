@@ -191,6 +191,7 @@ public static class MockTestScoringPolicy
         var responses = grouped.Select(g => new SectionResultItem
         {
             MockTestSectionId = g.Section.Id,
+            CertificateSectionCode = g.Section.CertificateSection?.Code,
             SectionTitle = g.Section.Title,
             LanguageSkillName = g.Section.LanguageSkill?.Name ?? string.Empty,
             LanguageSkillCode = g.Section.LanguageSkill?.Code,

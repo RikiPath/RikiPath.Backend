@@ -766,7 +766,7 @@ public sealed partial class UnifiedImportService(
             Description = EmptyToNull(GetCell(metaRow, "Description")),
             SourceReference = EmptyToNull(GetCell(metaRow, "Source")),
             IncludedSkills = GetCell(metaRow, "IncludedSkills")
-                .Split([',', ';', '|'], StringSplitOptions.RemoveEmptyEntries)
+                .Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(s => s.Trim())
                 .ToList(),
         };
@@ -786,7 +786,7 @@ public sealed partial class UnifiedImportService(
                     DurationMinutes = ParseNullableInt(GetCell(row, "DurationMinutes")),
                     Instructions = EmptyToNull(GetCell(row, "Instructions")),
                     QuestionBankItemIds = GetCell(row, "QuestionBankItemId", "QuestionBankItemIds")
-                        .Split([',', ';', '|'], StringSplitOptions.RemoveEmptyEntries)
+                        .Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries)
                         .Select(s => int.TryParse(s.Trim(), out var id) ? id : 0)
                         .Where(id => id > 0)
                         .ToList(),
@@ -946,7 +946,7 @@ public sealed partial class UnifiedImportService(
             var text = page.Text ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(text))
             {
-                allLines.AddRange(text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()));
+                allLines.AddRange(text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()));
             }
         }
 
@@ -1247,7 +1247,7 @@ public sealed partial class UnifiedImportService(
             AudioUrl = ResolvePreviewAssetHint(EmptyToNull(GetCell(row, "AudioUrl", "AudioFile")), mediaAssets),
             ImageUrl = ResolvePreviewAssetHint(EmptyToNull(GetCell(row, "ImageUrl")), mediaAssets),
             Topic = EmptyToNull(GetCell(row, "Topic")),
-            Tags = GetCell(row, "Tags").Split([',', ';'], StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(),
+            Tags = GetCell(row, "Tags").Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList(),
             SourceType = "ImportExcel",
             SourceReference = EmptyToNull(GetCell(row, "Source")),
             SkillMetadata = new CanonicalSkillMetadataDto
@@ -1539,7 +1539,7 @@ public sealed partial class UnifiedImportService(
     private static HashSet<int> ParseCorrectOptionIndices(string raw)
     {
         var set = new HashSet<int>();
-        foreach (var part in raw.Split([',', ';', '|', ' '], StringSplitOptions.RemoveEmptyEntries))
+        foreach (var part in raw.Split(new[] { ',', ';', '|', ' ' }, StringSplitOptions.RemoveEmptyEntries))
         {
             var t = part.Trim().ToUpperInvariant();
             if (int.TryParse(t, out var n) && n >= 1) set.Add(n);

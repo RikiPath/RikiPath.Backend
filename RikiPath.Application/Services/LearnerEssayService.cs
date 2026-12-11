@@ -273,7 +273,7 @@ STRICT INSTRUCTIONS:
     private static string BuildTitle(string text)
     {
         var normalized = string.Join(' ', text.Split(
-            [' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries));
+            new[] { ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries));
         return normalized.Length <= 80 ? normalized : normalized[..80].TrimEnd() + "…";
     }
 

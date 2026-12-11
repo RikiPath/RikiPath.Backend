@@ -24,7 +24,6 @@ public interface IStudyCourseService
     Task<ApiResponse<object>> CohortMentorInvitationsAsync(int? cohortId, CancellationToken ct);
     Task<ApiResponse<object>> InviteCohortMentorAsync(int cohortId, InviteCohortMentorRequest request, CancellationToken ct);
     Task<ApiResponse<object>> AcceptCohortMentorInvitationAsync(int invitationId, CancellationToken ct);
-    Task<ApiResponse<object>> DeclineCohortMentorInvitationAsync(int invitationId, DeclineCohortInvitationRequest request, CancellationToken ct);
     Task<ApiResponse<object>> CancelCohortMentorInvitationAsync(int invitationId, CancellationToken ct);
     Task<ApiResponse<object>> RequestCohortMentorChangeAsync(int cohortId, RequestCohortMentorChangeRequest request, CancellationToken ct);
     // Admin xem trước xung đột lịch dạy của Mentor cho các khung giờ đã chọn (không ghi dữ liệu).

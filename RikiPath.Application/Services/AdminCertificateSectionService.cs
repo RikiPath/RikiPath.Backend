@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.CertificateSections;
@@ -103,13 +104,18 @@ namespace RikiPath.Application.Services
 
             try
             {
-                // Kiểm tra CertificateLevel JLPT hợp lệ trước khi tạo section để tránh dữ liệu mồ côi.
-                var level = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(
+                // Chỉ cho phép gắn section vào level thuộc certificate type đang hoạt động.
+                var level = await unitOfWork.CertificateLevels.GetActiveByIdAsync(
                     request.CertificateLevelId,
                     cancellationToken);
                 if (level is null)
                     return ApiResponse<CertificateSectionResponse>.Fail(
-                        "CertificateLevel JLPT không tồn tại hoặc không khả dụng.");
+                        "CertificateLevel hoặc CertificateType không tồn tại/không khả dụng.");
+                if (await HasActiveCodeAsync(level.Id, request.Code.Trim(), null, cancellationToken))
+                    return ApiResponse<CertificateSectionResponse>.Fail(
+                        "Code đã được dùng bởi một section đang hoạt động của CertificateLevel này.",
+                        HttpStatusCode.Conflict,
+                        "CERTIFICATE_SECTION_CODE_CONFLICT");
 
                 var now = DateTime.UtcNow;
                 var section = new CertificateSection
@@ -131,11 +137,18 @@ namespace RikiPath.Application.Services
                 TryQueueAudit("Created", section.Id, new { section.Id, section.CertificateLevelId, section.Code, section.Name }, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
 
-                return ApiResponse<CertificateSectionResponse>.Created(Map(section, level.Code));
+                return ApiResponse<CertificateSectionResponse>.Created(Map(section, level.Code, level.CertificateTypeId, level.CertificateType.Name));
             }
             catch (OperationCanceledException)
             {
                 throw;
+            }
+            catch (DbUpdateException)
+            {
+                return ApiResponse<CertificateSectionResponse>.Fail(
+                    "Code đã được dùng bởi một section đang hoạt động của CertificateLevel này.",
+                    HttpStatusCode.Conflict,
+                    "CERTIFICATE_SECTION_CODE_CONFLICT");
             }
             catch (Exception exception)
             {
@@ -169,12 +182,17 @@ namespace RikiPath.Application.Services
                 if (section is null || section.IsDeleted)
                     return ApiResponse<CertificateSectionResponse>.NotFound("Không tìm thấy CertificateSection đang hoạt động.");
 
-                var level = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(
+                var level = await unitOfWork.CertificateLevels.GetActiveByIdAsync(
                     request.CertificateLevelId,
                     cancellationToken);
                 if (level is null)
                     return ApiResponse<CertificateSectionResponse>.Fail(
-                        "CertificateLevel JLPT không tồn tại hoặc không khả dụng.");
+                        "CertificateLevel hoặc CertificateType không tồn tại/không khả dụng.");
+                if (await HasActiveCodeAsync(level.Id, request.Code.Trim(), id, cancellationToken))
+                    return ApiResponse<CertificateSectionResponse>.Fail(
+                        "Code đã được dùng bởi một section đang hoạt động của CertificateLevel này.",
+                        HttpStatusCode.Conflict,
+                        "CERTIFICATE_SECTION_CODE_CONFLICT");
 
                 section.CertificateLevelId = level.Id;
                 section.Name = request.Name.Trim();
@@ -190,11 +208,18 @@ namespace RikiPath.Application.Services
                 TryQueueAudit("Updated", section.Id, new { section.Id, section.CertificateLevelId, section.Code, section.Name }, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
 
-                return ApiResponse<CertificateSectionResponse>.Success(Map(section, level.Code));
+                return ApiResponse<CertificateSectionResponse>.Success(Map(section, level.Code, level.CertificateTypeId, level.CertificateType.Name));
             }
             catch (OperationCanceledException)
             {
                 throw;
+            }
+            catch (DbUpdateException)
+            {
+                return ApiResponse<CertificateSectionResponse>.Fail(
+                    "Code đã được dùng bởi một section đang hoạt động của CertificateLevel này.",
+                    HttpStatusCode.Conflict,
+                    "CERTIFICATE_SECTION_CODE_CONFLICT");
             }
             catch (Exception exception)
             {
@@ -243,6 +268,51 @@ namespace RikiPath.Application.Services
             }
         }
 
+        public async Task<ApiResponse<CertificateSectionResponse>> RestoreAsync(
+            int id,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                var section = await unitOfWork.CertificateSections.GetByIdAsync(id, cancellationToken);
+                if (section is null)
+                    return ApiResponse<CertificateSectionResponse>.NotFound("Không tìm thấy CertificateSection.");
+
+                if (section.IsDeleted)
+                {
+                    var level = await unitOfWork.CertificateLevels.GetActiveByIdAsync(section.CertificateLevelId, cancellationToken);
+                    if (level is null)
+                        return ApiResponse<CertificateSectionResponse>.Fail("CertificateLevel hoặc CertificateType chưa hoạt động.", HttpStatusCode.Conflict, "CERTIFICATE_SECTION_PARENT_INACTIVE");
+                    if (await HasActiveCodeAsync(section.CertificateLevelId, section.Code, section.Id, cancellationToken))
+                        return ApiResponse<CertificateSectionResponse>.Fail(
+                            "Một section khác đang hoạt động đã dùng Code này ở cùng CertificateLevel.",
+                            HttpStatusCode.Conflict,
+                            "CERTIFICATE_SECTION_CODE_CONFLICT");
+                    section.IsDeleted = false;
+                    section.ModifiedDate = DateTime.UtcNow;
+                    unitOfWork.CertificateSections.Update(section);
+                    TryQueueAudit("Restored", section.Id, new { section.Id, section.IsDeleted }, cancellationToken);
+                    await unitOfWork.SaveChangesAsync(cancellationToken);
+                }
+
+                var restored = await unitOfWork.CertificateSections.GetForManagementByIdAsync(section.Id, cancellationToken);
+                return ApiResponse<CertificateSectionResponse>.Success(Map(restored ?? section));
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (DbUpdateException)
+            {
+                return ApiResponse<CertificateSectionResponse>.Fail(
+                    "Không thể khôi phục section vì Code đang xung đột.",
+                    HttpStatusCode.Conflict,
+                    "CERTIFICATE_SECTION_CODE_CONFLICT");
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Không thể khôi phục CertificateSection {CertificateSectionId}.", id);
+                return ApiResponse<CertificateSectionResponse>.Fail("Không thể khôi phục CertificateSection.", HttpStatusCode.InternalServerError);
+            }
+        }
+
         private static string? Validate(
             int certificateLevelId,
             string name,
@@ -276,15 +346,25 @@ namespace RikiPath.Application.Services
         private static string? NormalizeOptional(string? value)
             => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+        private Task<bool> HasActiveCodeAsync(int certificateLevelId, string code, int? exceptId, CancellationToken ct)
+            => unitOfWork.CertificateSections.AnyAsync(section => !section.IsDeleted
+                && section.CertificateLevelId == certificateLevelId
+                && section.Code.ToUpper() == code.ToUpper()
+                && (!exceptId.HasValue || section.Id != exceptId.Value), ct);
+
         private static CertificateSectionResponse Map(
             CertificateSection section,
-            string? certificateLevelCode = null) => new()
+            string? certificateLevelCode = null,
+            int? certificateTypeId = null,
+            string? certificateTypeName = null) => new()
             {
                 Id = section.Id,
                 CertificateLevelId = section.CertificateLevelId,
                 CertificateLevelCode = certificateLevelCode
                 ?? section.CertificateLevel?.Code
                 ?? string.Empty,
+                CertificateTypeId = certificateTypeId ?? section.CertificateLevel?.CertificateTypeId ?? 0,
+                CertificateTypeName = certificateTypeName ?? section.CertificateLevel?.CertificateType?.Name ?? string.Empty,
                 Name = section.Name,
                 Code = section.Code,
                 Description = section.Description,

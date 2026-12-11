@@ -205,7 +205,48 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
             }
         }
 
-        // 4. Scheduled SRS Recall Signal (NEVER counts Free Practice or unreviewed flashcard creation)
+        // 4. Direct Kanji practice evidence: reading self-assessments and guided writing scores.
+        var kanjiPracticeCards = await unitOfWork.ReviewCards.Query()
+            .AsNoTracking()
+            .Where(card => !card.IsDeleted && card.UserId == userId && card.KanjiId.HasValue
+                && (card.SourceType == "KanjiReadingAssessment"
+                    || (card.Mode == ReviewMode.Writing && card.WritingScore.HasValue)))
+            .Select(card => new
+            {
+                card.SourceType,
+                card.Mode,
+                card.CorrectCount,
+                card.IncorrectCount,
+                card.WritingScore,
+                card.WritingScoreUpdatedAt,
+                card.LastReviewedAt,
+            })
+            .ToListAsync(cancellationToken);
+
+        foreach (var card in kanjiPracticeCards)
+        {
+            var acc = buckets["kanji"];
+            var isWriting = card.Mode == ReviewMode.Writing && card.WritingScore.HasValue;
+            var totalAnswers = Math.Max(0, card.CorrectCount) + Math.Max(0, card.IncorrectCount);
+            if (!isWriting && totalAnswers <= 0) continue;
+
+            var assessedAt = BusinessDateHelper.EnsureUtc(
+                isWriting ? card.WritingScoreUpdatedAt ?? card.LastReviewedAt ?? utcNow : card.LastReviewedAt ?? utcNow);
+            var decay = DecayFactor(utcNow, assessedAt, isWriting ? 45d : 60d);
+            var score = isWriting
+                ? card.WritingScore!.Value
+                : totalAnswers == 0 ? 0d : card.CorrectCount * 100d / totalAnswers;
+            var questionUnits = isWriting ? 1d : Math.Min(5, totalAnswers);
+            var weight = questionUnits * decay;
+            acc.WeightedScoreSum += score * weight;
+            acc.TotalWeight += weight;
+            acc.PrimaryWeightedQuestions += questionUnits * decay;
+            acc.EvidenceCount += isWriting ? 1 : totalAnswers;
+            acc.Sources.Add(isWriting ? "KanjiWritingPractice" : "KanjiReadingAssessment");
+            UpdateLatest(acc, assessedAt);
+        }
+
+        // 5. Scheduled SRS Recall Signal (NEVER counts Free Practice or unreviewed flashcard creation)
         var endOfTodayUtc = utcNow.Date.AddDays(1);
         var srsCards = await unitOfWork.ReviewCards.Query()
             .AsNoTracking()
@@ -215,6 +256,9 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
                 c.Status,
                 c.NextReviewDate,
                 c.CardType,
+                c.KanjiId,
+                c.Mode,
+                c.SourceType,
                 c.Repetitions,
                 c.Lapses,
                 c.CorrectCount,
@@ -226,8 +270,11 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
         var dueCount = srsCards.Count(c => c.Status == SrsCardStatus.Active && c.NextReviewDate < endOfTodayUtc);
 
         foreach (var group in srsCards
-            .Where(c => c.Repetitions > 0 && (c.CorrectCount + c.IncorrectCount) >= 3)
-            .GroupBy(c => JlptCurriculum.ResolveSkillCode(null, null, c.CardType)))
+            .Where(c => c.Repetitions > 0 && (c.CorrectCount + c.IncorrectCount) >= 3
+                && !(c.KanjiId.HasValue && (c.SourceType == "KanjiReadingAssessment" || c.Mode == ReviewMode.Writing)))
+            .GroupBy(c => c.KanjiId.HasValue
+                ? "kanji"
+                : JlptCurriculum.ResolveSkillCode(null, null, c.CardType)))
         {
             if (!buckets.TryGetValue(group.Key, out var acc))
                 continue;

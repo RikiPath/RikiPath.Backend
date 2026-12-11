@@ -176,7 +176,8 @@ namespace RikiPath.Application.Handlers
             var covered = sections.Where(section => section.Questions is { Count: > 0 })
                 .Select(section => JlptSkillAssessmentPolicy.Classify(skillNames.GetValueOrDefault(section.LanguageSkillId)))
                 .ToHashSet();
-            var missing = Enum.GetValues<JlptStudySkill>().Where(skill => !covered.Contains(skill))
+            // Kanji is tracked as a separate study skill but may sit inside a vocabulary exam section.
+            var missing = JlptSkillAssessmentPolicy.RequiredJlptExamSkills.Where(skill => !covered.Contains(skill))
                 .Select(JlptSkillAssessmentPolicy.Label).ToList();
             return missing.Count == 0 ? null : $"Đề JLPT {level} thiếu phần có câu hỏi: {string.Join(", ", missing)}.";
         }

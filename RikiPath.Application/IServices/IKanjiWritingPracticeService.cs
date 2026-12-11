@@ -14,6 +14,8 @@ namespace RikiPath.Application.IServices
         /// <summary>Ghi nhận kết quả 1 lượt luyện viết, tính lại lịch ôn theo SM-2.</summary>
         Task<ApiResponse<SubmitKanjiWritingResultResponse>> SubmitResultAsync(
             SubmitKanjiWritingResultRequest request, CancellationToken cancellationToken);
+        Task<ApiResponse<SubmitKanjiReadingAssessmentResponse>> SubmitReadingAssessmentAsync(
+            SubmitKanjiReadingAssessmentRequest request, CancellationToken cancellationToken);
         Task<ApiResponse<List<KanjiWritingScoreResponse>>> GetScoresAsync(CancellationToken cancellationToken);
     }
 }

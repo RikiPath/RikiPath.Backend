@@ -10,4 +10,5 @@ public sealed class AiRuntimeSettings
     public GeminiSettings Gemini { get; set; } = new();
     public TranslationSettings Translation { get; set; } = new();
     public AiSettings Ai { get; set; } = new();
+    public List<LearningPathCriteriaSet> LearningPathCriteria { get; set; } = [];
 }

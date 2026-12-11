@@ -14,7 +14,7 @@ namespace RikiPath.Application.Services
             try
             {
                 var types = await unitOfWork.CertificateTypes
-                    .FindAsync(t => t.IsActive, cancellationToken);
+                    .FindAsync(t => t.IsActive && !t.IsDeleted, cancellationToken);
 
                 var result = types
                     .OrderBy(t => t.SortOrder)

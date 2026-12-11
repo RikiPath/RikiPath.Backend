@@ -1750,6 +1750,7 @@ namespace RikiPath.Application.Services
                         ? sectionResults.Select(r => new SectionResultItem
                         {
                             MockTestSectionId = r.MockTestSectionId,
+                            CertificateSectionCode = r.MockTestSection.CertificateSection?.Code,
                             SectionTitle = r.MockTestSection.Title,
                             LanguageSkillName = r.MockTestSection.LanguageSkill.Name,
                             LanguageSkillCode = r.MockTestSection.LanguageSkill?.Code,
@@ -3937,6 +3938,7 @@ namespace RikiPath.Application.Services
             var responses = grouped.Select(g => new SectionResultItem
             {
                 MockTestSectionId = g.Section.Id,
+                CertificateSectionCode = g.Section.CertificateSection?.Code,
                 SectionTitle = g.Section.Title,
                 LanguageSkillName = g.Section.LanguageSkill.Name,
                 CorrectCount = g.Correct,

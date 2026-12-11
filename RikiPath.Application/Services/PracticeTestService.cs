@@ -85,6 +85,7 @@ namespace RikiPath.Application.Services
 
         private const int PlacementTimeLimitMinutes = 30;
         private const int PlacementVocabularyQuestions = 10;
+        private const int PlacementKanjiQuestions = 6;
         private const int PlacementGrammarQuestions = 10;
         private const int PlacementReadingPassages = 2;
         private const int PlacementReadingQuestionsPerPassage = 3;
@@ -883,7 +884,7 @@ namespace RikiPath.Application.Services
                 {
                     var candidates = eligibleCandidates.Where(candidate =>
                         candidate.LevelCode == levelCode &&
-                        JlptSkillAssessmentPolicy.Classify(candidate.Section.LanguageSkill?.Name) == skill).ToList();
+                        JlptSkillAssessmentPolicy.Classify(candidate.Section.LanguageSkill?.Name, candidate.Section.LanguageSkill?.Code) == skill).ToList();
 
                     if (skill == JlptStudySkill.Reading)
                     {
@@ -915,12 +916,21 @@ namespace RikiPath.Application.Services
                         continue;
                     }
 
+                    // Kanji adds independent evidence when the question bank has enough items,
+                    // but old Placement banks without a dedicated Kanji section remain usable.
+                    if (skill == JlptStudySkill.Kanji
+                        && candidates.Count < PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel)
+                        continue;
+
                     var required = (skill switch
                     {
                         JlptStudySkill.Vocabulary => PlacementVocabularyQuestions,
+                        JlptStudySkill.Kanji => PlacementKanjiQuestions,
                         JlptStudySkill.Grammar => PlacementGrammarQuestions,
                         _ => PlacementListeningQuestions,
                     }) / selectionLevels.Length;
+                    if (skill == JlptStudySkill.Kanji)
+                        required = Math.Min(required, candidates.Count);
                     if (candidates.Count < required)
                         return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
                             $"Ngân hàng Placement {levelCode} cần ít nhất {required} câu {JlptSkillAssessmentPolicy.Label(skill)} hợp lệ; hiện có {candidates.Count}.",
@@ -963,8 +973,10 @@ namespace RikiPath.Application.Services
                     MockTestId = item.Test.Id,
                     MockTestSectionId = item.Section.Id,
                     SectionTitle = item.Section.Title ?? string.Empty,
+                    CertificateSectionCode = item.Section.CertificateSection?.Code,
                     SectionOrder = item.Section.SortOrder,
                     LanguageSkillName = item.Section.LanguageSkill?.Name ?? string.Empty,
+                    LanguageSkillCode = item.Section.LanguageSkill?.Code,
                     JlptLevelId = item.LevelId,
                     JlptLevelName = item.LevelCode,
                     Order = index + 1,
@@ -2220,6 +2232,7 @@ namespace RikiPath.Application.Services
                     result.ScorePercent,
                     SectionTitle = result.MockTestSection.Title,
                     SectionSortOrder = result.MockTestSection.SortOrder,
+                    CertificateSectionCode = result.MockTestSection.CertificateSection.Code,
                     LanguageSkillName = result.MockTestSection.LanguageSkill.Name,
                     LanguageSkillCode = result.MockTestSection.LanguageSkill.Code,
                     CertificateLevelId = result.MockTestSection.MockTest.CertificateLevelId,
@@ -2265,6 +2278,7 @@ namespace RikiPath.Application.Services
                         return new SectionResultItem
                         {
                             MockTestSectionId = r.MockTestSectionId,
+                            CertificateSectionCode = r.CertificateSectionCode,
                             SectionTitle = r.SectionTitle ?? skillName,
                             LanguageSkillName = skillName,
                             LanguageSkillCode = r.LanguageSkillCode,
@@ -2292,6 +2306,7 @@ namespace RikiPath.Application.Services
                         return new SectionResultItem
                         {
                             MockTestSectionId = sec.Id,
+                            CertificateSectionCode = sec.CertificateSection?.Code,
                             SectionTitle = sec.Title,
                             LanguageSkillName = skillName,
                             LanguageSkillCode = sec.LanguageSkill?.Code,
@@ -2403,6 +2418,8 @@ namespace RikiPath.Application.Services
                     SectionId = question.MockTestSection == null ? (int?)null : question.MockTestSection.Id,
                     SectionTitle = question.MockTestSection == null ? null : question.MockTestSection.Title,
                     SectionSortOrder = question.MockTestSection == null ? (int?)null : question.MockTestSection.SortOrder,
+                    CertificateSectionCode = question.MockTestSection == null
+                        ? null : question.MockTestSection.CertificateSection.Code,
                     LanguageSkillId = question.MockTestSection == null ? (int?)null : question.MockTestSection.LanguageSkillId,
                     LanguageSkillName = question.MockTestSection == null ? null : question.MockTestSection.LanguageSkill.Name,
                     LanguageSkillCode = question.MockTestSection == null ? null : question.MockTestSection.LanguageSkill.Code,
@@ -2476,9 +2493,11 @@ namespace RikiPath.Application.Services
             var grouped = questions
                 .GroupBy(q => (
                     q.MockTestSectionId,
+                    q.CertificateSectionCode,
                     q.SectionTitle,
                     q.SectionOrder,
                     q.LanguageSkillName,
+                    q.LanguageSkillCode,
                     q.JlptLevelId,
                     q.JlptLevelName))
                 .OrderBy(g => g.Key.SectionOrder)
@@ -2490,8 +2509,10 @@ namespace RikiPath.Application.Services
                     var score = total == 0 ? 0d : Math.Round(correct * 100d / total, 2);
                     return (
                         SectionId: g.Key.MockTestSectionId,
+                        CertificateSectionCode: g.Key.CertificateSectionCode,
                         SectionTitle: g.Key.SectionTitle,
                         LanguageSkillName: g.Key.LanguageSkillName,
+                        LanguageSkillCode: g.Key.LanguageSkillCode,
                         JlptLevelId: g.Key.JlptLevelId,
                         JlptLevelName: g.Key.JlptLevelName,
                         HasAudioEvidence: g.All(HasAudioOrRecordedResponse),
@@ -2516,8 +2537,10 @@ namespace RikiPath.Application.Services
             var responses = grouped.Select(g => new SectionResultItem
             {
                 MockTestSectionId = g.SectionId,
+                CertificateSectionCode = g.CertificateSectionCode,
                 SectionTitle = g.SectionTitle,
                 LanguageSkillName = g.LanguageSkillName,
+                LanguageSkillCode = g.LanguageSkillCode,
                 JlptLevelId = g.JlptLevelId,
                 JlptLevelName = g.JlptLevelName,
                 HasAudioEvidence = g.HasAudioEvidence,
@@ -2666,6 +2689,8 @@ namespace RikiPath.Application.Services
                 {
                     section.Id, section.MockTestId, section.Title, section.SortOrder,
                     SkillName = section.LanguageSkill.Name,
+                    SkillCode = section.LanguageSkill.Code,
+                    CertificateSectionCode = section.CertificateSection.Code,
                 }).ToListAsync(cancellationToken);
             var sectionById = new Dictionary<int, MockTestSection>();
             foreach (var row in sectionRows)
@@ -2673,7 +2698,9 @@ namespace RikiPath.Application.Services
                 var section = new MockTestSection
                 {
                     Id = row.Id, MockTestId = row.MockTestId, Title = row.Title,
-                    SortOrder = row.SortOrder, LanguageSkill = new LanguageSkill { Name = row.SkillName },
+                    SortOrder = row.SortOrder,
+                    LanguageSkill = new LanguageSkill { Name = row.SkillName, Code = row.SkillCode },
+                    CertificateSection = new CertificateSection { Code = row.CertificateSectionCode },
                     Questions = [],
                 };
                 testById[row.MockTestId].Sections!.Add(section);
@@ -2801,7 +2828,7 @@ namespace RikiPath.Application.Services
                     var code = NormalizeLevelCode(l.Code);
                     if (!skillCountByLevel.TryGetValue(code, out var skills) || skills.Count == 0)
                         return false;
-                    return skills.Count == Enum.GetValues<JlptStudySkill>().Length;
+                    return JlptSkillAssessmentPolicy.RequiredJlptExamSkills.All(skills.Contains);
                 })
                 .Select(l => l.Id)
                 .Distinct()
@@ -3002,8 +3029,10 @@ namespace RikiPath.Application.Services
             public int MockTestId { get; set; }
             public int MockTestSectionId { get; set; }
             public string SectionTitle { get; set; } = string.Empty;
+            public string? CertificateSectionCode { get; set; }
             public int SectionOrder { get; set; }
             public string LanguageSkillName { get; set; } = string.Empty;
+            public string? LanguageSkillCode { get; set; }
             public int JlptLevelId { get; set; }
             public string JlptLevelName { get; set; } = string.Empty;
             public int Order { get; set; }

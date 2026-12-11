@@ -625,7 +625,7 @@ public static partial class SrsSchedulingHelper
     private static partial Regex ParentheticalRegex();
 
     private static IEnumerable<string> SplitMultiValueField(string raw)
-        => raw.Split(['/', ';', '、', '；', ',', '|', '\u00b7', '\u30fb', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        => raw.Split(new[] { '/', ';', '、', '；', ',', '|', '\u00b7', '\u30fb', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     public static string NormalizeForComparison(string? input)
     {

@@ -7,7 +7,7 @@ namespace RikiPath.Infrastructure.Clients;
 
 /// <summary>
 /// Deterministic, non-model response used only by the isolated M4E2E environment.
-/// Every lesson ID is read from the server-built catalog prompt and the result is
+/// Skill counts are read from the aggregate availability prompt and the result is
 /// labeled as a test stub so it cannot be mistaken for real model output.
 /// </summary>
 public sealed class M4E2eAiLearningPathClient : IAiLearningPathClient
@@ -15,8 +15,8 @@ public sealed class M4E2eAiLearningPathClient : IAiLearningPathClient
     private static readonly Regex DayCountPattern = new(
         @"(?:ĐÚNG|Lập đúng)\s+(?<days>\d+)\s+NGÀY",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex LessonIdPattern = new(
-        @"(?m)^\s*(?:-\s*)?id=(?<id>\d+)\s+\|",
+    private static readonly Regex AvailableCountsPattern = new(
+        @"\[SỐ LƯỢNG BÀI CÒN CÓ THỂ XẾP[^\]]*\]\s*(?<counts>\{[^\r\n]*\})",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public Task<string> GenerateLearningPathJsonAsync(
@@ -36,34 +36,36 @@ public sealed class M4E2eAiLearningPathClient : IAiLearningPathClient
                 "M4E2E AI stub requires the server's explicit plan-day count.");
         }
 
-        var lessonIds = LessonIdPattern.Matches(prompt)
-            .Select(match => int.Parse(match.Groups["id"].Value, CultureInfo.InvariantCulture))
-            .Distinct()
-            .ToArray();
-        if (lessonIds.Length == 0)
-        {
-            throw new InvalidOperationException(
-                "M4E2E AI stub requires at least one real lesson ID in the server catalog.");
-        }
+        var countsMatch = AvailableCountsPattern.Match(prompt);
+        if (!countsMatch.Success)
+            throw new InvalidOperationException("M4E2E AI stub requires aggregate lesson availability by skill.");
+
+        using var countsDocument = JsonDocument.Parse(countsMatch.Groups["counts"].Value);
+        var availableCounts = countsDocument.RootElement.EnumerateObject()
+            .Where(property => property.Value.ValueKind == JsonValueKind.Number)
+            .ToDictionary(property => property.Name, property => property.Value.GetInt32(), StringComparer.OrdinalIgnoreCase);
+        var skills = new[] { "vocabulary", "kanji", "grammar", "reading", "listening" };
+        var availableSkills = skills.Where(skill => availableCounts.GetValueOrDefault(skill) > 0).ToArray();
+        if (availableSkills.Length == 0)
+            throw new InvalidOperationException("M4E2E AI stub requires at least one available skill.");
 
         var schedules = Enumerable.Range(1, dayCount)
             .Select(day => new
             {
                 day,
-                title = $"M4E2E test schedule — Day {day}",
-                focus = "Deterministic test-only response; not a real AI recommendation.",
-                lessonIds = new[] { lessonIds[(day - 1) % lessonIds.Length] },
+                title = $"Ngày ôn luyện {day}",
+                focus = "Lịch mô phỏng để kiểm tra luồng tạo lộ trình.",
+                lessonCounts = skills.ToDictionary(
+                    skill => skill,
+                    skill => skill == availableSkills[(day - 1) % availableSkills.Length] ? 1 : 0),
             });
 
         var response = new
         {
-            summary = $"{RikiPath.Application.Common.LearningPathTestFixture.SummaryMarker} Deterministic integration-test response.",
-            skillFeedback = new[] { "vocabulary", "grammar", "reading", "listening" }.Select(skill => new
-            { skillCode = skill, comment = "Dữ liệu mô phỏng, không phải nhận xét AI thật.", recommendation = "Chỉ dùng để kiểm thử." }),
-            strengths = new[] { "M4E2E test data" },
-            weaknesses = new[] { "Not assessed by an AI model" },
-            feasibility = "Test-only deterministic response; no model was called.",
-            focusTopics = new[] { "M4E2E deterministic fixture" },
+            summary = $"{RikiPath.Application.Common.LearningPathTestFixture.SummaryMarker} Lộ trình mô phỏng để kiểm tra hệ thống.",
+            skillFeedback = skills.Select(skill => new
+            { skillCode = skill, comment = "Kết quả mô phỏng, không phải nhận xét AI thật.", recommendation = "Dùng để kiểm tra luồng lộ trình." }),
+            focusTopics = new[] { "Ôn luyện theo kỹ năng được đánh giá" },
             dailySchedules = schedules,
         };
 

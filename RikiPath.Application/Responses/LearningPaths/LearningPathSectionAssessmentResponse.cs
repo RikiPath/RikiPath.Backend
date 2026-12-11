@@ -7,6 +7,7 @@ public class LearningPathSectionAssessmentResponse
     public string Skill { get; set; } = string.Empty;
     public string SkillCode { get; set; } = string.Empty;
     public string? EstimatedLevelCode { get; set; }
+    /// <summary>PRE_N5 means sufficient N5 Placement evidence scored below the current 80% planning threshold.</summary>
     public string? EstimatedLevelBand { get; set; }
     public string? RecommendedStudyLevelCode { get; set; }
     public string? HighestTestedLevelCode { get; set; }

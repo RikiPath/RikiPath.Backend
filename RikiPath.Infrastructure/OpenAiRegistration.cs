@@ -26,7 +26,8 @@ public static class OpenAiRegistration
             sp.GetRequiredService<AiRuntimeConfigurationCache>(), x => x.Ai));
         services.AddScoped<AiRuntimeConfigurationService>();
         services.AddScoped<IAdminAiConfigurationService>(sp => sp.GetRequiredService<AiRuntimeConfigurationService>());
-        services.AddHostedService<AiRuntimeConfigurationRefreshWorker>();
+        services.AddSingleton<ILearningPathCriteriaProvider, AiRuntimeLearningPathCriteriaProvider>();
+        services.AddHostedService<AiRuntimeConfigurationStartupLoader>();
         services.AddHttpClient("translation-provider", http => http.Timeout = Timeout.InfiniteTimeSpan);
         services.AddHttpClient<OpenAiClient>(http => http.Timeout = Timeout.InfiniteTimeSpan);
         services.AddScoped<IAiLearningPathClient, OpenAiLearningPathClient>();

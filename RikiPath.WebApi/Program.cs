@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using RikiPath.WebApi.Infrastructure;
@@ -34,6 +35,7 @@ internal class Program
     private static void Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
+        builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", Microsoft.Extensions.Logging.LogLevel.Warning);
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.AddServerHeader = false;
@@ -198,6 +200,7 @@ internal class Program
         {
             builder.Services.AddHostedService<ContentAudioTranscriptionWorker>();
             builder.Services.AddHostedService<RikiPath.Infrastructure.Services.SrsReminderWorker>();
+            builder.Services.AddHostedService<RikiPath.Infrastructure.Services.MockTestNotificationReconciliationWorker>();
             builder.Services.AddHostedService<RikiPath.Infrastructure.Services.StudyCohortLifecycleWorker>();
         }
         builder.Services.AddMemoryCache();

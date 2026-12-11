@@ -231,7 +231,7 @@ namespace RikiPath.Application.Services
                     .Select(code => code!)
                     .Distinct()
                     .ToList(),
-                PlannedSkillCodes = Enum.GetValues<JlptStudySkill>().Select(s => s.ToString().ToLowerInvariant()).ToList(),
+                PlannedSkillCodes = JlptSkillAssessmentPolicy.RequiredJlptExamSkills.Select(s => s.ToString().ToLowerInvariant()).ToList(),
                 PlannedQuestionCount = PlannedAssessmentQuestionCount,
                 TimeLimitMinutes = PlacementTimeLimitMinutes,
             };

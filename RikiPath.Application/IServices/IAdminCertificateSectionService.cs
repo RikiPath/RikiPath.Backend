@@ -27,5 +27,9 @@ namespace RikiPath.Application.IServices
         Task<ApiResponse<CertificateSectionResponse>> ArchiveAsync(
             int id,
             CancellationToken cancellationToken);
+
+        Task<ApiResponse<CertificateSectionResponse>> RestoreAsync(
+            int id,
+            CancellationToken cancellationToken);
     }
 }
