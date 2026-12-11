@@ -19,13 +19,13 @@ namespace RikiPath.Application.Services
 
                 // CertificateType vẫn có IsActive nên lọc ở đây
                 var typeExists = await unitOfWork.CertificateTypes
-                    .AnyAsync(t => t.Id == certificateTypeId && t.IsActive, cancellationToken);
+                    .AnyAsync(t => t.Id == certificateTypeId && t.IsActive && !t.IsDeleted, cancellationToken);
                 if (!typeExists)
                     return ApiResponse<List<CertificateLevelResponse>>.NotFound(
                         "Không tìm thấy loại chứng chỉ.");
 
                 var levels = await unitOfWork.CertificateLevels
-                    .FindAsync(l => l.CertificateTypeId == certificateTypeId, cancellationToken);
+                    .FindAsync(l => l.CertificateTypeId == certificateTypeId && !l.IsDeleted, cancellationToken);
 
                 var result = levels
                     .OrderBy(l => l.SortOrder)

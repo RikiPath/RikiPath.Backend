@@ -49,7 +49,7 @@ namespace RikiPath.Application.Responses.PlacementTests
         /// <summary>JLPT level codes covered by the general assessment for the confirmed goal (lower comparison level first).</summary>
         public List<string> PlannedAssessmentLevelCodes { get; set; } = [];
 
-        /// <summary>Skills the general assessment measures (vocabulary, grammar, reading, listening).</summary>
+        /// <summary>Skills the general assessment measures (vocabulary, kanji, grammar, reading, listening).</summary>
         public List<string> PlannedSkillCodes { get; set; } = [];
 
         [JsonIgnore(Condition = JsonIgnoreCondition.Never)]

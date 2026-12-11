@@ -12,6 +12,8 @@ namespace RikiPath.Application.Responses.LearningPaths
         public int? DaysUntilExam { get; set; }
         public bool? HasTargetExamDate { get; set; }
         public int? StartingJlptLevelId { get; set; }
+        /// <summary>PRE_N5 when sufficient N5 Placement evidence shows a learner should begin with foundational study.</summary>
+        public string? StartingStudyLevelCode { get; set; }
         public int? TargetJlptLevelId { get; set; }
         public int? BaseActivePathId { get; set; }
         public DateTime? PreviewExpiresAt { get; set; }

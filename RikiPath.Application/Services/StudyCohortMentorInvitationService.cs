@@ -413,56 +413,6 @@ public sealed partial class StudyCourseService
             return result;
         });
 
-    public Task<ApiResponse<object>> DeclineCohortMentorInvitationAsync(int invitationId,
-        DeclineCohortInvitationRequest r, CancellationToken ct) => Run(async () =>
-    {
-        Rule(Actor.Role == Role.Mentor, "INVITATION_FORBIDDEN", "Chỉ mentor được phản hồi.", HttpStatusCode.Forbidden);
-        var reason = r.Reason?.Trim() ?? "";
-        Rule(reason.Length is >= 3 and <= 1000, "DECLINE_REASON_REQUIRED", "Nhập lý do từ chối từ 3 đến 1000 ký tự.");
-        object result = new { };
-        await uow.ExecuteInTransactionAsync(async token =>
-        {
-            var header = await uow.StudyCohortMentorInvitations.Query().AsNoTracking()
-                .Where(x => x.Id == invitationId).Select(x => new { x.CohortId, x.MentorId }).SingleOrDefaultAsync(token);
-            Rule(header is not null, "INVITATION_NOT_FOUND", "Không tìm thấy lời mời.", HttpStatusCode.NotFound);
-            Rule(header!.MentorId == Actor.Id, "INVITATION_FORBIDDEN", "Không phải lời mời của bạn.", HttpStatusCode.Forbidden);
-            await uow.StudyCourses.LockCohortAsync(header.CohortId, token);
-            var invitation = await uow.StudyCohortMentorInvitations.Query().Include(x => x.Cohort)
-                .ThenInclude(x => x.Sessions).ThenInclude(x => x.Availability)
-                .SingleAsync(x => x.Id == invitationId, token);
-            if (invitation.Status == StudyCohortMentorInvitation.Declined)
-            {
-                result = new { invitation.Id, invitation.Status, invitation.DeclineReason, Idempotent = true }; return;
-            }
-            Rule(invitation.Status == StudyCohortMentorInvitation.Pending, "INVITATION_NOT_PENDING",
-                "Lời mời đã được xử lý.", HttpStatusCode.Conflict);
-            invitation.Status = StudyCohortMentorInvitation.Declined;
-            invitation.DeclineReason = reason;
-            invitation.RespondedAtUtc = DateTime.UtcNow;
-            invitation.Revision++;
-            if (invitation.Cohort.Status == "Draft")
-            {
-                foreach (var session in invitation.Cohort.Sessions)
-                {
-                    session.Availability.IsDeleted = true;
-                    session.Availability.ModifiedDate = DateTime.UtcNow;
-                }
-                invitation.Cohort.Revision++;
-            }
-            var admins = await uow.UserAccounts.Query().Where(x => x.Role == Role.Admin && !x.IsDeleted)
-                .Select(x => x.Id).ToListAsync(token);
-            QueueNotifications($"cohort-mentor-invitation:{invitation.Id}:declined", "StudyCohortMentorInvitation",
-                invitation.Id.ToString(), admins.Select(id => (id, "Mentor từ chối lớp",
-                    $"Mentor đã từ chối lớp {invitation.Cohort.Name}. Lý do: {reason}", "CohortMentorInvitation",
-                    (string?)$"/admin/cohorts/create?cohortId={invitation.CohortId}&invitationId={invitation.Id}")));
-            await uow.SaveChangesAsync(token);
-            result = new { invitation.Id, invitation.Status, invitation.DeclineReason, Idempotent = false };
-        }, ct);
-        await NotifyAdminsCounterAsync("cohort_mentor_invitation_declined", ct);
-        await NotifyUsersCounterAsync([Actor.Id], "cohort_mentor_invitation_declined", ct);
-        return result;
-    });
-
     public Task<ApiResponse<object>> RequestCohortMentorChangeAsync(int cohortId,
         RequestCohortMentorChangeRequest r, CancellationToken ct) => Run(async () =>
     {

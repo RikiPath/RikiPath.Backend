@@ -7,7 +7,7 @@ using RikiPath.Application.Responses.CertificateSections;
 
 namespace RikiPath.WebApi.Controllers
 {
-    /// <summary>API Admin quản lý CertificateSection theo từng cấp độ JLPT.</summary>
+    /// <summary>API Admin quản lý CertificateSection theo từng CertificateLevel.</summary>
     [ApiController]
     [Route("api/admin/certificate-sections")]
     [Authorize(Roles = "Admin")]
@@ -61,8 +61,8 @@ namespace RikiPath.WebApi.Controllers
             return StatusCode(result.StatusCode, result);
         }
 
-        /// <summary>Tạo CertificateSection mới cho một CertificateLevel JLPT đang khả dụng.</summary>
-        /// <remarks>Code không có unique constraint trong schema hiện tại; API không tự đặt thêm quy tắc trùng mã.</remarks>
+        /// <summary>Tạo CertificateSection mới cho một CertificateLevel thuộc CertificateType đang hoạt động.</summary>
+        /// <remarks>Code cần duy nhất trong các section đang hoạt động của cùng CertificateLevel.</remarks>
         /// <response code="201">Tạo section thành công.</response>
         /// <response code="400">Dữ liệu hoặc CertificateLevel không hợp lệ.</response>
         /// <response code="401">Thiếu hoặc sai Bearer Token.</response>
@@ -122,6 +122,17 @@ namespace RikiPath.WebApi.Controllers
             CancellationToken cancellationToken)
         {
             var result = await service.ArchiveAsync(id, cancellationToken);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>Khôi phục section đã lưu trữ khi CertificateLevel cha đang hoạt động.</summary>
+        [HttpPost("{id:int}/restore")]
+        [ProducesResponseType(typeof(ApiResponse<CertificateSectionResponse>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ApiResponse<CertificateSectionResponse>), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ApiResponse<CertificateSectionResponse>), StatusCodes.Status409Conflict)]
+        public async Task<IActionResult> Restore(int id, CancellationToken cancellationToken)
+        {
+            var result = await service.RestoreAsync(id, cancellationToken);
             return StatusCode(result.StatusCode, result);
         }
     }

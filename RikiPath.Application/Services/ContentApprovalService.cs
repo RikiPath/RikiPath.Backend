@@ -942,7 +942,7 @@ namespace RikiPath.Application.Services
 
             var learnerIds = await unitOfWork.StudyCourses.Query().AsNoTracking()
                 .Where(course => course.CertificateLevelId == test.CertificateLevelId
-                    && course.Status == "Active"
+                    && (course.Status == "Ready" || course.Status == "Active")
                     && (course.PaymentStatus == "Paid" || course.PaymentStatus == "PartiallyRefunded")
                     && !course.Learner.IsDeleted && course.Learner.Role == Role.Learner
                     && course.Learner.SystemNotificationsEnabled)

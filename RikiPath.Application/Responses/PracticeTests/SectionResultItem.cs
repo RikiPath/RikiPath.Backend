@@ -5,6 +5,7 @@ namespace RikiPath.Application.Responses.MockTests
         private double _score;
 
         public int MockTestSectionId { get; set; }
+        public string? CertificateSectionCode { get; set; }
         public string SectionTitle { get; set; } = string.Empty;
         public string LanguageSkillName { get; set; } = string.Empty;
         public string? LanguageSkillCode { get; set; }

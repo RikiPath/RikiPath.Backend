@@ -82,6 +82,11 @@ public sealed class AiRuntimeConfigurationService(
         if (!Valid(request.Settings, request, out var validationError))
             return ApiResponse<AdminAiConfigurationResponse>.Fail(
                 validationError!, HttpStatusCode.BadRequest, "AI_CONFIG_INVALID");
+        var sectionSkillCriteriaError = await ValidateSectionSkillCriteriaReferencesAsync(
+            request.Settings.LearningPathCriteria, ct);
+        if (sectionSkillCriteriaError is not null)
+            return ApiResponse<AdminAiConfigurationResponse>.Fail(
+                sectionSkillCriteriaError, HttpStatusCode.BadRequest, "AI_CONFIG_INVALID");
 
         var row = await db.AiRuntimeConfigurations.SingleOrDefaultAsync(x => x.Id == 1, ct);
         var currentRevision = row?.Revision ?? 0;
@@ -244,6 +249,8 @@ public sealed class AiRuntimeConfigurationService(
                  || settings.Ai.RateLimit.UnlimitedUserEmails.Count > 50
                  || settings.Ai.RateLimit.UnlimitedUserEmails.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 254 || !x.Contains('@')))
             error = "Danh sách tài khoản không giới hạn AI không hợp lệ.";
+        else if (ValidateLearningPathCriteria(settings.LearningPathCriteria) is { } criteriaError)
+            error = criteriaError;
         else if ((request.OpenAiApiKey?.Length ?? 0) > 4096
                  || (settings.OpenAi.ApiKey?.Length ?? 0) > 4096
                  || (request.OpenRouterApiKey?.Length ?? 0) > 4096
@@ -263,6 +270,162 @@ public sealed class AiRuntimeConfigurationService(
         return error is null;
     }
 
+    private static string? ValidateLearningPathCriteria(IReadOnlyList<LearningPathCriteriaSet>? criteriaSets)
+    {
+        if (criteriaSets is null || criteriaSets.Count > 16)
+            return "Danh sách tiêu chí lộ trình phải có từ 0 đến 16 cặp cấp độ–mục tiêu.";
+
+        static int Rank(string code) => code switch
+        {
+            "N5" => 1,
+            "N4" => 2,
+            "N3" => 3,
+            "N2" => 4,
+            "N1" => 5,
+            _ => 0,
+        };
+
+        static bool ValidText(string? value, int maxLength, bool allowLineBreaks = false)
+            => value is null || (value.Length <= maxLength && !value.Any(character =>
+                char.IsControl(character) && !(allowLineBreaks && (character is '\r' or '\n' or '\t'))));
+
+        static bool ValidTerms(IReadOnlyList<string>? terms)
+        {
+            if (terms is null || terms.Count > 12) return false;
+            var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return terms.All(term => !string.IsNullOrWhiteSpace(term) && term.Length <= 120
+                && !term.Any(char.IsControl) && unique.Add(term.Trim()));
+        }
+
+        static bool ValidGoalCriteria(IReadOnlyList<string>? goalCriteria)
+        {
+            if (goalCriteria is null || goalCriteria.Count is < 1 or > 12) return false;
+            var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return goalCriteria.All(criterion => !string.IsNullOrWhiteSpace(criterion)
+                && criterion.Trim().Length is >= 8 and <= 250
+                && !criterion.Any(char.IsControl)
+                && unique.Add(criterion.Trim()));
+        }
+
+        static bool ValidSectionSkillCriteria(IReadOnlyList<LearningPathSectionSkillCriteria>? rules)
+        {
+            if (rules is null || rules.Count > 60) return false;
+            var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rule in rules)
+            {
+                if (rule is null) return false;
+                var sectionCode = rule.CertificateSectionCode?.Trim() ?? string.Empty;
+                var skillCode = rule.LanguageSkillCode?.Trim() ?? string.Empty;
+                if (sectionCode.Length is < 1 or > 50 || skillCode.Length is < 1 or > 30
+                    || sectionCode.Any(char.IsControl) || skillCode.Any(char.IsControl)
+                    || !unique.Add($"{sectionCode}:{skillCode}"))
+                    return false;
+                if (rule.TargetPlacementScorePercent is < 1 or > 100)
+                    return false;
+                if (rule.GoalCriteria is null || rule.GoalCriteria.Count > 8)
+                    return false;
+                var criterionSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (rule.GoalCriteria.Any(criterion => string.IsNullOrWhiteSpace(criterion)
+                    || criterion.Trim().Length is < 8 or > 250
+                    || criterion.Any(char.IsControl)
+                    || !criterionSet.Add(criterion.Trim())))
+                    return false;
+                if (!rule.TargetPlacementScorePercent.HasValue && rule.GoalCriteria.Count == 0)
+                    return false;
+            }
+            return true;
+        }
+
+        var pairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var criteria in criteriaSets)
+        {
+            if (criteria is null) return "Mỗi tiêu chí cần có cấp độ bắt đầu và cấp độ mục tiêu.";
+            var starting = criteria.StartingLevelCode?.Trim().ToUpperInvariant() ?? string.Empty;
+            var goal = criteria.GoalLevelCode?.Trim().ToUpperInvariant() ?? string.Empty;
+            var startingRank = Rank(starting);
+            var goalRank = Rank(goal);
+            var isFoundationStart = starting == "PRE_N5";
+            if ((!isFoundationStart && startingRank == 0) || goalRank == 0
+                || (isFoundationStart && goal != "N5")
+                || (!isFoundationStart && startingRank > goalRank))
+                return "Cấp độ bắt đầu phải là PRE_N5 hoặc JLPT N5–N1; mục tiêu phải là JLPT N5–N1 và không thấp hơn cấp độ bắt đầu.";
+            if (!pairs.Add($"{starting}:{goal}"))
+                return $"Cặp {starting} → {goal} chỉ được cấu hình một bộ tiêu chí.";
+
+            var totalSkillWeight = (long)criteria.VocabularyWeightPercent + criteria.KanjiWeightPercent + criteria.GrammarWeightPercent
+                + criteria.ReadingWeightPercent + criteria.ListeningWeightPercent;
+            if (criteria.AdminSkillWeightInfluencePercent is < 0 or > 50)
+                return $"Mức ảnh hưởng tỷ trọng Admin của cặp {starting} → {goal} phải nằm trong 0–50%.";
+            if (!ValidGoalCriteria(criteria.GoalCriteria))
+                return $"Cặp {starting} → {goal} cần có từ 1 đến 12 tiêu chí mục tiêu rõ ràng, mỗi tiêu chí dài 8–250 ký tự và không trùng nhau.";
+            if (!ValidSectionSkillCriteria(criteria.SectionSkillCriteria))
+                return $"Tiêu chí phần thi/kỹ năng của cặp {starting} → {goal} không hợp lệ. Kiểm tra mã section, mã kỹ năng, ngưỡng Placement 1–100% và tiêu chí riêng.";
+            if (criteria.VocabularyWeightPercent is < 0 or > 100
+                || criteria.KanjiWeightPercent is < 0 or > 100
+                || criteria.GrammarWeightPercent is < 0 or > 100
+                || criteria.ReadingWeightPercent is < 0 or > 100
+                || criteria.ListeningWeightPercent is < 0 or > 100
+                || totalSkillWeight != 100)
+                return $"Tỷ trọng 5 kỹ năng của cặp {starting} → {goal} phải nằm trong 0–100% và tổng bằng 100%.";
+            if (!ValidText(criteria.GoalDescription, 500)
+                || !ValidText(criteria.AdditionalInstructions, 1500, allowLineBreaks: true)
+                || !ValidTerms(criteria.FocusTopics)
+                || !ValidTerms(criteria.AvoidTopics))
+                return $"Mô tả/chủ đề/hướng dẫn bổ sung của cặp {starting} → {goal} vượt giới hạn hoặc không hợp lệ.";
+        }
+
+        return null;
+    }
+
+    private async Task<string?> ValidateSectionSkillCriteriaReferencesAsync(
+        IReadOnlyList<LearningPathCriteriaSet>? criteriaSets,
+        CancellationToken cancellationToken)
+    {
+        var rules = criteriaSets?.Where(set => set is not null)
+            .SelectMany(set => (set.SectionSkillCriteria ?? []).Select(rule => new
+            {
+                GoalLevelCode = set.GoalLevelCode.Trim().ToUpperInvariant(),
+                SectionCode = rule.CertificateSectionCode.Trim().ToUpperInvariant(),
+                SkillCode = rule.LanguageSkillCode.Trim().ToUpperInvariant(),
+            }))
+            .ToList() ?? [];
+        if (rules.Count == 0) return null;
+
+        var goalLevelCodes = rules.Select(rule => rule.GoalLevelCode).Distinct().ToArray();
+        var sectionCodes = rules.Select(rule => rule.SectionCode).Distinct().ToArray();
+        var skillCodes = rules.Select(rule => rule.SkillCode).Distinct().ToArray();
+        var sections = await db.CertificateSections.AsNoTracking()
+            .Where(section => !section.IsDeleted
+                && sectionCodes.Contains(section.Code.ToUpper())
+                && !section.CertificateLevel.IsDeleted
+                && goalLevelCodes.Contains(section.CertificateLevel.Code.ToUpper())
+                && !section.CertificateLevel.CertificateType.IsDeleted
+                && section.CertificateLevel.CertificateType.IsActive
+                && section.CertificateLevel.CertificateType.Name == "JLPT")
+            .Select(section => new
+            {
+                GoalLevelCode = section.CertificateLevel.Code.ToUpper(),
+                SectionCode = section.Code.ToUpper(),
+            })
+            .ToListAsync(cancellationToken);
+        var sectionKeys = sections.Select(section => $"{section.GoalLevelCode}:{section.SectionCode}")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var skills = (await db.LanguageSkills.AsNoTracking()
+                .Where(skill => !skill.IsDeleted && skill.Code != null && skillCodes.Contains(skill.Code.ToUpper()))
+                .Select(skill => skill.Code!)
+                .ToListAsync(cancellationToken))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rule in rules)
+        {
+            if (!sectionKeys.Contains($"{rule.GoalLevelCode}:{rule.SectionCode}"))
+                return $"Mã phần thi {rule.SectionCode} không tồn tại/đang lưu trữ hoặc không thuộc cấp JLPT {rule.GoalLevelCode}.";
+            if (!skills.Contains(rule.SkillCode))
+                return $"Mã kỹ năng {rule.SkillCode} không tồn tại hoặc đang lưu trữ.";
+        }
+        return null;
+    }
+
     private static bool ValidUrl(string? value, string host, string path, bool prefix = false)
         => Uri.TryCreate(value, UriKind.Absolute, out var uri)
            && uri.Scheme == Uri.UriSchemeHttps && uri.Host.Equals(host, StringComparison.OrdinalIgnoreCase)
@@ -272,25 +435,24 @@ public sealed class AiRuntimeConfigurationService(
                : uri.AbsolutePath.TrimEnd('/').Equals(path.TrimEnd('/'), StringComparison.Ordinal));
 }
 
-public sealed class AiRuntimeConfigurationRefreshWorker(
-    IServiceScopeFactory scopes, ILogger<AiRuntimeConfigurationRefreshWorker> logger) : BackgroundService
+public sealed class AiRuntimeConfigurationStartupLoader(
+    IServiceScopeFactory scopes, ILogger<AiRuntimeConfigurationStartupLoader> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            try
-            {
-                using var scope = scopes.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<AiRuntimeConfigurationService>()
-                    .RefreshCacheAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Could not refresh AI runtime configuration; keeping last known settings");
-            }
-            await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+            using var scope = scopes.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<AiRuntimeConfigurationService>()
+                .RefreshCacheAsync(stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal shutdown during startup.
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not load AI runtime configuration at startup; keeping fallback settings");
         }
     }
 }

@@ -648,7 +648,7 @@ namespace RikiPath.Application.Handlers
                 errors.Add($"{rowPrefix}MultipleChoice cần CorrectOptionNumbers (ví dụ 1,3).");
             else
             {
-                foreach (var token in correctRaw.Split([',', ';', '|'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                foreach (var token in correctRaw.Split(new[] { ',', ';', '|' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                 {
                     if (!int.TryParse(token, out var index) || index < 1 || index > values.Count || values[index - 1] is null)
                         errors.Add($"{rowPrefix}CorrectOptionNumbers '{correctRaw}' chứa số không trỏ tới lựa chọn hợp lệ.");

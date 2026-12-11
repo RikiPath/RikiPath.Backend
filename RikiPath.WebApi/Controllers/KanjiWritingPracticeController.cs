@@ -65,6 +65,16 @@ namespace RikiPath.WebApi.Controllers
             return Ok(result);
         }
 
+        /// <summary>Chấm và lưu bài tự đánh giá cách đọc âm On/Kun cho Kanji.</summary>
+        [RequireFeature(FeatureCodes.JapaneseLibrary)]
+        [HttpPost("reading-assessment")]
+        public async Task<IActionResult> SubmitReadingAssessment(
+            [FromBody] SubmitKanjiReadingAssessmentRequest request, CancellationToken cancellationToken)
+        {
+            var result = await kanjiWritingPracticeService.SubmitReadingAssessmentAsync(request, cancellationToken);
+            return Ok(result);
+        }
+
         [HttpGet("scores")]
         public async Task<IActionResult> GetScores(CancellationToken cancellationToken)
         {

@@ -11,7 +11,7 @@ namespace RikiPath.Infrastructure.Repositories
     {
         public async Task<IReadOnlyList<CertificateLevel>> GetLevelsByCertificateTypeIdAsync(int certificationId, CancellationToken ct = default)
         {
-            return await _dbSet.Where(cl => cl.CertificateTypeId == certificationId)
+            return await _dbSet.Where(cl => cl.CertificateTypeId == certificationId && !cl.IsDeleted)
                                .OrderBy(cl => cl.SortOrder)
                                .ToListAsync(ct);
         }
@@ -44,6 +44,16 @@ namespace RikiPath.Infrastructure.Repositories
                         && !level.CertificateType.IsDeleted
                         && level.CertificateType.IsActive
                         && level.CertificateType.Name == "JLPT",
+                    ct);
+
+        public async Task<CertificateLevel?> GetActiveByIdAsync(int id, CancellationToken ct = default)
+            => await _dbSet
+                .AsNoTracking()
+                .Include(level => level.CertificateType)
+                .FirstOrDefaultAsync(level => level.Id == id
+                    && !level.IsDeleted
+                    && !level.CertificateType.IsDeleted
+                    && level.CertificateType.IsActive,
                     ct);
 
         public async Task LockOrderScopeAsync(int certificateTypeId, CancellationToken ct = default)

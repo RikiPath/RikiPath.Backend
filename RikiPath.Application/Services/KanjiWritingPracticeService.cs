@@ -4,6 +4,8 @@ using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.KanjiWriting;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
+using Microsoft.EntityFrameworkCore;
+using System.Net;
 
 namespace RikiPath.Application.Services
 {
@@ -71,6 +73,8 @@ namespace RikiPath.Application.Services
                                 UserId = userId,
                                 KanjiId = kanji.Id,
                                 Mode = ReviewMode.Writing,
+                                CardType = "Kanji",
+                                SourceType = "KanjiWritingPractice",
                                 EaseFactor = 2.5,
                                 IntervalDays = 0,
                                 Repetitions = 0,
@@ -145,6 +149,8 @@ namespace RikiPath.Application.Services
                     UserId = userId,
                     KanjiId = request.KanjiId,
                     Mode = ReviewMode.Writing,
+                    CardType = "Kanji",
+                    SourceType = "KanjiWritingPractice",
                     EaseFactor = 2.5,
                     IntervalDays = 0,
                     Repetitions = 0,
@@ -161,6 +167,8 @@ namespace RikiPath.Application.Services
                 reviewItem.WritingTotalStrokeCount = Math.Max(0, request.TotalStrokeCount);
                 reviewItem.WritingPracticeMode = request.PracticeMode is "free" ? "free" : "guided";
                 reviewItem.WritingScoreUpdatedAt = DateTime.UtcNow;
+                reviewItem.CardType = "Kanji";
+                reviewItem.SourceType = "KanjiWritingPractice";
 
                 if (isNewItem)
                     await unitOfWork.ReviewCards.AddAsync(reviewItem, cancellationToken);
@@ -220,6 +228,125 @@ namespace RikiPath.Application.Services
             catch (Exception ex)
             {
                 return ApiResponse<List<KanjiWritingScoreResponse>>.Fail($"Không thể tải điểm luyện viết: {ex.Message}");
+            }
+        }
+
+        public async Task<ApiResponse<SubmitKanjiReadingAssessmentResponse>> SubmitReadingAssessmentAsync(
+            SubmitKanjiReadingAssessmentRequest request, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var answers = request?.Answers;
+                if (answers is null || answers.Count is < 3 or > 20)
+                    return ApiResponse<SubmitKanjiReadingAssessmentResponse>.Fail(
+                        "Bài đánh giá cách đọc cần có từ 3 đến 20 câu.", HttpStatusCode.BadRequest);
+                if (answers.Any(answer => answer is null || answer.KanjiId <= 0
+                    || string.IsNullOrWhiteSpace(answer.SelectedReading)
+                    || answer.SelectedReading.Trim().Length > 30
+                    || answer.ReadingType is not ("onYomi" or "kunYomi")))
+                    return ApiResponse<SubmitKanjiReadingAssessmentResponse>.Fail(
+                        "Câu trả lời cách đọc Kanji không hợp lệ.", HttpStatusCode.BadRequest);
+                if (answers.Select(answer => answer.KanjiId).Distinct().Count() != answers.Count)
+                    return ApiResponse<SubmitKanjiReadingAssessmentResponse>.Fail(
+                        "Bài đánh giá không được lặp lại cùng một chữ Kanji.", HttpStatusCode.BadRequest);
+
+                var kanjiIds = answers.Select(answer => answer.KanjiId).ToArray();
+                var kanjiRows = await unitOfWork.Kanjis.FindAsync(
+                    kanji => kanjiIds.Contains(kanji.Id) && !kanji.IsDeleted && kanji.Status == ContentStatus.Published,
+                    cancellationToken);
+                var kanjiById = kanjiRows.ToDictionary(kanji => kanji.Id);
+                if (kanjiById.Count != kanjiIds.Length)
+                    return ApiResponse<SubmitKanjiReadingAssessmentResponse>.Fail(
+                        "Một hoặc nhiều chữ Kanji không tồn tại hoặc chưa được xuất bản.", HttpStatusCode.BadRequest);
+
+                var userId = claimService.GetUserClaim().Id;
+                var existingCards = await unitOfWork.ReviewCards.FindAsync(
+                    card => card.UserId == userId && card.Mode == ReviewMode.Recognition
+                        && card.SourceType == "KanjiReadingAssessment"
+                        && card.KanjiId.HasValue && kanjiIds.Contains(card.KanjiId.Value),
+                    cancellationToken);
+                var cardsByKanji = existingCards
+                    .GroupBy(card => card.KanjiId!.Value)
+                    .ToDictionary(group => group.Key, group => group.OrderByDescending(card => card.LastReviewedAt).First());
+                var now = DateTime.UtcNow;
+                var answerResults = new List<(ReviewCard Card, bool IsCorrect, int Quality, string SelectedReading,
+                    int PreviousInterval, double PreviousEaseFactor)>();
+
+                foreach (var answer in answers)
+                {
+                    var kanji = kanjiById[answer.KanjiId];
+                    var readings = (answer.ReadingType == "onYomi" ? kanji.OnYomi : kanji.KunYomi)
+                        .Split(new[] { '、', ',', '，', ';', '；', '/', '／', '・', ' ', '\r', '\n', '\t' },
+                            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    var isCorrect = readings.Contains(answer.SelectedReading.Trim(), StringComparer.Ordinal);
+                    var quality = isCorrect ? 4 : 1;
+                    var isNewCard = false;
+                    if (!cardsByKanji.TryGetValue(answer.KanjiId, out var card))
+                    {
+                        isNewCard = true;
+                        card = new ReviewCard
+                        {
+                            UserId = userId,
+                            KanjiId = kanji.Id,
+                            Mode = ReviewMode.Recognition,
+                            CardType = "Kanji",
+                            SourceType = "KanjiReadingAssessment",
+                            FrontText = kanji.Character,
+                            BackText = kanji.Meaning,
+                            Reading = string.Join("、", new[] { kanji.OnYomi, kanji.KunYomi }.Where(value => !string.IsNullOrWhiteSpace(value))),
+                            EaseFactor = 2.5,
+                            IntervalDays = 0,
+                            Repetitions = 0,
+                            NextReviewDate = now,
+                        };
+                        cardsByKanji.Add(kanji.Id, card);
+                        await unitOfWork.ReviewCards.AddAsync(card, cancellationToken);
+                    }
+
+                    var previousInterval = card.IntervalDays;
+                    var previousEaseFactor = card.EaseFactor;
+                    if (isCorrect) card.CorrectCount++;
+                    else card.IncorrectCount++;
+                    card.CardType = "Kanji";
+                    card.SourceType = "KanjiReadingAssessment";
+                    card.LastReviewedAt = now;
+                    ApplySm2(card, quality);
+                    if (!isNewCard) unitOfWork.ReviewCards.Update(card);
+                    answerResults.Add((card, isCorrect, quality, answer.SelectedReading.Trim(), previousInterval, previousEaseFactor));
+                }
+
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                foreach (var result in answerResults)
+                {
+                    await unitOfWork.ReviewHistories.AddAsync(new ReviewHistory
+                    {
+                        ReviewCardId = result.Card.Id,
+                        Rating = MapQualityToRating(result.Quality),
+                        Quality = result.Quality,
+                        ReviewedAt = now,
+                        StudyMode = "mcq",
+                        UserAnswer = result.SelectedReading,
+                        IsCorrect = result.IsCorrect,
+                        PreviousIntervalDays = Math.Max(0, result.PreviousInterval),
+                        NewIntervalDays = result.Card.IntervalDays,
+                        PreviousEaseFactor = result.PreviousEaseFactor,
+                        NewEaseFactor = result.Card.EaseFactor,
+                    }, cancellationToken);
+                }
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+
+                var correctCount = answerResults.Count(result => result.IsCorrect);
+                return ApiResponse<SubmitKanjiReadingAssessmentResponse>.Success(new SubmitKanjiReadingAssessmentResponse
+                {
+                    CorrectCount = correctCount,
+                    TotalCount = answerResults.Count,
+                    ScorePercent = Math.Round(correctCount * 100d / answerResults.Count, 1),
+                });
+            }
+            catch (Exception ex)
+            {
+                return ApiResponse<SubmitKanjiReadingAssessmentResponse>.Fail(
+                    $"Không thể ghi nhận kết quả đánh giá cách đọc Kanji: {ex.Message}");
             }
         }
 

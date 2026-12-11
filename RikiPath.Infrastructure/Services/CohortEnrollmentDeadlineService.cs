@@ -35,8 +35,7 @@ public sealed class CohortEnrollmentDeadlineService(
 
         var nowUtc = DateTime.UtcNow;
         var header = await db.StudyCohorts.AsNoTracking()
-            .Include(c => c.GroupPolicy)
-            .Include(c => c.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
+            .Include(c => c.Sessions).ThenInclude(s => s.Availability)
             .AsSplitQuery()
             .FirstOrDefaultAsync(c => c.Id == cohortId, ct);
 
@@ -51,15 +50,7 @@ public sealed class CohortEnrollmentDeadlineService(
         if (!string.Equals(header.Status, "Published", StringComparison.OrdinalIgnoreCase))
             return new CohortDeadlineProcessResult(false, "NotPublished");
 
-        var effectivePolicy = header.GroupPolicy is null
-            ? await db.MentorGroupPolicies.AsNoTracking()
-                .Where(p => p.IsActive && !p.IsArchivedRevision && !p.IsDeleted)
-                .OrderByDescending(p => p.LastAppliedAtUtc)
-                .ThenByDescending(p => p.Version)
-                .FirstOrDefaultAsync(ct)
-            : null;
-
-        var cutoffUtc = ResolveCutoffUtc(header, effectivePolicy);
+        var cutoffUtc = ResolveCutoffUtc(header);
         if (cutoffUtc > nowUtc)
             return new CohortDeadlineProcessResult(false, "OpenForEnrollment");
 
@@ -69,15 +60,8 @@ public sealed class CohortEnrollmentDeadlineService(
     public async Task<int> ProcessAllPastCutoffCohortsAsync(CancellationToken ct = default)
     {
         var nowUtc = DateTime.UtcNow;
-        var effectivePolicy = await db.MentorGroupPolicies.AsNoTracking()
-            .Where(p => p.IsActive && !p.IsArchivedRevision && !p.IsDeleted)
-            .OrderByDescending(p => p.LastAppliedAtUtc)
-            .ThenByDescending(p => p.Version)
-            .FirstOrDefaultAsync(ct);
-
         var candidates = await db.StudyCohorts.AsNoTracking()
-            .Include(c => c.GroupPolicy)
-            .Include(c => c.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
+            .Include(c => c.Sessions).ThenInclude(s => s.Availability)
             .AsSplitQuery()
             .Where(c => c.Status == "Published" && c.EnrollmentClosedAtUtc == null
                 && ((c.EnrollmentClosesAtUtc != null && c.EnrollmentClosesAtUtc <= nowUtc)
@@ -89,7 +73,7 @@ public sealed class CohortEnrollmentDeadlineService(
         var processedCount = 0;
         foreach (var candidate in candidates)
         {
-            var cutoffUtc = ResolveCutoffUtc(candidate, effectivePolicy);
+            var cutoffUtc = ResolveCutoffUtc(candidate);
             if (cutoffUtc > nowUtc)
                 continue;
 
@@ -164,8 +148,7 @@ public sealed class CohortEnrollmentDeadlineService(
             await unitOfWork.StudyCourses.LockScheduleAsync(mentorId.Value, mentorId.Value, token);
 
             var cohort = await db.StudyCohorts
-                .Include(c => c.GroupPolicy)
-                .Include(c => c.Sessions).ThenInclude(s => s.Availability).ThenInclude(a => a.GroupPolicy)
+                .Include(c => c.Sessions).ThenInclude(s => s.Availability)
                 .Include(c => c.Enrollments).ThenInclude(e => e.Audit)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(c => c.Id == cohortId, token);
@@ -202,15 +185,7 @@ public sealed class CohortEnrollmentDeadlineService(
                 return;
             }
 
-            var fallbackPolicy = cohort.GroupPolicy is null
-                ? await db.MentorGroupPolicies.AsNoTracking()
-                    .Where(p => p.IsActive && !p.IsArchivedRevision && !p.IsDeleted)
-                    .OrderByDescending(p => p.LastAppliedAtUtc)
-                    .ThenByDescending(p => p.Version)
-                    .FirstOrDefaultAsync(token)
-                : null;
-
-            var cutoffUtc = ResolveCutoffUtc(cohort, fallbackPolicy);
+            var cutoffUtc = ResolveCutoffUtc(cohort);
             if (cutoffUtc > nowUtc && !closingMentorId.HasValue)
             {
                 outcome = new CohortDeadlineProcessResult(false, "OpenForEnrollment");
@@ -555,7 +530,7 @@ public sealed class CohortEnrollmentDeadlineService(
         });
     }
 
-    private static DateTime ResolveCutoffUtc(StudyCohort cohort, MentorGroupPolicy? _)
+    private static DateTime ResolveCutoffUtc(StudyCohort cohort)
     {
         if (cohort.EnrollmentClosesAtUtc.HasValue)
             return DateTime.SpecifyKind(cohort.EnrollmentClosesAtUtc.Value, DateTimeKind.Utc);

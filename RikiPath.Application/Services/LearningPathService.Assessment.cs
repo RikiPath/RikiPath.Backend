@@ -35,7 +35,7 @@ public partial class LearningPathService
     private static string BuildStudyTimeAdvice(List<LearningPathStudyTimeScenario> scenarios, int minimum, int maximum, int? suggested)
     {
         if (!scenarios.Any(x => x.CanMeetRequestedExamDate.HasValue))
-            return "Cần ngày thi và bằng chứng của đủ bốn kỹ năng để so sánh thời lượng. Giữ kế hoạch trong khoảng phút đã chọn.";
+            return "Cần ngày thi và bằng chứng của đủ năm kỹ năng để so sánh thời lượng. Giữ kế hoạch trong khoảng phút đã chọn.";
         if (scenarios.Single(x => x.MinutesPerDay == minimum).CanMeetRequestedExamDate == true)
             return $"Mức {minimum} phút/ngày có thể đủ về thời gian theo ước tính; phần tăng đến {maximum} phút là tùy chọn. Kết quả thi còn phụ thuộc chất lượng ôn luyện và tiến bộ thực tế.";
         if (suggested is { } minutes && minutes <= maximum)
@@ -50,19 +50,8 @@ public partial class LearningPathService
 
     private static string OfficialExamStructure(string targetCode)
         => targetCode is "N2" or "N3" or "N1"
-            ? "Ôn theo bốn kỹ năng: từ vựng (bao gồm cách đọc Kanji), ngữ pháp, đọc hiểu, nghe hiểu. Điểm JLPT thật gộp từ vựng/ngữ pháp, tách đọc và nghe; phải đạt cả tổng điểm và ngưỡng từng phần. Điểm Placement không phải điểm quy đổi JLPT."
-            : "Ôn theo bốn kỹ năng: từ vựng (bao gồm cách đọc Kanji), ngữ pháp, đọc hiểu, nghe hiểu. JLPT N4/N5 gộp điểm kiến thức ngôn ngữ và đọc, tách nghe; phải đạt tổng điểm và ngưỡng từng phần. Điểm Placement không phải điểm quy đổi JLPT.";
-
-    private static string SerializeLessonContent(Lesson lesson)
-        => JsonSerializer.Serialize(new
-        {
-            kanji = (lesson.LessonKanjis ?? []).Where(x => !x.Kanji.IsDeleted)
-                .Select(x => new { x.Kanji.Character, x.Kanji.Meaning }).Take(3),
-            vocabulary = (lesson.LessonVocabularies ?? []).Where(x => !x.Vocabulary.IsDeleted)
-                .Select(x => new { x.Vocabulary.Word, x.Vocabulary.Reading, x.Vocabulary.Meaning }).Take(3),
-            grammar = (lesson.LessonGrammars ?? []).Where(x => !x.GrammarPattern.IsDeleted)
-                .Select(x => new { x.GrammarPattern.Title, x.GrammarPattern.Structure }).Take(3)
-        }, StoredPathJsonOptions);
+            ? "Ôn theo năm kỹ năng: từ vựng, Kanji, ngữ pháp, đọc hiểu và nghe hiểu. Điểm JLPT thật gộp từ vựng/ngữ pháp, tách đọc và nghe; phải đạt cả tổng điểm và ngưỡng từng phần. Điểm Placement không phải điểm quy đổi JLPT."
+            : "Ôn theo năm kỹ năng: từ vựng, Kanji, ngữ pháp, đọc hiểu và nghe hiểu. JLPT N4/N5 gộp điểm kiến thức ngôn ngữ và đọc, tách nghe; phải đạt tổng điểm và ngưỡng từng phần. Điểm Placement không phải điểm quy đổi JLPT.";
 
     private static List<LearningPathPhaseResponse> BuildPhases(DateTime today, int days)
     {
