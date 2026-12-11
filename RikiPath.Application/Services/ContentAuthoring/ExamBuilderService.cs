@@ -511,7 +511,7 @@ public sealed class ExamBuilderService(
         if (test.ExamKind == ExamKind.FullMockTest)
         {
             // Đề thi thử JLPT chuẩn cần phủ đầy đủ Từ vựng/Chữ viết, Ngữ pháp, Đọc hiểu và Nghe hiểu
-            foreach (var required in Enum.GetValues<JlptStudySkill>())
+            foreach (var required in JlptSkillAssessmentPolicy.RequiredJlptExamSkills)
             {
                 if (!coveredSkills.Contains(required))
                 {

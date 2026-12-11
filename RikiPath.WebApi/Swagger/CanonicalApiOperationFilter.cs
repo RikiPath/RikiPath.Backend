@@ -18,6 +18,9 @@ public sealed class CanonicalApiOperationFilter : IOperationFilter
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["certificate-sections"] = "nhóm chứng chỉ",
+            ["certificate-types"] = "loại chứng chỉ",
+            ["certificate-levels"] = "cấp độ chứng chỉ",
+            ["language-skills"] = "kỹ năng ngôn ngữ",
             ["mentors"] = "hồ sơ Cố vấn",
             ["mentor"] = "hồ sơ Cố vấn",
             ["mentor-bookings"] = "lịch tư vấn",
@@ -150,7 +153,7 @@ public sealed class CanonicalApiOperationFilter : IOperationFilter
             "admin" => second switch
             {
                 "dashboard" => "Admin - Dashboard",
-                "certificate-sections" or "certificate-types" => "Admin - Content",
+                "certificate-sections" or "certificate-types" or "certificate-levels" or "language-skills" => "Admin - Content",
                 "mentor-availabilities" or "mentor-compensation" or "mentor-plans" or "mentors" or "mentor-quality" or "bookings" => "Admin - Mentors",
                 _ => "Admin - Users & Operations"
             },

@@ -5,6 +5,8 @@ namespace RikiPath.Application.Responses.CertificateSections
         public int Id { get; init; }
         public int CertificateLevelId { get; init; }
         public string CertificateLevelCode { get; init; } = string.Empty;
+        public int CertificateTypeId { get; init; }
+        public string CertificateTypeName { get; init; } = string.Empty;
         public string Name { get; init; } = string.Empty;
         public string Code { get; init; } = string.Empty;
         public string? Description { get; init; }

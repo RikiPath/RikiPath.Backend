@@ -43,50 +43,53 @@ public sealed class AdminLearningContentService(IUnitOfWork uow)
                 .Where(x => !x.IsDeleted && (certificateLevelId == null || x.CertificateLevelId == certificateLevelId)
                     && (status == null || x.Status == status)
                     && (term == null || x.Title.ToLower().Contains(term) || (x.Description != null && x.Description.ToLower().Contains(term))))
+                .OrderByDescending(x => x.ModifiedDate ?? x.CreatedDate).ThenByDescending(x => x.Id)
                 .Select(x => new CatalogItem(type, x.Id, x.Title, x.Description, x.CertificateLevel == null ? null : x.CertificateLevel.Code,
                     x.Status, x.ModifiedDate ?? x.CreatedDate,
-                    (x.LessonVocabularies == null ? 0 : x.LessonVocabularies.Count) +
-                    (x.LessonKanjis == null ? 0 : x.LessonKanjis.Count) +
-                    (x.LessonGrammars == null ? 0 : x.LessonGrammars.Count))),
+                    x.LessonVocabularies!.Count + x.LessonKanjis!.Count + x.LessonGrammars!.Count)),
             "Vocabulary" => uow.Vocabularies.Query().AsNoTracking()
                 .Where(x => !x.IsDeleted && (certificateLevelId == null || x.ContentLevelMappings!.Any(m => !m.IsDeleted && m.CertificateLevelId == certificateLevelId))
                     && (status == null || x.Status == status)
                     && (term == null || x.Word.ToLower().Contains(term) || x.Reading.ToLower().Contains(term) || x.Meaning.ToLower().Contains(term)))
+                .OrderByDescending(x => x.ModifiedDate ?? x.CreatedDate).ThenByDescending(x => x.Id)
                 .Select(x => new CatalogItem(type, x.Id, x.Word, x.Reading + " · " + x.Meaning,
                     x.ContentLevelMappings!.Where(m => !m.IsDeleted).OrderBy(m => m.Id).Select(m => m.CertificateLevel.Code).FirstOrDefault(),
-                    x.Status, x.ModifiedDate ?? x.CreatedDate, x.LessonVocabularies == null ? 0 : x.LessonVocabularies.Count)),
+                    x.Status, x.ModifiedDate ?? x.CreatedDate, x.LessonVocabularies!.Count)),
             "Kanji" => uow.Kanjis.Query().AsNoTracking()
                 .Where(x => !x.IsDeleted && (certificateLevelId == null || x.ContentLevelMappings!.Any(m => !m.IsDeleted && m.CertificateLevelId == certificateLevelId))
                     && (status == null || x.Status == status)
                     && (term == null || x.Character.ToLower().Contains(term) || x.Meaning.ToLower().Contains(term)))
+                .OrderByDescending(x => x.ModifiedDate ?? x.CreatedDate).ThenByDescending(x => x.Id)
                 .Select(x => new CatalogItem(type, x.Id, x.Character, x.Meaning,
                     x.ContentLevelMappings!.Where(m => !m.IsDeleted).OrderBy(m => m.Id).Select(m => m.CertificateLevel.Code).FirstOrDefault(),
-                    x.Status, x.ModifiedDate ?? x.CreatedDate, x.LessonKanjis == null ? 0 : x.LessonKanjis.Count)),
+                    x.Status, x.ModifiedDate ?? x.CreatedDate, x.LessonKanjis!.Count)),
             "Grammar" => uow.GrammarPatterns.Query().AsNoTracking()
                 .Where(x => !x.IsDeleted && (certificateLevelId == null || x.ContentLevelMappings!.Any(m => !m.IsDeleted && m.CertificateLevelId == certificateLevelId))
                     && (status == null || x.Status == status)
                     && (term == null || x.Title.ToLower().Contains(term) || x.Structure.ToLower().Contains(term)))
+                .OrderByDescending(x => x.ModifiedDate ?? x.CreatedDate).ThenByDescending(x => x.Id)
                 .Select(x => new CatalogItem(type, x.Id, x.Title, x.Structure,
                     x.ContentLevelMappings!.Where(m => !m.IsDeleted).OrderBy(m => m.Id).Select(m => m.CertificateLevel.Code).FirstOrDefault(),
-                    x.Status, x.ModifiedDate ?? x.CreatedDate, x.LessonGrammars == null ? 0 : x.LessonGrammars.Count)),
+                    x.Status, x.ModifiedDate ?? x.CreatedDate, x.LessonGrammars!.Count)),
             "PracticeExercise" => uow.PracticeExercises.Query().AsNoTracking()
                 .Where(x => !x.IsDeleted && (certificateLevelId == null || x.CertificateLevelId == certificateLevelId
                     || x.Lesson != null && x.Lesson.CertificateLevelId == certificateLevelId)
                     && (term == null || x.Title.ToLower().Contains(term) || (x.Description != null && x.Description.ToLower().Contains(term))))
+                .OrderByDescending(x => x.ModifiedDate ?? x.CreatedDate).ThenByDescending(x => x.Id)
                 .Select(x => new CatalogItem(type, x.Id, x.Title, x.Description,
                     x.CertificateLevel != null ? x.CertificateLevel.Code : x.Lesson == null ? null : x.Lesson.CertificateLevel.Code,
-                    null, x.ModifiedDate ?? x.CreatedDate, x.Questions == null ? 0 : x.Questions.Count)),
+                    null, x.ModifiedDate ?? x.CreatedDate, x.Questions!.Count)),
             _ => uow.MockTests.Query().AsNoTracking()
                 .Where(x => !x.IsDeleted && !x.IsArchivedVersion && (certificateLevelId == null || x.CertificateLevelId == certificateLevelId)
                     && (term == null || x.Title.ToLower().Contains(term) || (x.Description != null && x.Description.ToLower().Contains(term))))
+                .OrderByDescending(x => x.ModifiedDate ?? x.CreatedDate).ThenByDescending(x => x.Id)
                 .Select(x => new CatalogItem(type, x.Id, x.Title, x.Description, x.CertificateLevel.Code,
-                    null, x.ModifiedDate ?? x.CreatedDate, x.Sections == null ? 0 : x.Sections.Count)
+                    null, x.ModifiedDate ?? x.CreatedDate, x.Sections!.Count)
                 { IsManagedWorkflow = x.IsManagedWorkflow }),
         };
 
         var total = await query.CountAsync(ct);
-        var items = await query.OrderByDescending(x => x.UpdatedAtUtc).ThenByDescending(x => x.EntityId)
-            .Skip((int)offset).Take(pageSize).ToListAsync(ct);
+        var items = await query.Skip((int)offset).Take(pageSize).ToListAsync(ct);
         if (items.Count > 0 && type is ("MockTest" or "PracticeExercise"))
         {
             var ids = items.Select(x => x.EntityId).ToArray();

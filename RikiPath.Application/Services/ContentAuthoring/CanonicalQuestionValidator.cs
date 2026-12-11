@@ -470,7 +470,7 @@ public static partial class CanonicalQuestionValidator
     {
         var norm = NormalizeText(value);
         if (string.IsNullOrEmpty(norm)) return [];
-        var set = new HashSet<string>(norm.Split([' ', '、', '。', '，', ',', '.', '?', '？', '!', '！', '(', ')', '「', '」'], StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+        var set = new HashSet<string>(norm.Split(new[] { ' ', '、', '。', '，', ',', '.', '?', '？', '!', '！', '(', ')', '「', '」' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
         // Thêm bigram ký tự tiếng Nhật để bắt trùng câu không có khoảng trắng
         for (var i = 0; i < norm.Length - 1; i++)
         {

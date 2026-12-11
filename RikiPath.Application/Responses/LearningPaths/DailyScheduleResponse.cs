@@ -10,6 +10,9 @@ namespace RikiPath.Application.Responses.LearningPaths
         public int OptionalStudyMinutes { get; set; }
         public List<string> Skills { get; set; } = new();
 
+        /// <summary>Số bài được phân bổ cho từng kỹ năng; AI đề xuất số lượng, backend gắn Lesson cụ thể.</summary>
+        public Dictionary<string, int> LessonCountsBySkill { get; set; } = new();
+
         /// <summary>Id bài học trong hệ thống (để frontend mở đúng bài).</summary>
         public List<int> LessonIds { get; set; } = new();
 

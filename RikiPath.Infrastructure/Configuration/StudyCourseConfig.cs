@@ -25,6 +25,9 @@ public sealed class StudyCourseConfig : IEntityTypeConfiguration<StudyCourse>
             .IsUnique()
             .HasDatabaseName("IX_StudyCourses_ProviderPaymentReference")
             .HasFilter("\"ProviderPaymentReference\" IS NOT NULL");
+        b.HasIndex(x => new { x.PaymentExpiresAt, x.Id })
+            .HasDatabaseName("IX_StudyCourses_Pending_ExpiresAt_Id")
+            .HasFilter("\"PaymentStatus\" = 'Pending' AND \"PaymentExpiresAt\" IS NOT NULL");
         b.HasOne(x => x.Learner).WithMany().HasForeignKey(x => x.LearnerId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne(x => x.Mentor).WithMany().HasForeignKey(x => x.MentorId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne(x => x.Plan).WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
@@ -153,6 +156,9 @@ public sealed class StudyCohortConfig : IEntityTypeConfiguration<StudyCohort>
         b.HasOne(x => x.GroupPolicy).WithMany().HasForeignKey(x => x.GroupPolicyId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne(x => x.SourceProposal).WithMany().HasForeignKey(x => x.SourceProposalId).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(x => x.SourceProposalId).IsUnique().HasFilter("\"SourceProposalId\" IS NOT NULL");
+        b.HasIndex(x => new { x.EnrollmentClosesAtUtc, x.StartsAt, x.Id })
+            .HasDatabaseName("IX_StudyCohorts_Published_OpenDeadline")
+            .HasFilter("\"Status\" = 'Published' AND \"EnrollmentClosedAtUtc\" IS NULL");
         b.HasMany(x => x.Sessions).WithOne(x => x.Cohort).HasForeignKey(x => x.CohortId);
         b.HasMany(x => x.PreparationMaterials).WithOne(x => x.Cohort).HasForeignKey(x => x.CohortId).OnDelete(DeleteBehavior.Restrict);
     }

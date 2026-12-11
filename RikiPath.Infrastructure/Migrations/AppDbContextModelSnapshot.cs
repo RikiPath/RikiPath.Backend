@@ -10139,6 +10139,10 @@ namespace RikiPath.Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("\"SourceProposalId\" IS NOT NULL");
 
+                    b.HasIndex("EnrollmentClosesAtUtc", "StartsAt", "Id")
+                        .HasDatabaseName("IX_StudyCohorts_Published_OpenDeadline")
+                        .HasFilter("\"Status\" = 'Published' AND \"EnrollmentClosedAtUtc\" IS NULL");
+
                     b.ToTable("StudyCohorts", null, t =>
                         {
                             t.HasCheckConstraint("CK_StudyCohort_Capacity", "\"Capacity\" > 0");
@@ -10579,6 +10583,10 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("LearnerId", "PurchaseKey")
                         .IsUnique();
+
+                    b.HasIndex("PaymentExpiresAt", "Id")
+                        .HasDatabaseName("IX_StudyCourses_Pending_ExpiresAt_Id")
+                        .HasFilter("\"PaymentStatus\" = 'Pending' AND \"PaymentExpiresAt\" IS NOT NULL");
 
                     b.ToTable("StudyCourses", null, t =>
                         {

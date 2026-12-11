@@ -184,9 +184,6 @@ public sealed class StudyCoursesController(
     [HttpPost("cohort-mentor-invitations/{invitationId:int}/accept"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> AcceptCohortMentorInvitation(int invitationId, CancellationToken ct)
         => Result(await service.AcceptCohortMentorInvitationAsync(invitationId, ct));
-    [HttpPost("cohort-mentor-invitations/{invitationId:int}/decline"), Authorize(Roles = "Mentor")]
-    public async Task<IActionResult> DeclineCohortMentorInvitation(int invitationId, DeclineCohortInvitationRequest r, CancellationToken ct)
-        => Result(await service.DeclineCohortMentorInvitationAsync(invitationId, r, ct));
     [HttpPost("cohort-mentor-invitations/{invitationId:int}/cancel"), Authorize(Roles = "Admin")]
     public async Task<IActionResult> CancelCohortMentorInvitation(int invitationId, CancellationToken ct)
         => Result(await service.CancelCohortMentorInvitationAsync(invitationId, ct));
