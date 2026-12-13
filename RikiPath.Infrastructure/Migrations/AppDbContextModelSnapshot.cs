@@ -9033,6 +9033,256 @@ namespace RikiPath.Infrastructure.Migrations
                     b.ToTable("OrganizationPayoutAccounts");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.PlacementAssessmentConfig", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("CertificateLevelId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("MinSkillsForRadarChart")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(3);
+
+                    b.Property<Guid?>("ModifiedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("TimeLimitMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CertificateLevelId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PlacementAssessmentConfigs_Level_Active")
+                        .HasFilter("\"CertificateLevelId\" IS NOT NULL AND \"IsDeleted\" = false");
+
+                    b.HasIndex("IsDeleted")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PlacementAssessmentConfigs_Default_Active")
+                        .HasFilter("\"CertificateLevelId\" IS NULL AND \"IsDeleted\" = false");
+
+                    b.ToTable("PlacementAssessmentConfigs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PlacementAssessmentConfigs_MinSkillsForRadarChart", "\"MinSkillsForRadarChart\" >= 3");
+
+                            t.HasCheckConstraint("CK_PlacementAssessmentConfigs_TimeLimitMinutes", "\"TimeLimitMinutes\" >= 1 AND \"TimeLimitMinutes\" <= 240");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            CreatedDate = new DateTime(2026, 12, 13, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsActive = true,
+                            IsDeleted = false,
+                            MinSkillsForRadarChart = 3,
+                            TimeLimitMinutes = 30
+                        });
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.PlacementAssessmentSkillConfig", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AssessmentOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<int>("ChartDisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<bool>("IncludeInAssessment")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsOptional")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("LanguageSkillId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MinimumQuestionsRequired")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(3);
+
+                    b.Property<Guid?>("ModifiedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("PassageCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PlacementAssessmentConfigId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("QuestionCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("QuestionsPerPassage")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("ShowAsZeroWhenMissing")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("ShowOnResultChart")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LanguageSkillId");
+
+                    b.HasIndex("PlacementAssessmentConfigId", "LanguageSkillId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PlacementAssessmentSkillConfigs_Config_Skill_Active")
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.ToTable("PlacementAssessmentSkillConfigs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_AssessmentOrder", "\"AssessmentOrder\" >= 1");
+
+                            t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_ChartDisplayOrder", "\"ChartDisplayOrder\" >= 1");
+
+                            t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_MinimumQuestionsRequired", "\"MinimumQuestionsRequired\" >= 0");
+
+                            t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_PassageCount", "\"PassageCount\" IS NULL OR \"PassageCount\" >= 1");
+
+                            t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_QuestionCount", "\"QuestionCount\" >= 0");
+
+                            t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_QuestionsPerPassage", "\"QuestionsPerPassage\" IS NULL OR \"QuestionsPerPassage\" >= 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AssessmentOrder = 1,
+                            ChartDisplayOrder = 1,
+                            CreatedDate = new DateTime(2026, 12, 13, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IncludeInAssessment = true,
+                            IsDeleted = false,
+                            IsOptional = false,
+                            LanguageSkillId = 1,
+                            MinimumQuestionsRequired = 3,
+                            PlacementAssessmentConfigId = 1,
+                            QuestionCount = 10,
+                            ShowAsZeroWhenMissing = false,
+                            ShowOnResultChart = true
+                        },
+                        new
+                        {
+                            Id = 2,
+                            AssessmentOrder = 2,
+                            ChartDisplayOrder = 2,
+                            CreatedDate = new DateTime(2026, 12, 13, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IncludeInAssessment = true,
+                            IsDeleted = false,
+                            IsOptional = true,
+                            LanguageSkillId = 2,
+                            MinimumQuestionsRequired = 3,
+                            PlacementAssessmentConfigId = 1,
+                            QuestionCount = 6,
+                            ShowAsZeroWhenMissing = true,
+                            ShowOnResultChart = true
+                        },
+                        new
+                        {
+                            Id = 3,
+                            AssessmentOrder = 3,
+                            ChartDisplayOrder = 3,
+                            CreatedDate = new DateTime(2026, 12, 13, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IncludeInAssessment = true,
+                            IsDeleted = false,
+                            IsOptional = false,
+                            LanguageSkillId = 3,
+                            MinimumQuestionsRequired = 3,
+                            PlacementAssessmentConfigId = 1,
+                            QuestionCount = 10,
+                            ShowAsZeroWhenMissing = false,
+                            ShowOnResultChart = true
+                        },
+                        new
+                        {
+                            Id = 4,
+                            AssessmentOrder = 4,
+                            ChartDisplayOrder = 4,
+                            CreatedDate = new DateTime(2026, 12, 13, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IncludeInAssessment = true,
+                            IsDeleted = false,
+                            IsOptional = false,
+                            LanguageSkillId = 5,
+                            MinimumQuestionsRequired = 3,
+                            PassageCount = 2,
+                            PlacementAssessmentConfigId = 1,
+                            QuestionCount = 6,
+                            QuestionsPerPassage = 3,
+                            ShowAsZeroWhenMissing = false,
+                            ShowOnResultChart = true
+                        },
+                        new
+                        {
+                            Id = 5,
+                            AssessmentOrder = 5,
+                            ChartDisplayOrder = 5,
+                            CreatedDate = new DateTime(2026, 12, 13, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IncludeInAssessment = true,
+                            IsDeleted = false,
+                            IsOptional = false,
+                            LanguageSkillId = 4,
+                            MinimumQuestionsRequired = 3,
+                            PlacementAssessmentConfigId = 1,
+                            QuestionCount = 6,
+                            ShowAsZeroWhenMissing = false,
+                            ShowOnResultChart = true
+                        });
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.PracticeExercise", b =>
                 {
                     b.Property<int>("Id")
@@ -13897,6 +14147,35 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("ConfiguredByAdmin");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.PlacementAssessmentConfig", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
+                        .WithMany("PlacementAssessmentConfigs")
+                        .HasForeignKey("CertificateLevelId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CertificateLevel");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.PlacementAssessmentSkillConfig", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
+                        .WithMany("PlacementAssessmentSkillConfigs")
+                        .HasForeignKey("LanguageSkillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.PlacementAssessmentConfig", "PlacementAssessmentConfig")
+                        .WithMany("Skills")
+                        .HasForeignKey("PlacementAssessmentConfigId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("LanguageSkill");
+
+                    b.Navigation("PlacementAssessmentConfig");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.PracticeExercise", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
@@ -14474,6 +14753,8 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.Navigation("MockTests");
 
+                    b.Navigation("PlacementAssessmentConfigs");
+
                     b.Navigation("PracticeSubmissions");
                 });
 
@@ -14567,6 +14848,8 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("Lessons");
 
                     b.Navigation("MockTestSections");
+
+                    b.Navigation("PlacementAssessmentSkillConfigs");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.LearnerNote", b =>
@@ -14679,6 +14962,11 @@ namespace RikiPath.Infrastructure.Migrations
             modelBuilder.Entity("RikiPath.Domain.Entities.NotebookPage", b =>
                 {
                     b.Navigation("SavedItems");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.PlacementAssessmentConfig", b =>
+                {
+                    b.Navigation("Skills");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.PracticeExercise", b =>

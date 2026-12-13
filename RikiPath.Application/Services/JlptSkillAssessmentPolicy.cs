@@ -44,11 +44,16 @@ public static class JlptSkillAssessmentPolicy
     };
 
     public static List<LearningPathSectionAssessmentResponse> Assess(PlacementTestResultResponse placement, string targetCode,
-        IReadOnlyList<SectionResultItem>? skillEvidence = null)
+        IReadOnlyList<SectionResultItem>? skillEvidence = null,
+        IReadOnlyDictionary<string, int>? minimumSamplesBySkill = null)
     {
-        const int minimumSample = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel;
+        const int defaultMinimumSample = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel;
         return Enum.GetValues<JlptStudySkill>().Select(skill =>
         {
+            var skillKey = skill.ToString().ToLowerInvariant();
+            var minimumSample = minimumSamplesBySkill is not null && minimumSamplesBySkill.TryGetValue(skillKey, out var configuredMin) && configuredMin > 0
+                ? configuredMin
+                : defaultMinimumSample;
             var sections = (skillEvidence ?? placement.Sections).Where(section =>
                 Classify(string.IsNullOrWhiteSpace(section.LanguageSkillName) ? section.SectionTitle : section.LanguageSkillName,
                     section.LanguageSkillCode) == skill &&

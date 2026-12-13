@@ -881,6 +881,85 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         => batchId == Guid.Empty ? Task.FromResult(ApiResponse<int>.NotFound("Không tìm thấy lô import."))
             : SubmitDraftsAsync(null, batchId, ct);
 
+    public async Task<ApiResponse<AdminPreparedBatchForPublish>> PrepareBatchForAdminPublishAsync(Guid batchId, CancellationToken ct)
+    {
+        if (batchId == Guid.Empty)
+            return ApiResponse<AdminPreparedBatchForPublish>.NotFound("Không tìm thấy lô import.");
+
+        var userId = claims.GetUserClaim().Id;
+        var result = ApiResponse<AdminPreparedBatchForPublish>.NotFound("Không tìm thấy lô import.");
+        await uow.ExecuteContentAuthorWriteAsync(userId, async token =>
+        {
+            var items = await uow.ContentApprovalRequests.Query().AsNoTracking()
+                .Where(item => !item.IsDeleted && item.SubmittedByUserId == userId && item.BatchId == batchId)
+                .OrderBy(item => item.SourceRowNumber).ThenBy(item => item.Id).ToListAsync(token);
+            if (items.Count == 0)
+            {
+                result = ApiResponse<AdminPreparedBatchForPublish>.NotFound("Không tìm thấy lô import.");
+                return;
+            }
+
+            if (items.Any(item => item.Status == ContentApprovalStatus.Draft))
+            {
+                var submitResult = await SubmitLoadedDraftsAsync(items, single: false, token);
+                if (!submitResult.IsSuccess)
+                {
+                    result = ApiResponse<AdminPreparedBatchForPublish>.Fail(
+                        submitResult.ErrorMessage ?? "Không thể chuẩn bị lô nội dung để xuất bản.",
+                        (HttpStatusCode)submitResult.StatusCode);
+                    return;
+                }
+            }
+
+            var refreshed = await uow.ContentApprovalRequests.Query().AsNoTracking()
+                .Where(item => !item.IsDeleted && item.SubmittedByUserId == userId && item.BatchId == batchId)
+                .Select(item => new { item.Id, item.EntityType, item.Status, item.SourceRowNumber })
+                .ToListAsync(token);
+
+            var pendingIds = refreshed
+                .Where(item => item.Status == ContentApprovalStatus.PendingReview)
+                .OrderBy(item => item.EntityType == ImportEntityType.Lesson ? 0 : 1)
+                .ThenBy(item => item.SourceRowNumber)
+                .ThenBy(item => item.Id)
+                .Select(item => item.Id)
+                .ToArray();
+            var alreadyApprovedCount = refreshed.Count(item => item.Status == ContentApprovalStatus.Approved);
+
+            if (pendingIds.Length == 0 && alreadyApprovedCount == 0)
+            {
+                result = ApiResponse<AdminPreparedBatchForPublish>.Fail(
+                    "Lô import không có mục nào ở trạng thái nháp hoặc chờ xử lý.",
+                    HttpStatusCode.Conflict);
+                return;
+            }
+
+            result = ApiResponse<AdminPreparedBatchForPublish>.Success(
+                new AdminPreparedBatchForPublish(pendingIds, refreshed.Count, alreadyApprovedCount));
+        }, ct);
+
+        return result;
+    }
+
+    public async Task<(int TotalCount, int ApprovedCount, int RemainingPendingCount)> GetBatchPublishCountsAsync(
+        Guid batchId, IReadOnlyCollection<int>? excludedIds, CancellationToken ct)
+    {
+        if (batchId == Guid.Empty) return (0, 0, 0);
+
+        var userId = claims.GetUserClaim().Id;
+        var rows = await uow.ContentApprovalRequests.Query().AsNoTracking()
+            .Where(item => !item.IsDeleted && item.SubmittedByUserId == userId && item.BatchId == batchId)
+            .Select(item => new { item.Id, item.Status })
+            .ToListAsync(ct);
+
+        var excluded = excludedIds is { Count: > 0 } ? excludedIds.ToHashSet() : null;
+        var approved = rows.Count(item => item.Status == ContentApprovalStatus.Approved);
+        var remaining = rows.Count(item =>
+            item.Status == ContentApprovalStatus.PendingReview &&
+            (excluded is null || !excluded.Contains(item.Id)));
+
+        return (rows.Count, approved, remaining);
+    }
+
     private async Task<ApiResponse<int>> SubmitDraftsAsync(int? id, Guid? batchId, CancellationToken ct)
     {
         var userId = claims.GetUserClaim().Id;
@@ -1455,6 +1534,7 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         string? LessonTitle = null);
 }
 
+public sealed record AdminPreparedBatchForPublish(IReadOnlyList<int> PendingRequestIds, int TotalCount, int AlreadyApprovedCount);
 public sealed record ManualContentItem(int Id, ImportEntityType EntityType, string RowKey, ContentApprovalStatus Status,
     string SourceFileName, int SourceRowNumber, string? ReviewNote, int? CertificateLevelId, string? TopicTitle,
     DateTime? UpdatedAt = null, DateTime? SubmittedAt = null, DateTime? ReviewedAt = null, string? CertificateLevelCode = null);

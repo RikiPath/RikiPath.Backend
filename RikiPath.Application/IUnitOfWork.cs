@@ -16,6 +16,8 @@ namespace RikiPath.Application
         ICertificateLevelRepository CertificateLevels { get; }
         ICertificateSectionRepository CertificateSections { get; }
         ILanguageSkillRepository LanguageSkills { get; }
+        IGenericRepository<PlacementAssessmentConfig> PlacementAssessmentConfigs { get; }
+        IGenericRepository<PlacementAssessmentSkillConfig> PlacementAssessmentSkillConfigs { get; }
 
         // 3. Lessons & Learning Progress
         ILessonRepository Lessons { get; }

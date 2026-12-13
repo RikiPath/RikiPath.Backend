@@ -646,8 +646,51 @@ namespace RikiPath.Application.Services
             }
         }
 
-        public async Task<ApiResponse<BulkReviewResponse>> ReviewBatchAsync(
+        public Task<ApiResponse<BulkReviewResponse>> ReviewBatchAsync(
                BulkReviewRequest request, CancellationToken cancellationToken)
+            => ReviewBatchCoreAsync(request, notifySelf: true, failWhenAllFailed: true, cancellationToken);
+
+        public async Task<ApiResponse<AdminPublishImportBatchResponse>> PublishBatchForAdminAsync(
+            Guid batchId,
+            IReadOnlyList<int> pendingRequestIds,
+            int totalCount,
+            int alreadyApprovedCount,
+            CancellationToken cancellationToken = default)
+        {
+            var response = new AdminPublishImportBatchResponse
+            {
+                BatchId = batchId,
+                TotalCount = totalCount,
+                AlreadyApprovedCount = alreadyApprovedCount,
+            };
+
+            if (pendingRequestIds.Count == 0)
+                return ApiResponse<AdminPublishImportBatchResponse>.Success(response);
+
+            var bulkRequest = new BulkReviewRequest
+            {
+                Items = pendingRequestIds
+                    .Select(id => new BulkReviewItem { RequestId = id, Approve = true })
+                    .ToList()
+            };
+
+            var reviewResult = await ReviewBatchCoreAsync(bulkRequest, notifySelf: false, failWhenAllFailed: false, cancellationToken);
+            if (!reviewResult.IsSuccess)
+                return ApiResponse<AdminPublishImportBatchResponse>.Fail(
+                    reviewResult.ErrorMessage ?? "Không thể tự động mapping lô nội dung.",
+                    (System.Net.HttpStatusCode)reviewResult.StatusCode);
+
+            if (reviewResult.Result is not null)
+            {
+                response.PublishedCount = reviewResult.Result.SuccessCount;
+                response.Failures = reviewResult.Result.Failures;
+            }
+
+            return ApiResponse<AdminPublishImportBatchResponse>.Success(response);
+        }
+
+        private async Task<ApiResponse<BulkReviewResponse>> ReviewBatchCoreAsync(
+               BulkReviewRequest request, bool notifySelf, bool failWhenAllFailed, CancellationToken cancellationToken)
         {
             if (request.Items is not { Count: > 0 })
                 return ApiResponse<BulkReviewResponse>.Fail("Chưa chọn yêu cầu nào để duyệt.");
@@ -813,10 +856,11 @@ namespace RikiPath.Application.Services
                 }
             }
 
-            if (reviewed.Count > 0)
-                await TryNotifyAuthorsAsync(reviewed, cancellationToken);
+            var notifyTargets = notifySelf ? reviewed : reviewed.Where(r => r.SubmittedByUserId != actor.Id).ToList();
+            if (notifyTargets.Count > 0)
+                await TryNotifyAuthorsAsync(notifyTargets, cancellationToken);
 
-            if (result.SuccessCount == 0 && result.Failures.Count > 0)
+            if (failWhenAllFailed && result.SuccessCount == 0 && result.Failures.Count > 0)
                 return ApiResponse<BulkReviewResponse>.Fail(
                     string.Join("; ", result.Failures.Select(f => $"#{f.RequestId}: {f.Reason}")));
 
@@ -1634,7 +1678,13 @@ namespace RikiPath.Application.Services
                     if (exercise is not null) exercise.LessonId = lessonRow.Id;
                 }
             }
-            foreach (var related in matching.Where(x => x.Status != ContentApprovalStatus.Approved)) MarkRelatedApproved(related);
+            foreach (var related in matching.Where(x => x.Status != ContentApprovalStatus.Approved))
+            {
+                if (string.IsNullOrWhiteSpace(related.ReviewedByName))
+                    related.ReviewedByName = lessonRequest.ReviewedByName;
+                MarkRelatedApproved(related);
+                await SyncContentBankAsync(related, cancellationToken);
+            }
         }
 
         private static void MarkRelatedApproved(ContentApprovalRequest request)

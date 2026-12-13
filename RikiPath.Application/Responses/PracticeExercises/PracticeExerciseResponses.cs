@@ -8,6 +8,8 @@ public class PracticeExerciseSummaryResponse
     public double MinimumPassingScorePercent { get; set; }
     public bool Passed { get; set; }
     public int LessonId { get; set; }
+    public string LessonTitle { get; set; } = string.Empty;
+    public bool LessonStudied { get; set; }
     public int? TopicId { get; set; }
     public int? CertificateLevelId { get; set; }
     public string Scope { get; set; } = "LessonQuickCheck";

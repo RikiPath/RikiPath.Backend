@@ -354,10 +354,11 @@ namespace RikiPath.Application.Handlers
 
                 var options = ImportHandlerSupport.ParseOptions(row, OptionHeaders, "Correct Option Number", rp, errors, includeImages: true);
 
-                var pointsRaw = ImportHandlerSupport.Clean(row.Get("Question Points"));
-                var points = 0d;
-                if (pointsRaw is null || !double.TryParse(pointsRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out points)
-                    || !double.IsFinite(points) || points <= 0)
+                var pointsRaw = ImportHandlerSupport.Clean(row.Get("Question Points") ?? row.Get("Points"));
+                var points = 1d;
+                if (pointsRaw is not null &&
+                    (!double.TryParse(pointsRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out points)
+                     || !double.IsFinite(points) || points <= 0))
                     errors.Add($"{rp}Question Points phải là số lớn hơn 0.");
 
                 var passageCode = ImportHandlerSupport.Clean(row.Get("Passage Code"));

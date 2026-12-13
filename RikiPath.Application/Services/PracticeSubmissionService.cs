@@ -25,18 +25,42 @@ namespace RikiPath.Application.Services
     {
         private const int MaxAiAttempts = 2;
         private const int MaxTextContentLength = 4000;
+        private const string LegacyKanjiEssayCriterionName = "Chính tả & cách dùng Kanji";
+
+        private static readonly string[] RequiredEssayScoreCriteria =
+        [
+            "Nội dung & ý tưởng",
+            "Ngữ pháp",
+            "Từ vựng",
+            "Cấu trúc & bố cục",
+        ];
 
         private const string EssayGradingSystemPrompt = """
             Bạn chấm kỹ năng viết tiếng Nhật (作文) theo tiêu chí luyện viết của RikiPath. Chỉ đánh giá bài làm dựa trên nội dung tiếng Nhật thực tế (và đề bài/cấp độ tham chiếu nếu hệ thống có cung cấp). Mã cấp độ (nếu có) chỉ dùng để điều chỉnh kỳ vọng về kỹ năng viết; nếu không cung cấp cấp độ hoặc đề bài, đánh giá tự do theo chất lượng tiếng Nhật thực tế.
             Không quy đổi điểm sang điểm thi JLPT hoặc suy luận khả năng đỗ.
-            Chấm theo 5 tiêu chí, mỗi tiêu chí thang điểm 0-10: "Nội dung & ý tưởng", "Ngữ pháp",
-            "Từ vựng", "Cấu trúc & bố cục", "Chính tả & cách dùng Kanji".
-            overallScore là điểm tổng quy đổi thang 0-100 (trung bình 5 tiêu chí nhân 10).
+            BẮT BUỘC chấm đủ đúng 4 tiêu chí, mỗi tiêu chí thang điểm 0-10 và dùng đúng tên sau:
+            "Nội dung & ý tưởng", "Ngữ pháp", "Từ vựng", "Cấu trúc & bố cục".
+            overallScore là điểm tổng quy đổi thang 0-100 (trung bình 4 tiêu chí nhân 10).
+            Không tạo tiêu chí, thang điểm hoặc điểm số riêng cho cách dùng Kanji.
+            Chỉ đưa lỗi Kanji vào corrections khi có bằng chứng cụ thể: chọn sai Kanji theo nghĩa/cách đọc/ngữ cảnh,
+            viết sai từ ghép hoặc okurigana, hoặc dùng Kanji/kana không phù hợp rõ ràng. Với mỗi lỗi, trích nguyên văn,
+            đề xuất cách sửa và giải thích ngắn gọn. Nếu không có lỗi rõ ràng thì không tạo correction Kanji.
+            Không ép người học dùng Kanji vượt quá cấp độ; không đánh lỗi cách viết kana hợp lệ chỉ vì có thể viết bằng Kanji.
+            BẮT BUỘC luôn nhận xét định tính về cách dùng Kanji, không chấm điểm:
+            - Nếu dùng Kanji phù hợp và không phát hiện lỗi, thêm đúng một ý bắt đầu bằng "Cách dùng Kanji:" vào strengths,
+              nêu ngắn gọn điều người học đã làm tốt.
+            - Nếu có lỗi Kanji, thêm đúng một ý bắt đầu bằng "Cách dùng Kanji:" vào improvements để nhận xét phần cần cải thiện;
+              từng lỗi cụ thể vẫn phải có trong corrections cùng cách sửa và lý do.
+            - Nếu bài không có đủ ví dụ Kanji để kết luận, nói rõ điều đó trong ý nhận xét ở improvements thay vì tự đoán.
+            Không tạo tiêu chí Kanji có điểm. Toàn bộ kết quả phải có đúng một nhận xét "Cách dùng Kanji:" trong strengths hoặc improvements.
+            Bài gửi lên là văn bản đã soạn hoặc văn bản OCR nhận dạng từ ảnh. Chỉ đánh giá cách dùng ký tự trong văn bản;
+            không chấm thứ tự nét, hình dáng chữ viết tay hoặc chất lượng nhận dạng ảnh.
             Liệt kê cụ thể các lỗi tìm thấy trong corrections: original (câu/cụm gốc có lỗi),
             suggestion (cách sửa đề xuất), reason (giải thích ngắn gọn vì sao sai).
-            Chỉ nêu lỗi ngữ pháp, từ vựng hoặc cụm từ có trong bài làm được cung cấp; nêu rõ
-            cụm từ chưa tự nhiên và cách diễn đạt tự nhiên hơn khi có bằng chứng. Không tự tạo
-            lỗi từ chữ đã xóa trong ảnh hoặc từ văn bản không có trong bài làm.
+            corrections chỉ gồm lỗi ngữ pháp, từ vựng hoặc lỗi chính tả/Kanji có bằng chứng. Với lỗi Kanji, không chấm điểm;
+            chỉ trích nguyên văn cụm sai, đề xuất cách sửa,
+            giải thích ngắn vì sao sai. Nêu cách diễn đạt chưa tự nhiên khi có bằng chứng. Không tự tạo lỗi từ chữ đã xóa
+            trong ảnh hoặc từ văn bản không có trong bài làm.
             Đưa ra nhận xét thẳng thắn, mang tính xây dựng, phù hợp trình độ người học.
             BẮT BUỘC: Toàn bộ nội dung (comment, strengths, improvements, reason...) viết 100% bằng
             TIẾNG VIỆT, không dùng tiếng Anh.
@@ -237,7 +261,7 @@ namespace RikiPath.Application.Services
                         ? string.Empty : s.CertificateLevel?.Code ?? string.Empty,
                     SubmittedAt = s.SubmittedAt,
                     IsGraded = s.GradingResult is not null,
-                    OverallScore = s.Type == SubmissionType.Speaking ? null : s.GradingResult?.OverallScore,
+                    OverallScore = GetSummaryOverallScore(s.GradingResult, s.Type),
                 }).ToList();
 
                 return ApiResponse<List<PracticeSubmissionSummaryResponse>>.Success(history);
@@ -552,6 +576,14 @@ namespace RikiPath.Application.Services
                     error = "thiếu danh sách tiêu chí chấm điểm";
                     return null;
                 }
+                if (parsed.Criteria.Count != RequiredEssayScoreCriteria.Length
+                    || parsed.Criteria.Any(criterion => criterion is null || string.IsNullOrWhiteSpace(criterion.Name))
+                    || RequiredEssayScoreCriteria.Any(requiredName => parsed.Criteria.Count(criterion =>
+                        string.Equals(criterion.Name.Trim(), requiredName, StringComparison.OrdinalIgnoreCase)) != 1))
+                {
+                    error = "phải trả đúng 4 tiêu chí có điểm; cách dùng Kanji không có điểm riêng và phải được nhận xét định tính trong strengths hoặc improvements";
+                    return null;
+                }
                 if (parsed.OverallScore is < 0 or > 100)
                 {
                     error = "overallScore phải trong khoảng 0-100";
@@ -560,6 +592,14 @@ namespace RikiPath.Application.Services
                 if (parsed.Criteria.Any(c => c.Score is < 0 or > 10))
                 {
                     error = "điểm từng tiêu chí phải trong khoảng 0-10";
+                    return null;
+                }
+                var kanjiAssessmentCount = (parsed.Strengths ?? new List<string>())
+                    .Concat(parsed.Improvements ?? new List<string>())
+                    .Count(text => text?.TrimStart().StartsWith("Cách dùng Kanji:", StringComparison.OrdinalIgnoreCase) == true);
+                if (kanjiAssessmentCount != 1)
+                {
+                    error = "phải có đúng một nhận xét định tính bắt đầu bằng 'Cách dùng Kanji:' trong strengths hoặc improvements, không chấm điểm";
                     return null;
                 }
                 var allTexts = parsed.Criteria.Select(c => c.Comment)
@@ -576,7 +616,7 @@ namespace RikiPath.Application.Services
                 error = null;
                 return new GradingResultResponse
                 {
-                    OverallScore = parsed.OverallScore,
+                    OverallScore = parsed.Criteria.Average(criterion => criterion.Score) * 10,
                     Criteria = parsed.Criteria,
                     Strengths = parsed.Strengths ?? new List<string>(),
                     Improvements = parsed.Improvements ?? new List<string>(),
@@ -603,7 +643,21 @@ namespace RikiPath.Application.Services
                 if (parsed is not null)
                 {
                     parsed.GradedAt = result.GradedAt;
-                    if (type == SubmissionType.Speaking)
+                    if (type == SubmissionType.Writing && parsed.Criteria is { } essayCriteria)
+                    {
+                        var scoredCriteria = essayCriteria
+                            .Where(criterion => criterion is not null && !string.Equals(
+                                criterion.Name?.Trim(), LegacyKanjiEssayCriterionName, StringComparison.OrdinalIgnoreCase))
+                            .ToList();
+                        if (scoredCriteria.Count != essayCriteria.Count)
+                        {
+                            parsed.Criteria = scoredCriteria;
+                            parsed.OverallScore = scoredCriteria.Count == 0
+                                ? null
+                                : scoredCriteria.Average(criterion => criterion.Score) * 10;
+                        }
+                    }
+                    else if (type == SubmissionType.Speaking)
                     {
                         parsed.OverallScore = null;
                         parsed.Criteria = null;
@@ -626,6 +680,22 @@ namespace RikiPath.Application.Services
             {
                 return null;
             }
+        }
+
+        private static double? GetSummaryOverallScore(GradingResult? result, SubmissionType type)
+        {
+            if (type == SubmissionType.Speaking)
+                return null;
+            if (result is null)
+                return null;
+            if (type != SubmissionType.Writing)
+                return result.OverallScore;
+            if (string.IsNullOrWhiteSpace(result.FeedbackJson)
+                || !result.FeedbackJson.Contains(LegacyKanjiEssayCriterionName, StringComparison.OrdinalIgnoreCase))
+                return result.OverallScore;
+
+            var grading = DeserializeGrading(result, type);
+            return grading is null ? result.OverallScore : grading.OverallScore;
         }
 
         private static string StripCodeFence(string raw)

@@ -17,5 +17,6 @@ namespace RikiPath.Domain.Entities
         public List<MockTest>? MockTests { get; set; }
         public List<PracticeSubmission>? PracticeSubmissions { get; set; }
         public List<ContentLevelMapping>? ContentLevelMappings { get; set; }
+        public List<PlacementAssessmentConfig>? PlacementAssessmentConfigs { get; set; }
     }
 }

@@ -65,7 +65,8 @@ namespace RikiPath.Application.Services
         IUnitOfWork unitOfWork,
         IClaimService claimService,
         IMentorGroupPolicyService? groupPolicies = null,
-        IMockTestService? legacyMockTestService = null) : IPracticeTestService
+        IMockTestService? legacyMockTestService = null,
+        IPlacementAssessmentConfigService? placementConfigService = null) : IPracticeTestService
     {
         public const string AttemptTypePlacement = "placement";
         // Published option IDs are positive. This choice is only emitted for Placement.
@@ -166,6 +167,7 @@ namespace RikiPath.Application.Services
                 var allowance = await GetAttemptAllowanceAsync(userId, scopeLevelId, serverNow, cancellationToken);
                 var scopeAttempts = await GetScopeCompletedAttemptsAsync(userId, scopeLevelId, cancellationToken);
                 var availableLevelIds = await GetAvailableAssessmentLevelIdsAsync(cancellationToken);
+                var effectiveConfig = await ResolvePlacementConfigAsync(scopeLevelId, cancellationToken);
 
                 int? assessedLevelId = displayResult is { AssessedJlptLevelId: > 0 }
                     ? displayResult.AssessedJlptLevelId
@@ -246,7 +248,13 @@ namespace RikiPath.Application.Services
                         ? [scopeLevelCode!]
                         : [],
                     PlannedSkillCodes = hasConfirmedGoal
-                        ? Enum.GetValues<JlptStudySkill>().Select(skill => skill.ToString().ToLowerInvariant()).ToList()
+                        ? effectiveConfig.Skills
+                            .Where(s => s.IncludeInAssessment)
+                            .OrderBy(s => s.AssessmentOrder)
+                            .ThenBy(s => s.LanguageSkillId)
+                            .Select(s => s.NormalizedSkillCode)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList()
                         : [],
                     DailyStudyMinutes = user.DailyStudyMinutes,
                     TargetExamDate = user.TargetExamDate,
@@ -753,6 +761,12 @@ namespace RikiPath.Application.Services
                 int LevelRank)>();
 
             var seenQuestionIds = new HashSet<int>();
+            var effectiveAssessmentConfig = await ResolvePlacementConfigAsync(scopeLevelId, cancellationToken);
+            var includedSkillRules = effectiveAssessmentConfig.Skills
+                .Where(s => s.IncludeInAssessment)
+                .OrderBy(s => s.AssessmentOrder)
+                .ThenBy(s => s.LanguageSkillId)
+                .ToList();
 
             foreach (var test in (tests ?? []).Where(t => t is not null && !t.IsDeleted && t.Id > 0 && t.CertificateLevelId > 0
                 && t.ExamKind == ExamKind.Placement
@@ -798,8 +812,9 @@ namespace RikiPath.Application.Services
 
                 foreach (var section in orderedSections)
                 {
-                    var skill = JlptSkillAssessmentPolicy.Classify(section.LanguageSkill?.Name);
-                    if (skill is null) continue;
+                    var matchedRule = MatchSkillRule(includedSkillRules, section.LanguageSkillId, section.LanguageSkill?.Name, section.LanguageSkill?.Code);
+                    if (matchedRule is null) continue;
+                    var classifiedSkill = JlptSkillAssessmentPolicy.Classify(section.LanguageSkill?.Name, section.LanguageSkill?.Code);
                     var orderedQuestions = (section.Questions ?? [])
                         .Where(q => q is not null && !q.IsDeleted && q.Id > 0)
                         .OrderBy(q => q.SortOrder)
@@ -811,17 +826,17 @@ namespace RikiPath.Application.Services
                         {
                             continue;
                         }
-                        if (skill == JlptStudySkill.Listening &&
+                        if (classifiedSkill == JlptStudySkill.Listening &&
                             string.IsNullOrWhiteSpace(ResolveQuestionAudioUrl(question)))
                             continue;
-                        if (skill == JlptStudySkill.Reading &&
+                        if (matchedRule.IsPassageBased &&
                             (question.PassageId is not > 0 || question.Passage is null || question.Passage.IsDeleted ||
                              string.IsNullOrWhiteSpace(question.Passage.PassageText)))
                             continue;
 
                         if (SentenceOrdering.IsType(question.QuestionType))
                         {
-                            if (JlptSkillAssessmentPolicy.Classify(section.LanguageSkill?.Name) == JlptStudySkill.Grammar &&
+                            if (classifiedSkill == JlptStudySkill.Grammar &&
                                 SentenceOrdering.TryRead(question.InteractionDataJson, question.AnswerKeyJson, out var tokens, out var answerKey))
                             {
                                 eligibleCandidates.Add((test, section, question, [], null, tokens, answerKey,
@@ -875,34 +890,52 @@ namespace RikiPath.Application.Services
                     "Vui lòng đặt mục tiêu JLPT trước khi làm bài đánh giá năng lực.",
                     HttpStatusCode.BadRequest, errorCode: "LEARNING_GOAL_REQUIRED"));
 
+            var activeAssessmentRules = includedSkillRules;
+
+            if (activeAssessmentRules.Count == 0)
+                return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
+                    "Cấu hình bài đánh giá năng lực chưa bật kỹ năng nào.",
+                    HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false));
+
             var selectionLevels = new[] { scopeCode };
             var selectedQuestions = eligibleCandidates.GetRange(0, 0);
             var selectedReadingPassageIds = new HashSet<int>();
-            foreach (var skill in Enum.GetValues<JlptStudySkill>())
+            foreach (var rule in activeAssessmentRules)
             {
                 foreach (var levelCode in selectionLevels)
                 {
                     var candidates = eligibleCandidates.Where(candidate =>
                         candidate.LevelCode == levelCode &&
-                        JlptSkillAssessmentPolicy.Classify(candidate.Section.LanguageSkill?.Name, candidate.Section.LanguageSkill?.Code) == skill).ToList();
+                        IsCandidateMatchingRule(rule, candidate.Section.LanguageSkillId, candidate.Section.LanguageSkill?.Name, candidate.Section.LanguageSkill?.Code)).ToList();
 
-                    if (skill == JlptStudySkill.Reading)
+                    if (rule.IsPassageBased && rule.PassageCount is > 0 && rule.QuestionsPerPassage is > 0)
                     {
-                        var passageCount = selectionLevels.Length == 1 ? PlacementReadingPassages : 1;
+                        var passageCount = rule.PassageCount.Value;
+                        var questionsPerPassage = rule.QuestionsPerPassage.Value;
                         var passages = candidates
                             .GroupBy(candidate => candidate.Question.PassageId!.Value)
                             .Where(group => !selectedReadingPassageIds.Contains(group.Key) &&
-                                            group.Count() >= PlacementReadingQuestionsPerPassage)
+                                            group.Count() >= questionsPerPassage)
                             .ToList();
                         SecureShuffle(passages);
                         passages = passages
                             .OrderBy(group => group.Count(candidate => previousQuestionIds.Contains(candidate.Question.Id)))
                             .Take(passageCount)
                             .ToList();
-                        if (passages.Count != passageCount)
-                            return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                                $"Ngân hàng Placement {levelCode} cần {passageCount} đoạn đọc khác nhau, mỗi đoạn có ít nhất {PlacementReadingQuestionsPerPassage} câu hợp lệ.",
-                                HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false));
+                        if (passages.Count < passageCount)
+                        {
+                            if (rule.IsOptional)
+                            {
+                                if (passages.Count == 0 || passages.Count * questionsPerPassage < rule.MinimumQuestionsRequired)
+                                    continue;
+                            }
+                            else
+                            {
+                                return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
+                                    $"Ngân hàng Placement {levelCode} cần {passageCount} đoạn đọc khác nhau cho kỹ năng {rule.DisplayLabel}, mỗi đoạn có ít nhất {questionsPerPassage} câu hợp lệ.",
+                                    HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false));
+                            }
+                        }
 
                         foreach (var passage in passages)
                         {
@@ -911,30 +944,25 @@ namespace RikiPath.Application.Services
                             SecureShuffle(passageQuestions);
                             selectedQuestions.AddRange(passageQuestions
                                 .OrderBy(candidate => previousQuestionIds.Contains(candidate.Question.Id))
-                                .Take(PlacementReadingQuestionsPerPassage));
+                                .Take(questionsPerPassage));
                         }
                         continue;
                     }
 
-                    // Kanji adds independent evidence when the question bank has enough items,
-                    // but old Placement banks without a dedicated Kanji section remain usable.
-                    if (skill == JlptStudySkill.Kanji
-                        && candidates.Count < PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel)
-                        continue;
-
-                    var required = (skill switch
+                    var required = Math.Max(1, rule.QuestionCount / selectionLevels.Length);
+                    if (rule.IsOptional)
                     {
-                        JlptStudySkill.Vocabulary => PlacementVocabularyQuestions,
-                        JlptStudySkill.Kanji => PlacementKanjiQuestions,
-                        JlptStudySkill.Grammar => PlacementGrammarQuestions,
-                        _ => PlacementListeningQuestions,
-                    }) / selectionLevels.Length;
-                    if (skill == JlptStudySkill.Kanji)
+                        var minRequired = Math.Max(1, rule.MinimumQuestionsRequired);
+                        if (candidates.Count < minRequired)
+                            continue;
                         required = Math.Min(required, candidates.Count);
-                    if (candidates.Count < required)
+                    }
+                    else if (candidates.Count < required)
+                    {
                         return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                            $"Ngân hàng Placement {levelCode} cần ít nhất {required} câu {JlptSkillAssessmentPolicy.Label(skill)} hợp lệ; hiện có {candidates.Count}.",
+                            $"Ngân hàng Placement {levelCode} cần ít nhất {required} câu {rule.DisplayLabel} hợp lệ; hiện có {candidates.Count}.",
                             HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false));
+                    }
 
                     SecureShuffle(candidates);
                     selectedQuestions.AddRange(candidates
@@ -943,7 +971,15 @@ namespace RikiPath.Application.Services
                 }
             }
 
-            var timeLimitMinutes = PlacementTimeLimitMinutes;
+            if (selectedQuestions.Count == 0)
+                return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
+                    $"Ngân hàng Placement {scopeCode} chưa có đủ câu hỏi hợp lệ theo cấu hình hiện tại.",
+                    HttpStatusCode.Conflict, errorCode: ErrorBankNotReady, retryable: false));
+
+            var timeLimitMinutes = effectiveAssessmentConfig.TimeLimitMinutes > 0
+                ? effectiveAssessmentConfig.TimeLimitMinutes
+                : PlacementTimeLimitMinutes;
+            var chartConfigSnapshot = BuildChartConfig(effectiveAssessmentConfig);
 
             var startedAt = EnsureUtc(UtcNowProvider());
             var expiresAt = EnsureUtc(startedAt.AddMinutes(timeLimitMinutes));
@@ -951,6 +987,8 @@ namespace RikiPath.Application.Services
             var snapshotDoc = new PlacementAttemptSnapshotDocument
             {
                 SchemaVersion = 2,
+                AppliedConfigId = effectiveAssessmentConfig.ConfigId,
+                ChartConfig = chartConfigSnapshot,
                 AssessmentTargetLevelId = scopeLevelId,
                 IsComprehensiveAssessment = isComprehensive || !scopeLevelId.HasValue,
                 IsShortenedAssessment = false,
@@ -1366,6 +1404,7 @@ namespace RikiPath.Application.Services
                     .ToList(),
                 LevelBreakdowns = evaluation.LevelBreakdowns,
                 Sections = sectionResults.Responses,
+                ChartConfig = snapshotDoc.ChartConfig,
             };
             ApplyEvaluationCounts(canonicalResult, snapshotDoc.Questions);
 
@@ -2626,13 +2665,30 @@ namespace RikiPath.Application.Services
                 targetCode = (await unitOfWork.CertificateLevels.GetByIdAsync(goalLevelId, cancellationToken))?.Code;
             var resultTargetCode = result.LevelBreakdowns.FirstOrDefault(
                 level => level.JlptLevelId == result.AssessmentTargetLevelId)?.JlptLevelName;
+            var effectiveConfig = await ResolvePlacementConfigAsync(result.AssessmentTargetLevelId, cancellationToken);
+            if (TryDeserializeSnapshot(snapshotJson, out var resultSnapshot) &&
+                resultSnapshot.ChartConfig is { Skills.Count: > 0 })
+            {
+                result.ChartConfig = resultSnapshot.ChartConfig;
+            }
+            else
+            {
+                result.ChartConfig = BuildChartConfig(effectiveConfig);
+            }
+
+            var minSamplesBySkill = effectiveConfig.Skills
+                .Where(s => s.IncludeInAssessment && s.MinimumQuestionsRequired > 0)
+                .GroupBy(s => s.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().MinimumQuestionsRequired, StringComparer.OrdinalIgnoreCase);
+
             var assessmentReferenceCode = NormalizeLevelCode(resultTargetCode ?? targetCode ?? result.AssessedJlptLevelName);
             if (!string.IsNullOrWhiteSpace(assessmentReferenceCode))
             {
                 result.SkillAssessments = JlptSkillAssessmentPolicy.Assess(result,
                     assessmentReferenceCode,
                     TryGetSkillEvidenceFromSnapshot(snapshotJson)
-                        ?? (result.Sections is { Count: > 0 } ? result.Sections : null));
+                        ?? (result.Sections is { Count: > 0 } ? result.Sections : null),
+                    minSamplesBySkill);
             }
 
             if (result.IsMiniAssessment)
@@ -2688,6 +2744,7 @@ namespace RikiPath.Application.Services
                 .Select(section => new
                 {
                     section.Id, section.MockTestId, section.Title, section.SortOrder,
+                    section.LanguageSkillId,
                     SkillName = section.LanguageSkill.Name,
                     SkillCode = section.LanguageSkill.Code,
                     CertificateSectionCode = section.CertificateSection.Code,
@@ -2699,7 +2756,8 @@ namespace RikiPath.Application.Services
                 {
                     Id = row.Id, MockTestId = row.MockTestId, Title = row.Title,
                     SortOrder = row.SortOrder,
-                    LanguageSkill = new LanguageSkill { Name = row.SkillName, Code = row.SkillCode },
+                    LanguageSkillId = row.LanguageSkillId,
+                    LanguageSkill = new LanguageSkill { Id = row.LanguageSkillId, Name = row.SkillName, Code = row.SkillCode },
                     CertificateSection = new CertificateSection { Code = row.CertificateSectionCode },
                     Questions = [],
                 };
@@ -2787,7 +2845,9 @@ namespace RikiPath.Application.Services
                 {
                     SectionId = q.MockTestSection!.Id,
                     LevelId = q.MockTestSection.MockTest.CertificateLevelId,
+                    LanguageSkillId = q.MockTestSection.LanguageSkillId,
                     SkillName = q.MockTestSection.LanguageSkill.Name,
+                    SkillCode = q.MockTestSection.LanguageSkill.Code,
                     q.QuestionType,
                     q.QuestionText,
                     q.ImageUrl,
@@ -2797,42 +2857,53 @@ namespace RikiPath.Application.Services
                 })
                 .ToListAsync(cancellationToken);
 
-            var skillCountByLevel = new Dictionary<string, HashSet<JlptStudySkill>>();
+            var validCountsByLevel = new Dictionary<int, List<(int LanguageSkillId, string SkillName, string? SkillCode, int ValidCount)>>();
             foreach (var section in questions.GroupBy(q => q.SectionId))
             {
                 var first = section.First();
                 var code = NormalizeLevelCode(levels.FirstOrDefault(l => l.Id == first.LevelId)?.Code);
                 if (JlptCurriculum.Rank(code) == 0) continue;
-                if (JlptSkillAssessmentPolicy.Classify(first.SkillName) is not { } skill) continue;
                 var validCount = section.Count(q =>
                     (!string.IsNullOrWhiteSpace(q.QuestionText) ||
                      !string.IsNullOrWhiteSpace(q.ImageUrl) ||
                      !string.IsNullOrWhiteSpace(q.AudioUrl) ||
                      !string.IsNullOrWhiteSpace(q.PassageAudioUrl)) &&
                     (SentenceOrdering.IsType(q.QuestionType) || q.OptionCount >= 2));
-                if (validCount >= PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel)
+                if (validCount <= 0) continue;
+                if (!validCountsByLevel.TryGetValue(first.LevelId, out var list))
                 {
-                    if (!skillCountByLevel.TryGetValue(code, out var set))
-                    {
-                        set = [];
-                        skillCountByLevel[code] = set;
-                    }
-                    set.Add(skill);
+                    list = [];
+                    validCountsByLevel[first.LevelId] = list;
                 }
+                list.Add((first.LanguageSkillId, first.SkillName, first.SkillCode, validCount));
             }
 
-            return levels
-                .OrderBy(l => JlptCurriculum.Rank(NormalizeLevelCode(l.Code)))
-                .Where(l =>
+            var availableIds = new List<int>();
+            foreach (var level in levels.OrderBy(l => JlptCurriculum.Rank(NormalizeLevelCode(l.Code))))
+            {
+                if (!validCountsByLevel.TryGetValue(level.Id, out var sectionCounts) || sectionCounts.Count == 0)
+                    continue;
+                var config = await ResolvePlacementConfigAsync(level.Id, cancellationToken);
+                var requiredRules = config.Skills.Where(s => s.IncludeInAssessment && !s.IsOptional).ToList();
+                var rulesToCheck = requiredRules.Count > 0
+                    ? requiredRules
+                    : config.Skills.Where(s => s.IncludeInAssessment).ToList();
+                if (rulesToCheck.Count == 0) continue;
+
+                var allSatisfied = rulesToCheck.All(rule =>
                 {
-                    var code = NormalizeLevelCode(l.Code);
-                    if (!skillCountByLevel.TryGetValue(code, out var skills) || skills.Count == 0)
-                        return false;
-                    return JlptSkillAssessmentPolicy.RequiredJlptExamSkills.All(skills.Contains);
-                })
-                .Select(l => l.Id)
-                .Distinct()
-                .ToList();
+                    var totalValid = sectionCounts
+                        .Where(sc => IsCandidateMatchingRule(rule, sc.LanguageSkillId, sc.SkillName, sc.SkillCode))
+                        .Sum(sc => sc.ValidCount);
+                    var threshold = Math.Max(1, rule.MinimumQuestionsRequired);
+                    return totalValid >= threshold;
+                });
+
+                if (allSatisfied)
+                    availableIds.Add(level.Id);
+            }
+
+            return availableIds.Distinct().ToList();
         }
 
         /// <summary>
@@ -2990,9 +3061,124 @@ namespace RikiPath.Application.Services
             throw new NotImplementedException();
         }
 
+        private async Task<EffectivePlacementAssessmentConfig> ResolvePlacementConfigAsync(
+            int? certificateLevelId,
+            CancellationToken cancellationToken)
+        {
+            if (placementConfigService is not null)
+                return await placementConfigService.ResolveEffectiveConfigAsync(certificateLevelId, cancellationToken);
+
+            return new EffectivePlacementAssessmentConfig
+            {
+                ConfigId = null,
+                CertificateLevelId = null,
+                TimeLimitMinutes = PlacementTimeLimitMinutes,
+                MinSkillsForRadarChart = 3,
+                Skills =
+                [
+                    new EffectivePlacementSkillRule
+                    {
+                        LanguageSkillId = 1, LanguageSkillName = "Vocabulary", LanguageSkillCode = "VOCABULARY",
+                        NormalizedSkillCode = "vocabulary", DisplayLabel = "Từ vựng",
+                        IncludeInAssessment = true, QuestionCount = PlacementVocabularyQuestions, IsOptional = false,
+                        MinimumQuestionsRequired = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel,
+                        AssessmentOrder = 1, ShowOnResultChart = true, ShowAsZeroWhenMissing = false, ChartDisplayOrder = 1,
+                    },
+                    new EffectivePlacementSkillRule
+                    {
+                        LanguageSkillId = 2, LanguageSkillName = "Kanji", LanguageSkillCode = "KANJI",
+                        NormalizedSkillCode = "kanji", DisplayLabel = "Kanji (Hán tự)",
+                        IncludeInAssessment = true, QuestionCount = PlacementKanjiQuestions, IsOptional = true,
+                        MinimumQuestionsRequired = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel,
+                        AssessmentOrder = 2, ShowOnResultChart = true, ShowAsZeroWhenMissing = true, ChartDisplayOrder = 2,
+                    },
+                    new EffectivePlacementSkillRule
+                    {
+                        LanguageSkillId = 3, LanguageSkillName = "Grammar", LanguageSkillCode = "GRAMMAR",
+                        NormalizedSkillCode = "grammar", DisplayLabel = "Ngữ pháp",
+                        IncludeInAssessment = true, QuestionCount = PlacementGrammarQuestions, IsOptional = false,
+                        MinimumQuestionsRequired = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel,
+                        AssessmentOrder = 3, ShowOnResultChart = true, ShowAsZeroWhenMissing = false, ChartDisplayOrder = 3,
+                    },
+                    new EffectivePlacementSkillRule
+                    {
+                        LanguageSkillId = 5, LanguageSkillName = "Reading", LanguageSkillCode = "READING",
+                        NormalizedSkillCode = "reading", DisplayLabel = "Đọc hiểu", IsPassageBased = true,
+                        IncludeInAssessment = true, QuestionCount = PlacementReadingPassages * PlacementReadingQuestionsPerPassage,
+                        PassageCount = PlacementReadingPassages, QuestionsPerPassage = PlacementReadingQuestionsPerPassage,
+                        IsOptional = false, MinimumQuestionsRequired = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel,
+                        AssessmentOrder = 4, ShowOnResultChart = true, ShowAsZeroWhenMissing = false, ChartDisplayOrder = 4,
+                    },
+                    new EffectivePlacementSkillRule
+                    {
+                        LanguageSkillId = 4, LanguageSkillName = "Listening", LanguageSkillCode = "LISTENING",
+                        NormalizedSkillCode = "listening", DisplayLabel = "Nghe hiểu",
+                        IncludeInAssessment = true, QuestionCount = PlacementListeningQuestions, IsOptional = false,
+                        MinimumQuestionsRequired = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel,
+                        AssessmentOrder = 5, ShowOnResultChart = true, ShowAsZeroWhenMissing = false, ChartDisplayOrder = 5,
+                    },
+                ],
+            };
+        }
+
+        private PlacementResultChartConfigResponse BuildChartConfig(EffectivePlacementAssessmentConfig config)
+        {
+            if (placementConfigService is not null)
+                return placementConfigService.BuildChartConfigResponse(config);
+
+            return new PlacementResultChartConfigResponse
+            {
+                AppliedConfigId = config.ConfigId,
+                MinSkillsForRadarChart = config.MinSkillsForRadarChart >= 3 ? config.MinSkillsForRadarChart : 3,
+                Skills = config.Skills
+                    .Where(s => s.ShowOnResultChart)
+                    .OrderBy(s => s.ChartDisplayOrder)
+                    .ThenBy(s => s.AssessmentOrder)
+                    .Select(s => new PlacementResultChartSkillItemResponse
+                    {
+                        LanguageSkillId = s.LanguageSkillId,
+                        SkillCode = s.NormalizedSkillCode,
+                        Label = s.DisplayLabel,
+                        DisplayOrder = s.ChartDisplayOrder,
+                        ShowAsZeroWhenMissing = s.ShowAsZeroWhenMissing,
+                    })
+                    .ToList(),
+            };
+        }
+
+        private static EffectivePlacementSkillRule? MatchSkillRule(
+            IReadOnlyList<EffectivePlacementSkillRule> rules,
+            int languageSkillId,
+            string? skillName,
+            string? skillCode)
+            => rules.FirstOrDefault(r => IsCandidateMatchingRule(r, languageSkillId, skillName, skillCode));
+
+        private static bool IsCandidateMatchingRule(
+            EffectivePlacementSkillRule rule,
+            int languageSkillId,
+            string? skillName,
+            string? skillCode)
+        {
+            if (languageSkillId > 0 && rule.LanguageSkillId > 0 && languageSkillId == rule.LanguageSkillId)
+                return true;
+
+            var classified = JlptSkillAssessmentPolicy.Classify(skillName, skillCode);
+            if (classified.HasValue && string.Equals(rule.NormalizedSkillCode, classified.Value.ToString(), StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (!string.IsNullOrWhiteSpace(skillCode) && !string.IsNullOrWhiteSpace(rule.LanguageSkillCode) &&
+                string.Equals(skillCode.Trim(), rule.LanguageSkillCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return !string.IsNullOrWhiteSpace(skillName) &&
+                string.Equals(skillName.Trim(), rule.LanguageSkillName.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
         internal sealed class PlacementAttemptSnapshotDocument
         {
             public int SchemaVersion { get; set; } = 2;
+            public int? AppliedConfigId { get; set; }
+            public PlacementResultChartConfigResponse? ChartConfig { get; set; }
             public bool IsComprehensiveAssessment { get; set; }
             public bool IsShortenedAssessment { get; set; }
             public int? AssessmentTargetLevelId { get; set; }
