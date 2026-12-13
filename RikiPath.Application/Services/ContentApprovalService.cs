@@ -1535,6 +1535,10 @@ namespace RikiPath.Application.Services
                 if (!resolvedTopicId.HasValue)
                     throw new InvalidOperationException("GroupQuiz yêu cầu TopicId hoặc TopicTitle.");
             }
+            else if (scope == PracticeExerciseScopes.SelfPractice)
+            {
+                // Standalone Writing / Speaking self-practice exercises do not require a Lesson, Topic, or CertificateLevel.
+            }
             else if (resolvedLevelId <= 0)
             {
                 throw new InvalidOperationException("StageAssessment yêu cầu CertificateLevelId.");
@@ -1552,7 +1556,7 @@ namespace RikiPath.Application.Services
                     ImageUrl = q.ImageUrl,
                     Explanation = q.Explanation,
                     SortOrder = q.SortOrder,
-                    Options = q.Options.OrderBy(o => o.SortOrder).Select(o => new PracticeQuestionOption
+                    Options = (q.Options ?? []).OrderBy(o => o.SortOrder).Select(o => new PracticeQuestionOption
                     {
                         OptionText = o.OptionText,
                         ImageUrl = o.ImageUrl,

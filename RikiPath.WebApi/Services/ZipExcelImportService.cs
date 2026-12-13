@@ -113,7 +113,7 @@ public sealed class ZipExcelImportService(
         {
             foreach (var file in workbookFiles)
         {
-            try { workbooks.Add((file.Path, new XLWorkbook(new MemoryStream(file.Bytes, writable: false)))); }
+            try { workbooks.Add((file.Path, ExcelSheetReader.OpenWorkbook(new MemoryStream(file.Bytes, writable: false)))); }
             catch (Exception ex) when (ex is not OperationCanceledException)
             { throw new InvalidDataException($"Excel {file.Path} trong ZIP không đọc được.", ex); }
         }
@@ -153,18 +153,15 @@ public sealed class ZipExcelImportService(
             var sourceWorkbooks = new List<ZipExcelSourceWorkbook>();
             foreach (var source in workbooks)
             {
-                await using var sourceOutput = new MemoryStream();
-                source.Book.SaveAs(sourceOutput);
+                var safeBytes = ExcelSheetReader.SaveWorkbookSafely(source.Book);
                 sourceWorkbooks.Add(new ZipExcelSourceWorkbook(source.Name,
-                    Convert.ToBase64String(sourceOutput.ToArray())));
+                    Convert.ToBase64String(safeBytes)));
             }
             using var importWorkbook = ZipExcelWorkbookNormalizer.Combine(workbooks, handlers,
                 passingScorePercent, questionPoints);
-            await using var output = new MemoryStream();
-            importWorkbook.SaveAs(output);
-            if (output.Length > MaxWorkbookBytes * 2)
+            var resultBytes = ExcelSheetReader.SaveWorkbookSafely(importWorkbook);
+            if (resultBytes.Length > MaxWorkbookBytes * 2)
                 throw new InvalidDataException("Excel tổng hợp từ ZIP vượt quá 40 MB.");
-            var resultBytes = output.ToArray();
             var ticket = new TranscriptTicket(userId, DateTime.UtcNow.AddHours(2), Hash(resultBytes), stored);
             return new PreparedZipExcelImport(workbookFiles.Count == 1 ? workbookFiles[0].Name : "Noi-dung-ZIP.xlsx",
                 Convert.ToBase64String(resultBytes),
@@ -243,7 +240,7 @@ public sealed class ZipExcelImportService(
 
         using var stream = new MemoryStream(bytes, writable: false);
         XLWorkbook workbook;
-        try { workbook = new XLWorkbook(stream); }
+        try { workbook = ExcelSheetReader.OpenWorkbook(stream); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new InvalidDataException("Excel trong phiên ZIP không đọc được.", ex);
@@ -284,9 +281,7 @@ public sealed class ZipExcelImportService(
                 }
             }
         }
-        await using var output = new MemoryStream();
-        workbook.SaveAs(output);
-        return new ZipExcelTranscriptResult(true, Convert.ToBase64String(output.ToArray()), results);
+        return new ZipExcelTranscriptResult(true, Convert.ToBase64String(ExcelSheetReader.SaveWorkbookSafely(workbook)), results);
         }
     }
 

@@ -1177,7 +1177,9 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             var allowsNoLevel = item.EntityType == ImportEntityType.Lesson ||
                 item.EntityType is ImportEntityType.Kanji or ImportEntityType.Vocabulary or ImportEntityType.Grammar
                 && !string.IsNullOrWhiteSpace(info?.LessonTitle) ||
-                item.EntityType == ImportEntityType.PracticeExercise && !string.IsNullOrWhiteSpace(info?.LessonTitle);
+                item.EntityType == ImportEntityType.PracticeExercise
+                && (!string.IsNullOrWhiteSpace(info?.LessonTitle)
+                    || Domain.Enums.PracticeExerciseScopes.Normalize(info?.Scope) == Domain.Enums.PracticeExerciseScopes.SelfPractice);
             if (!allowsNoLevel && info?.CertificateLevelId is not > 0)
                 throw new ArgumentException("Payload bản nháp thiếu cấp độ JLPT.");
 
@@ -1220,9 +1222,12 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             ? await uow.CertificateLevels.Query().SingleOrDefaultAsync(x => x.Id == levelId && !x.IsDeleted
                 && x.CertificateType.IsActive && !x.CertificateType.IsDeleted, ct)
             : levelId is int id ? importLevels.GetValueOrDefault(id) : null;
+        var info = Read<ManualListInfo>(input);
         var linkedContent = type is ImportEntityType.Kanji or ImportEntityType.Vocabulary or ImportEntityType.Grammar
-            && !string.IsNullOrWhiteSpace(Read<ManualListInfo>(input).LessonTitle) ||
-            type == ImportEntityType.PracticeExercise && !string.IsNullOrWhiteSpace(Read<ManualListInfo>(input).LessonTitle);
+            && !string.IsNullOrWhiteSpace(info.LessonTitle) ||
+            type == ImportEntityType.PracticeExercise
+            && (!string.IsNullOrWhiteSpace(info.LessonTitle)
+                || Domain.Enums.PracticeExerciseScopes.Normalize(info.Scope) == Domain.Enums.PracticeExerciseScopes.SelfPractice);
         if (levelId is > 0 && level is null || type != ImportEntityType.Lesson && !linkedContent && level is null)
             throw new ArgumentException("Hãy chọn cấp độ hợp lệ.");
 
@@ -1279,7 +1284,9 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                 await ValidateExerciseAsync(exercise, ct);
                 var exTarget = !string.IsNullOrEmpty(exercise.LessonTitle)
                     ? exercise.LessonTitle
-                    : (!string.IsNullOrEmpty(exercise.TopicTitle) ? exercise.TopicTitle : level?.Code ?? string.Empty);
+                    : (!string.IsNullOrEmpty(exercise.TopicTitle)
+                        ? exercise.TopicTitle
+                        : level?.Code ?? exercise.LanguageSkillName ?? Domain.Enums.PracticeExerciseScopes.SelfPractice);
                 return (exercise, $"{exercise.Title} / {exTarget}");
             default:
                 throw new ArgumentException("Loại nội dung không được hỗ trợ.");
@@ -1355,7 +1362,9 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         if (!double.IsFinite(exercise.PassingScorePercent) || exercise.PassingScorePercent <= 0 || exercise.PassingScorePercent > 100)
             throw new ArgumentException("Điểm đạt phải từ 1 đến 100%.");
         if (exercise.ImageUrl is not null) exercise.ImageUrl = MediaUrl(exercise.ImageUrl, "URL ảnh bài tập") ?? string.Empty;
-        exercise.LanguageSkillName = await RequireSkillAsync(exercise.LanguageSkillId, ct);
+        var skillInfo = await RequireSkillInfoAsync(exercise.LanguageSkillId, ct);
+        exercise.LanguageSkillName = skillInfo.Name;
+        var allowOpenEnded = Handlers.PracticeExerciseImportHandler.IsOpenEndedProductiveSkill(skillInfo.Name, skillInfo.Code);
         if (exercise.LessonId.HasValue)
         {
             exercise.LessonTitle = await uow.Lessons.Query().Where(x => x.Id == exercise.LessonId
@@ -1404,9 +1413,17 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
             }
             question.ImageUrl = MediaUrl(question.ImageUrl, $"URL ảnh câu {question.SortOrder}");
             question.QuestionText = question.ImageUrl is null ? Required(question.QuestionText, $"Nội dung câu {question.SortOrder}") : question.QuestionText?.Trim() ?? string.Empty;
-            SetOptionOrder(question.Options, allowImage: true);
-            if (question.Options.Count < 2 || question.Options.Count(x => x.IsCorrect) != 1)
-                throw new ArgumentException($"Câu {question.SortOrder} cần ít nhất 2 đáp án và đúng 1 đáp án đúng.");
+            question.Options ??= [];
+            if (allowOpenEnded && question.Options.Count == 0)
+            {
+                // Writing / Speaking self-practice prompts do not require MCQ options.
+            }
+            else
+            {
+                SetOptionOrder(question.Options, allowImage: true);
+                if (question.Options.Count < 2 || question.Options.Count(x => x.IsCorrect) != 1)
+                    throw new ArgumentException($"Câu {question.SortOrder} cần ít nhất 2 đáp án và đúng 1 đáp án đúng.");
+            }
         }
     }
 
@@ -1426,8 +1443,17 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
     }
 
     private async Task<string> RequireSkillAsync(int id, CancellationToken ct) =>
-        await uow.LanguageSkills.Query().Where(x => !x.IsDeleted && x.Id == id).Select(x => x.Name)
-            .SingleOrDefaultAsync(ct) ?? throw new ArgumentException("Hãy chọn kỹ năng hợp lệ.");
+        (await RequireSkillInfoAsync(id, ct)).Name;
+
+    private async Task<(string Name, string? Code)> RequireSkillInfoAsync(int id, CancellationToken ct)
+    {
+        var row = await uow.LanguageSkills.Query()
+            .Where(x => !x.IsDeleted && x.Id == id)
+            .Select(x => new { x.Name, x.Code })
+            .SingleOrDefaultAsync(ct)
+            ?? throw new ArgumentException("Hãy chọn kỹ năng hợp lệ.");
+        return (row.Name, row.Code);
+    }
 
     private async Task<string?> DescribeTopicChangeAsync(int lessonId, string title, CancellationToken ct)
     {
@@ -1467,6 +1493,11 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
                 Domain.Enums.PracticeExerciseScopes.StageAssessment => uow.PracticeExercises.Query().Where(x =>
                     !x.IsDeleted && x.Scope == Domain.Enums.PracticeExerciseScopes.StageAssessment && x.Title == fields.Title
                     && x.CertificateLevelId == fields.CertificateLevelId).Select(x => x.Id),
+                Domain.Enums.PracticeExerciseScopes.SelfPractice => uow.PracticeExercises.Query().Where(x =>
+                    !x.IsDeleted && x.Scope == Domain.Enums.PracticeExerciseScopes.SelfPractice && x.Title == fields.Title
+                    && (fields.CertificateLevelId.GetValueOrDefault() <= 0
+                        ? x.CertificateLevelId == null
+                        : x.CertificateLevelId == fields.CertificateLevelId)).Select(x => x.Id),
                 _ => uow.PracticeExercises.Query().Where(x =>
                     !x.IsDeleted && x.Scope == Domain.Enums.PracticeExerciseScopes.LessonQuickCheck && x.Title == fields.Title
                     && x.Lesson != null && !x.Lesson.IsDeleted && x.Lesson.Title == fields.LessonTitle
@@ -1531,7 +1562,7 @@ public sealed class ManualContentService(IUnitOfWork uow, IClaimService claims, 
         bool IsPlacementAssessment = false);
 
     internal sealed record ManualListInfo(int? CertificateLevelId, string? TopicTitle, string? Title,
-        string? LessonTitle = null);
+        string? LessonTitle = null, string? Scope = null);
 }
 
 public sealed record AdminPreparedBatchForPublish(IReadOnlyList<int> PendingRequestIds, int TotalCount, int AlreadyApprovedCount);

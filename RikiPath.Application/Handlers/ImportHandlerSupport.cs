@@ -136,7 +136,7 @@ namespace RikiPath.Application.Handlers
         {
             var v = Clean(raw);
             if (v is null) return null;
-            if (AllowedMediaUrlPolicy.IsSafeLocalMediaPath(v))
+            if (AllowedMediaUrlPolicy.IsSafeLocalMediaPath(v) || AllowedMediaUrlPolicy.IsSafeContentAudioPath(v))
                 return v;
             if (!IsHttpUrl(v))
             {

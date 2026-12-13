@@ -42,9 +42,12 @@ namespace RikiPath.Application.Handlers
                 e => ExistingKey(e.Scope, e.LessonId, e.TopicId, e.CertificateLevelId ?? 0, e.Title));
 
             var (levelsByCode, _) = await ImportHandlerSupport.LoadLevelsAsync(unitOfWork, cancellationToken);
+            await EnsureProductiveSkillsIfReferencedAsync(rows, cancellationToken);
             var skills = await unitOfWork.LanguageSkills.Query().Where(s => !s.IsDeleted).ToListAsync(cancellationToken);
             var (skillsByName, ambiguousSkillNames) = ImportHandlerSupport.IndexByKey(
                 skills, s => s.Name, StringComparer.OrdinalIgnoreCase);
+            var (skillsByCode, ambiguousSkillCodes) = ImportHandlerSupport.IndexByKey(
+                skills.Where(s => !string.IsNullOrWhiteSpace(s.Code)), s => s.Code!, StringComparer.OrdinalIgnoreCase);
 
             var lessonsByTitle = await LoadLessonCandidatesAsync(workbookLessons, cancellationToken);
             var topicsByTitle = await LoadTopicCandidatesAsync(workbookLessons, cancellationToken);
@@ -56,6 +59,8 @@ namespace RikiPath.Application.Handlers
                 levelsByCode,
                 skillsByName,
                 ambiguousSkillNames,
+                skillsByCode,
+                ambiguousSkillCodes,
                 lessonsByTitle,
                 topicsByTitle,
                 openRowKeys);
@@ -73,13 +78,15 @@ namespace RikiPath.Application.Handlers
                 var topicTitle = ImportHandlerSupport.Clean(row.Get("Topic Title") ?? row.Get("Chapter Title"));
                 var levelCode = ImportHandlerSupport.Clean(row.Get("Certificate Level Code"));
                 var scope = ImportHandlerSupport.Clean(row.Get("Exercise Scope"));
+                var rowSkill = ImportHandlerSupport.Clean(row.Get("Language Skill Code") ?? row.Get("Language Skill Name"));
 
                 if (lessonTitle is not null || topicTitle is not null || levelCode is not null || scope is not null)
                     lastTargetByTitle[title] = (lessonTitle, topicTitle, levelCode, scope);
                 else if (lastTargetByTitle.TryGetValue(title, out var prev))
                     (lessonTitle, topicTitle, levelCode, scope) = prev;
 
-                var groupKey = $"{title}\u001f{PracticeExerciseScopes.Normalize(scope)}\u001f{lessonTitle}\u001f{topicTitle}\u001f{levelCode}";
+                var normalizedScope = ResolveEffectiveScope(scope, lessonTitle, topicTitle, rowSkill, null);
+                var groupKey = $"{title}\u001f{normalizedScope}\u001f{lessonTitle}\u001f{topicTitle}\u001f{levelCode}";
                 if (!byCompositeKey.TryGetValue(groupKey, out var list))
                 {
                     byCompositeKey[groupKey] = list = [];
@@ -104,8 +111,25 @@ namespace RikiPath.Application.Handlers
             {
                 PracticeExerciseScopes.GroupQuiz => $"G|{topicId ?? 0}|{title}",
                 PracticeExerciseScopes.StageAssessment => $"S|{levelId}|{title}",
+                PracticeExerciseScopes.SelfPractice => $"P|{levelId}|{title}",
                 _ => $"L|{lessonId ?? 0}|{title}",
             };
+
+        private static string ResolveEffectiveScope(
+            string? scopeRaw,
+            string? lessonTitle,
+            string? topicTitle,
+            string? skillName,
+            string? skillCode)
+        {
+            if (!string.IsNullOrWhiteSpace(scopeRaw))
+                return PracticeExerciseScopes.Normalize(scopeRaw);
+
+            if (lessonTitle is null && topicTitle is null && IsOpenEndedProductiveSkill(skillName, skillCode))
+                return PracticeExerciseScopes.SelfPractice;
+
+            return PracticeExerciseScopes.LessonQuickCheck;
+        }
 
         private sealed record LessonRef(int? Id, string Title, int CertificateLevelId, string CertificateLevelCode);
         private sealed record TopicRef(int? Id, string Title, int CertificateLevelId, string CertificateLevelCode);
@@ -116,9 +140,94 @@ namespace RikiPath.Application.Handlers
             Dictionary<string, int> LevelsByCode,
             Dictionary<string, Domain.Entities.LanguageSkill> SkillsByName,
             HashSet<string> AmbiguousSkillNames,
+            Dictionary<string, Domain.Entities.LanguageSkill> SkillsByCode,
+            HashSet<string> AmbiguousSkillCodes,
             Dictionary<string, List<LessonRef>> LessonsByTitle,
             Dictionary<string, List<TopicRef>> TopicsByTitle,
             HashSet<string> OpenRowKeys);
+
+        internal static bool IsOpenEndedProductiveSkill(string? skillName, string? skillCode)
+        {
+            static bool Match(string? raw)
+            {
+                var v = raw?.Trim().ToLowerInvariant();
+                return v is "writing" or "speaking" or "viết" or "viet" or "nói" or "noi"
+                    or "luyện viết" or "luyen viet" or "luyện nói" or "luyen noi";
+            }
+
+            return Match(skillCode) || Match(skillName);
+        }
+
+        private async Task EnsureProductiveSkillsIfReferencedAsync(
+            IReadOnlyList<ExcelRow> rows,
+            CancellationToken cancellationToken)
+        {
+            var referenced = rows
+                .Select(r => ImportHandlerSupport.Clean(r.Get("Language Skill Code") ?? r.Get("Language Skill Name")))
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var defaults = new (string Name, string Code, string Description)[]
+            {
+                ("Writing", "WRITING", "Japanese writing practice skill."),
+                ("Speaking", "SPEAKING", "Japanese speaking practice skill."),
+            };
+
+            var needed = defaults
+                .Where(d => referenced.Any(r =>
+                    string.Equals(r, d.Name, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(r, d.Code, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+
+            if (needed.Count == 0) return;
+
+            var existingAll = await unitOfWork.LanguageSkills.Query().ToListAsync(cancellationToken);
+            var changed = false;
+            var now = DateTime.UtcNow;
+
+            foreach (var item in needed)
+            {
+                var existing = existingAll.FirstOrDefault(s =>
+                    string.Equals(s.Name, item.Name, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrWhiteSpace(s.Code) && string.Equals(s.Code, item.Code, StringComparison.OrdinalIgnoreCase)));
+
+                if (existing is null)
+                {
+                    await unitOfWork.LanguageSkills.AddAsync(new Domain.Entities.LanguageSkill
+                    {
+                        Name = item.Name,
+                        Code = item.Code,
+                        Description = item.Description,
+                        CreatedDate = now,
+                        IsDeleted = false,
+                    }, cancellationToken);
+                    changed = true;
+                }
+                else if (existing.IsDeleted)
+                {
+                    existing.IsDeleted = false;
+                    existing.Code ??= item.Code;
+                    existing.ModifiedDate = now;
+                    unitOfWork.LanguageSkills.Update(existing);
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                try
+                {
+                    await unitOfWork.SaveChangesAsync(cancellationToken);
+                }
+                catch (DbUpdateException)
+                {
+                    // Another concurrent request created the skill row first; subsequent query will read it.
+                    unitOfWork.ClearTrackedEntities();
+                }
+            }
+        }
 
         private async Task<Dictionary<string, List<LessonRef>>> LoadLessonCandidatesAsync(
             IReadOnlyList<LessonImportPayloadResponse> workbookLessons,
@@ -206,7 +315,6 @@ namespace RikiPath.Application.Handlers
 
             var description = ImportHandlerSupport.Consistent(group, "Exercise Description", errors);
             var scopeRaw = ImportHandlerSupport.Consistent(group, "Exercise Scope", errors);
-            var scope = PracticeExerciseScopes.Normalize(scopeRaw);
             var lessonTitle = ImportHandlerSupport.Consistent(group, "Lesson Title", errors);
             var topicTitle = ImportHandlerSupport.Consistent(group, "Topic Title",
                 r => r.Get("Topic Title") ?? r.Get("Chapter Title"), errors);
@@ -215,6 +323,17 @@ namespace RikiPath.Application.Handlers
                 r => r.Get("Language Skill Code") ?? r.Get("Language Skill Name"), errors);
             var sortRaw = ImportHandlerSupport.Consistent(group, "Exercise Sort Order", errors);
             var passRaw = ImportHandlerSupport.Consistent(group, "Passing Score Percent", errors);
+
+            Domain.Entities.LanguageSkill? skill = null;
+            if (skillName is null)
+                errors.Add($"{P(first)}Thiếu cột Language Skill Code.");
+            else if (ctx.AmbiguousSkillNames.Contains(skillName) || ctx.AmbiguousSkillCodes.Contains(skillName))
+                errors.Add($"{P(first)}Language Skill '{skillName}' bị trùng tên hoặc mã trong hệ thống.");
+            else if (!ctx.SkillsByCode.TryGetValue(skillName, out skill) && !ctx.SkillsByName.TryGetValue(skillName, out skill))
+                errors.Add($"{P(first)}Language Skill '{skillName}' không tồn tại trong hệ thống.");
+
+            var allowOpenEndedQuestions = skill is not null && IsOpenEndedProductiveSkill(skill.Name, skill.Code);
+            var scope = ResolveEffectiveScope(scopeRaw, lessonTitle, topicTitle, skill?.Name ?? skillName, skill?.Code);
 
             LessonRef? lesson = null;
             TopicRef? topic = null;
@@ -275,19 +394,16 @@ namespace RikiPath.Application.Handlers
                     }
                 }
             }
+            else if (scope == PracticeExerciseScopes.SelfPractice)
+            {
+                if (levelCode is not null && !ctx.LevelsByCode.TryGetValue(levelCode, out resolvedLevelId))
+                    errors.Add($"{P(first)}Certificate Level Code '{levelCode}' không hợp lệ.");
+            }
             else // StageAssessment
             {
                 if (levelCode is null || !ctx.LevelsByCode.TryGetValue(levelCode, out resolvedLevelId))
                     errors.Add($"{P(first)}StageAssessment cần cột 'Certificate Level Code' hợp lệ (N5–N2).");
             }
-
-            Domain.Entities.LanguageSkill? skill = null;
-            if (skillName is null)
-                errors.Add($"{P(first)}Thiếu cột Language Skill Code.");
-            else if (ctx.AmbiguousSkillNames.Contains(skillName))
-                errors.Add($"{P(first)}Language Skill '{skillName}' bị trùng tên trong hệ thống.");
-            else if (!ctx.SkillsByName.TryGetValue(skillName, out skill))
-                errors.Add($"{P(first)}Language Skill '{skillName}' không tồn tại trong hệ thống.");
 
             int? exerciseSort = null;
             if (sortRaw is not null)
@@ -307,7 +423,8 @@ namespace RikiPath.Application.Handlers
                     errors.Add($"{P(first)}Passing Score Percent phải từ 1 đến 100.");
             }
 
-            var targetLabel = lessonTitle ?? topicTitle ?? resolvedLevelCode ?? string.Empty;
+            var targetLabel = lessonTitle ?? topicTitle ?? resolvedLevelCode
+                ?? (scope == PracticeExerciseScopes.SelfPractice ? skill?.Name ?? skillName ?? PracticeExerciseScopes.SelfPractice : string.Empty);
             var rowKey = title is not null && !string.IsNullOrEmpty(targetLabel) ? $"{title} / {targetLabel}" : title ?? $"(dòng {first.RowNumber})";
             if (title is not null && !string.IsNullOrEmpty(targetLabel) && ctx.OpenRowKeys.Contains(rowKey))
                 errors.Add($"{P(first)}Bài luyện tập '{title}' ({targetLabel}) đang có bản nháp chờ Quản trị viên duyệt.");
@@ -352,7 +469,14 @@ namespace RikiPath.Application.Handlers
                 var imageUrl = ImportHandlerSupport.CheckUrl(row.Get("ImageUrl"), "ImageUrl", rp, errors);
                 if (text is null && imageUrl is null) errors.Add($"{rp}Thiếu Question Text hoặc ImageUrl.");
 
-                var options = ImportHandlerSupport.ParseOptions(row, OptionHeaders, "Correct Option Number", rp, errors, includeImages: true);
+                var hasAnyOptionInput = OptionHeaders.Any(h =>
+                        ImportHandlerSupport.Clean(row.Get(h)) is not null
+                        || ImportHandlerSupport.Clean(row.Get(h + "ImageUrl")) is not null)
+                    || ImportHandlerSupport.Clean(row.Get("Correct Option Number")) is not null;
+
+                var options = allowOpenEndedQuestions && !hasAnyOptionInput
+                    ? []
+                    : ImportHandlerSupport.ParseOptions(row, OptionHeaders, "Correct Option Number", rp, errors, includeImages: true);
 
                 var pointsRaw = ImportHandlerSupport.Clean(row.Get("Question Points") ?? row.Get("Points"));
                 var points = 1d;

@@ -1,6 +1,8 @@
 ﻿using ClosedXML.Excel;
 
 using System.Globalization;
+using System.IO.Compression;
+using System.Xml.Linq;
 using RikiPath.Application.Requests.Content;
 using RikiPath.Application.Responses.Content;
 
@@ -27,12 +29,119 @@ namespace RikiPath.Application.Helpers
     /// </summary>
     public static class ExcelSheetReader
     {
+        public static XLWorkbook OpenWorkbook(Stream stream)
+        {
+            MemoryStream buffer;
+            if (stream is MemoryStream existing && existing.CanSeek)
+            {
+                existing.Position = 0;
+                buffer = existing;
+            }
+            else
+            {
+                buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                buffer.Position = 0;
+            }
+
+            try
+            {
+                return new XLWorkbook(buffer);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                buffer.Position = 0;
+                var sanitized = SanitizeStylesIfNeeded(buffer.ToArray());
+                return new XLWorkbook(new MemoryStream(sanitized, writable: false));
+            }
+        }
+
+        public static byte[] SaveWorkbookSafely(XLWorkbook workbook)
+        {
+            using var output = new MemoryStream();
+            workbook.SaveAs(output);
+            return SanitizeStylesIfNeeded(output.ToArray());
+        }
+
+        /// <summary>
+        /// ClosedXML can emit out-of-range &lt;cellStyle xfId="..."/&gt; entries when re-saving third-party
+        /// .xlsx files (e.g. ChatGPT/OpenXML minimal styles.xml), which later crashes XLWorkbook.LoadStyle
+        /// with ArgumentOutOfRangeException. Strip any invalid style references in xl/styles.xml.
+        /// </summary>
+        private static byte[] SanitizeStylesIfNeeded(byte[] xlsxBytes)
+        {
+            try
+            {
+                using var input = new MemoryStream(xlsxBytes, writable: false);
+                using var readArchive = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: true);
+                var stylesEntry = readArchive.GetEntry("xl/styles.xml");
+                if (stylesEntry is null) return xlsxBytes;
+
+                XDocument doc;
+                using (var entryStream = stylesEntry.Open())
+                    doc = XDocument.Load(entryStream);
+
+                var root = doc.Root;
+                if (root is null) return xlsxBytes;
+                var ns = root.Name.Namespace;
+                var modified = false;
+
+                var cellStyleXfsCount = root.Element(ns + "cellStyleXfs")?.Elements(ns + "xf").Count() ?? 0;
+                var cellStyles = root.Element(ns + "cellStyles");
+                if (cellStyles is not null)
+                {
+                    var invalid = cellStyles.Elements(ns + "cellStyle")
+                        .Where(el => !int.TryParse(el.Attribute("xfId")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var xfId)
+                            || xfId < 0 || xfId >= cellStyleXfsCount)
+                        .ToList();
+                    if (invalid.Count > 0)
+                    {
+                        foreach (var el in invalid) el.Remove();
+                        var remaining = cellStyles.Elements(ns + "cellStyle").Count();
+                        if (remaining == 0)
+                            cellStyles.Remove();
+                        else
+                            cellStyles.SetAttributeValue("count", remaining);
+                        modified = true;
+                    }
+                }
+
+                if (!modified) return xlsxBytes;
+
+                using var output = new MemoryStream(xlsxBytes.Length);
+                using (var writeArchive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    foreach (var entry in readArchive.Entries)
+                    {
+                        var dest = writeArchive.CreateEntry(entry.FullName, CompressionLevel.Optimal);
+                        if (string.Equals(entry.FullName, "xl/styles.xml", StringComparison.Ordinal))
+                        {
+                            using var destStream = dest.Open();
+                            doc.Save(destStream);
+                        }
+                        else
+                        {
+                            using var srcStream = entry.Open();
+                            using var destStream = dest.Open();
+                            srcStream.CopyTo(destStream);
+                        }
+                    }
+                }
+
+                return output.ToArray();
+            }
+            catch
+            {
+                return xlsxBytes;
+            }
+        }
+
         public static WorkbookPreviewResponse ReadWorkbookPreview(Stream stream, string fileName, CancellationToken ct)
         {
             const int maxCells = 100_000;
             const int maxCharacters = 4_000_000;
             var culture = CultureInfo.GetCultureInfo("vi-VN");
-            using var workbook = new XLWorkbook(stream);
+            using var workbook = OpenWorkbook(stream);
             var sheets = new List<WorkbookPreviewSheet>();
             var cellCount = 0;
             var characterCount = 0;
@@ -78,7 +187,7 @@ namespace RikiPath.Application.Helpers
         public static byte[] ApplyWorkbookEdits(Stream stream, IReadOnlyList<WorkbookCellEdit> edits, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            using var workbook = new XLWorkbook(stream);
+            using var workbook = OpenWorkbook(stream);
             var visibleSheets = workbook.Worksheets.Where(sheet => sheet.Visibility == XLWorksheetVisibility.Visible)
                 .ToDictionary(sheet => sheet.Name, StringComparer.Ordinal);
             var addresses = new HashSet<(string Sheet, int Row, int Column)>();
@@ -115,9 +224,7 @@ namespace RikiPath.Application.Helpers
                     cell.Value = edit.Value;
             }
 
-            using var edited = new MemoryStream();
-            workbook.SaveAs(edited);
-            return edited.ToArray();
+            return SaveWorkbookSafely(workbook);
         }
 
         /// <summary>Chuẩn hoá tên để so khớp: bỏ hết khoảng trắng, hạ thường. "Certificate Level Code" == "certificatelevelcode".</summary>

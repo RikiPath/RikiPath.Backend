@@ -70,7 +70,7 @@ namespace RikiPath.Application.Services
                     return ApiResponse<ImportPreviewResponse>.Fail("File rỗng hoặc không đọc được.");
 
                 var allHandlers = handlers.ToList();
-                using var sourceWorkbook = new XLWorkbook(fileStream);
+                using var sourceWorkbook = ExcelSheetReader.OpenWorkbook(fileStream);
                 using var normalizedWorkbook = ZipExcelWorkbookNormalizer.NeedsNormalization(sourceWorkbook)
                     ? ZipExcelWorkbookNormalizer.Combine([(fileName, sourceWorkbook)], allHandlers,
                         passingScorePercent: null, questionPoints: null, requireContent: false)
@@ -319,7 +319,9 @@ namespace RikiPath.Application.Services
                 var allowsNoLevel = row.EntityType == ImportEntityType.Lesson ||
                     row.EntityType is ImportEntityType.Kanji or ImportEntityType.Vocabulary or ImportEntityType.Grammar
                     && !string.IsNullOrWhiteSpace(info?.LessonTitle) ||
-                    row.EntityType == ImportEntityType.PracticeExercise && !string.IsNullOrWhiteSpace(info?.LessonTitle);
+                    row.EntityType == ImportEntityType.PracticeExercise
+                    && (!string.IsNullOrWhiteSpace(info?.LessonTitle)
+                        || PracticeExerciseScopes.Normalize(info?.Scope) == PracticeExerciseScopes.SelfPractice);
                 if (levelId > 0 ? !levelCodes.ContainsKey(levelId) : !allowsNoLevel)
                     return ApiResponse<ImportConfirmResponse>.Fail($"Dòng {row.SourceRowNumber}: hãy chọn cấp độ hợp lệ.");
                 if (!seen.Add((row.EntityType, row.RowKey, row.EntityType == ImportEntityType.PracticeExercise ? levelId : null))) continue;
