@@ -39,6 +39,8 @@ namespace RikiPath.Infrastructure
         public ICertificateLevelRepository CertificateLevels { get; }
         public ICertificateSectionRepository CertificateSections { get; }
         public ILanguageSkillRepository LanguageSkills { get; }
+        public IGenericRepository<PlacementAssessmentConfig> PlacementAssessmentConfigs { get; }
+        public IGenericRepository<PlacementAssessmentSkillConfig> PlacementAssessmentSkillConfigs { get; }
 
         // 3. Lessons & Learning Progress
         public ILessonRepository Lessons { get; }
@@ -150,6 +152,8 @@ namespace RikiPath.Infrastructure
             CertificateLevels = new CertificateLevelRepository(_context);
             CertificateSections = new CertificateSectionRepository(_context);
             LanguageSkills = new LanguageSkillRepository(_context);
+            PlacementAssessmentConfigs = new GenericRepository<PlacementAssessmentConfig>(_context);
+            PlacementAssessmentSkillConfigs = new GenericRepository<PlacementAssessmentSkillConfig>(_context);
 
             Lessons = new LessonRepository(_context);
             Topics = new TopicRepository(_context);

@@ -42,6 +42,16 @@ namespace RikiPath.Application.IServices
         Task<ApiResponse<BulkReviewResponse>> ReviewBatchAsync(
             BulkReviewRequest request, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// Admin tự động duyệt và mapping toàn bộ lô nội dung nhập liệu ngay khi tải lên.
+        /// </summary>
+        Task<ApiResponse<AdminPublishImportBatchResponse>> PublishBatchForAdminAsync(
+            Guid batchId,
+            IReadOnlyList<int> pendingRequestIds,
+            int totalCount,
+            int alreadyApprovedCount,
+            CancellationToken cancellationToken = default);
+
         Task<ApiResponse<List<ContentApprovalListItemResponse>>> GetMyApprovalsAsync(
             CancellationToken cancellationToken = default);
     }

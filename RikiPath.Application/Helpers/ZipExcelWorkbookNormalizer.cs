@@ -128,12 +128,12 @@ public static class ZipExcelWorkbookNormalizer
                     }
                     if (name == "practiceexercise")
                     {
+                        Alias(fields, "points", "questionpoints");
                         if ((!fields.TryGetValue("passingscorepercent", out var pass) || string.IsNullOrWhiteSpace(pass))
                             && passingScorePercent.HasValue)
                             fields["passingscorepercent"] = passingScorePercent.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                        if ((!fields.TryGetValue("questionpoints", out var points) || string.IsNullOrWhiteSpace(points))
-                            && questionPoints.HasValue)
-                            fields["questionpoints"] = questionPoints.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        if (!fields.TryGetValue("questionpoints", out var points) || string.IsNullOrWhiteSpace(points))
+                            fields["questionpoints"] = (questionPoints ?? 1d).ToString(System.Globalization.CultureInfo.InvariantCulture);
                     }
                     Add(target, fields);
                 }
@@ -204,9 +204,8 @@ public static class ZipExcelWorkbookNormalizer
             if ((!fields.TryGetValue("passingscorepercent", out var pass) || string.IsNullOrWhiteSpace(pass))
                 && passingScorePercent.HasValue)
                 fields["passingscorepercent"] = passingScorePercent.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if ((!fields.TryGetValue("questionpoints", out var points) || string.IsNullOrWhiteSpace(points))
-                && questionPoints.HasValue)
-                fields["questionpoints"] = questionPoints.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!fields.TryGetValue("questionpoints", out var points) || string.IsNullOrWhiteSpace(points))
+                fields["questionpoints"] = (questionPoints ?? 1d).ToString(System.Globalization.CultureInfo.InvariantCulture);
             for (var i = 1; i <= 4; i++)
                 Alias(fields, $"option{i}text", $"option{i}");
             var passageTitle = Get(question, "passagetitle");

@@ -33,8 +33,8 @@ public class PracticeQuizService(
             }).ToList();
 
     public Task<ApiResponse<IReadOnlyList<PracticeExerciseSummaryResponse>>> GetLessonExercisesAsync(
-        int lessonId, CancellationToken cancellationToken)
-        => LoadLessonExercisesAsync(lessonId, cancellationToken);
+        int lessonId, CancellationToken cancellationToken, int? languageSkillId = null)
+        => LoadLessonExercisesAsync(lessonId, cancellationToken, languageSkillId: languageSkillId);
 
     public Task<ApiResponse<IReadOnlyList<PracticeExerciseSummaryResponse>>> GetAssessmentRoadmapExercisesAsync(
         int lessonId, CancellationToken cancellationToken)
@@ -178,10 +178,13 @@ public class PracticeQuizService(
             cancellationToken);
 
     private async Task<ApiResponse<IReadOnlyList<PracticeExerciseSummaryResponse>>> LoadLessonExercisesAsync(
-        int lessonId, CancellationToken cancellationToken, bool fromAssessmentRoadmap = false)
+        int lessonId, CancellationToken cancellationToken, bool fromAssessmentRoadmap = false,
+        int? languageSkillId = null)
     {
         if (lessonId <= 0)
             return ApiResponse<IReadOnlyList<PracticeExerciseSummaryResponse>>.Fail("LessonId không hợp lệ.");
+        if (languageSkillId is <= 0)
+            return ApiResponse<IReadOnlyList<PracticeExerciseSummaryResponse>>.Fail("LanguageSkillId không hợp lệ.");
 
         try
         {
@@ -202,7 +205,10 @@ public class PracticeQuizService(
                 ? LessonPracticeProgress.ReadyExercises(unitOfWork)
                 : unitOfWork.PracticeExercises.Query();
             var exercises = await source
-                .Where(exercise => !exercise.IsDeleted && exercise.LessonId == lessonId && exercise.Scope == PracticeExerciseScopes.LessonQuickCheck)
+                .Where(exercise => !exercise.IsDeleted
+                    && exercise.LessonId == lessonId
+                    && exercise.Scope == PracticeExerciseScopes.LessonQuickCheck
+                    && (!languageSkillId.HasValue || exercise.LanguageSkillId == languageSkillId.Value))
                 .OrderBy(exercise => exercise.SortOrder)
                 .ThenBy(exercise => exercise.Id)
                 .Select(exercise => new PracticeExerciseSummaryResponse
@@ -293,11 +299,14 @@ public class PracticeQuizService(
             {
                 if (lesson.CertificateLevelId is not int catalogLevelId)
                     return ApiResponse<PracticeExerciseAttemptResponse>.Fail("Bài học này không thuộc danh mục JLPT.", HttpStatusCode.Conflict);
-                if (skill is not null && (skill is not ("Reading" or "Listening") || lesson.LanguageSkill?.Name != skill))
+                if (!string.IsNullOrWhiteSpace(skill)
+                    && !string.Equals(lesson.LanguageSkill?.Name, skill.Trim(), StringComparison.OrdinalIgnoreCase))
                     return ApiResponse<PracticeExerciseAttemptResponse>.Fail("Kỹ năng ôn luyện không hợp lệ.");
                 var catalog = await unitOfWork.Lessons.GetLearnerVisibleByLevelAsync(
                     catalogLevelId, userId, cancellationToken);
-                var preceding = catalog.Where(item => skill is null || item.LanguageSkill.Name == skill)
+                var normalizedSkill = string.IsNullOrWhiteSpace(skill) ? null : skill.Trim();
+                var preceding = catalog.Where(item => normalizedSkill is null ||
+                        string.Equals(item.LanguageSkill.Name, normalizedSkill, StringComparison.OrdinalIgnoreCase))
                     .TakeWhile(item => item.Id != lesson.Id).Select(item => item.Id).ToArray();
                 if (!await LessonPracticeProgress.AllClearedAsync(unitOfWork, userId, preceding, cancellationToken))
                     return ApiResponse<PracticeExerciseAttemptResponse>.Fail(

@@ -116,6 +116,147 @@ namespace RikiPath.Application.Services
             }
         }
 
+        public async Task<ApiResponse<List<PracticeExerciseSummaryResponse>>> GetByLanguageSkillAsync(
+            int languageSkillId,
+            int certificateLevelId,
+            int userId,
+            CancellationToken cancellationToken)
+        {
+            if (languageSkillId <= 0 || certificateLevelId <= 0)
+                return ApiResponse<List<PracticeExerciseSummaryResponse>>.Fail(
+                    "LanguageSkillId và CertificateLevelId phải là số nguyên dương.");
+
+            try
+            {
+                var level = await unitOfWork.CertificateLevels.FirstOrDefaultAsync(
+                    item => item.Id == certificateLevelId
+                        && !item.IsDeleted
+                        && !item.CertificateType.IsDeleted
+                        && item.CertificateType.IsActive
+                        && item.CertificateType.Name == "JLPT",
+                    cancellationToken);
+                if (level is null)
+                    return ApiResponse<List<PracticeExerciseSummaryResponse>>.NotFound(
+                        $"Không tìm thấy cấp độ JLPT Id = {certificateLevelId}.");
+
+                var skills = await unitOfWork.LanguageSkills.FindAsync(
+                    skill => skill.Id == languageSkillId && !skill.IsDeleted,
+                    cancellationToken);
+                var skillName = skills.FirstOrDefault()?.Name;
+                if (string.IsNullOrWhiteSpace(skillName))
+                    return ApiResponse<List<PracticeExerciseSummaryResponse>>.NotFound(
+                        $"Không tìm thấy kỹ năng Id = {languageSkillId}.");
+
+                var lessons = await unitOfWork.Lessons.GetLearnerVisibleByLevelAsync(
+                    certificateLevelId,
+                    userId,
+                    cancellationToken);
+                if (lessons.Count == 0)
+                    return ApiResponse<List<PracticeExerciseSummaryResponse>>.Success(new());
+
+                var lessonIds = lessons.Select(lesson => lesson.Id).ToList();
+                var exercises = await unitOfWork.PracticeExercises.FindAsync(
+                    exercise => !exercise.IsDeleted
+                                && exercise.LanguageSkillId == languageSkillId
+                                && exercise.LessonId.HasValue
+                                && lessonIds.Contains(exercise.LessonId.Value),
+                    cancellationToken);
+                if (exercises.Count == 0)
+                    return ApiResponse<List<PracticeExerciseSummaryResponse>>.Success(new());
+
+                var lessonById = lessons.ToDictionary(lesson => lesson.Id);
+                var exerciseIds = exercises.Select(exercise => exercise.Id).ToList();
+                var questionIds = (await unitOfWork.PracticeQuestions.FindAsync(
+                    question => exerciseIds.Contains(question.PracticeExerciseId) && !question.IsDeleted,
+                    cancellationToken)).ToList();
+                var questionCounts = questionIds
+                    .GroupBy(question => question.PracticeExerciseId)
+                    .ToDictionary(group => group.Key, group => group.Count());
+                var attempts = await unitOfWork.PracticeExerciseAttempts.FindAsync(
+                    attempt => attempt.UserId == userId
+                               && attempt.HomeworkAssignmentId == null
+                               && !attempt.IsDeleted
+                               && exerciseIds.Contains(attempt.PracticeExerciseId),
+                    cancellationToken);
+                var attemptsByExercise = attempts
+                    .GroupBy(attempt => attempt.PracticeExerciseId)
+                    .ToDictionary(group => group.Key, group => group.ToList());
+                var attemptedLessonIds = await LessonPracticeProgress.AttemptedAsync(
+                    unitOfWork,
+                    userId,
+                    lessonIds,
+                    cancellationToken);
+
+                var response = exercises
+                    .Where(exercise => questionCounts.ContainsKey(exercise.Id))
+                    .OrderBy(exercise => lessonById.GetValueOrDefault(exercise.LessonId ?? 0)?.SortOrder ?? int.MaxValue)
+                    .ThenBy(exercise => exercise.SortOrder)
+                    .Select(exercise =>
+                    {
+                        attemptsByExercise.TryGetValue(exercise.Id, out var exerciseAttempts);
+                        var latest = exerciseAttempts?
+                            .OrderByDescending(attempt => attempt.StartedAt)
+                            .FirstOrDefault();
+                        var best = exerciseAttempts?
+                            .Where(attempt => attempt.IsCompleted && attempt.ScorePercent.HasValue)
+                            .Max(attempt => attempt.ScorePercent);
+                        var lessonId = exercise.LessonId ?? 0;
+                        var lesson = lessonById.GetValueOrDefault(lessonId);
+                        var lessonStudied = lesson?.LessonProgresses?.Any(progress => progress.IsCompleted) == true
+                            || attemptedLessonIds.Contains(lessonId);
+
+                        return new PracticeExerciseSummaryResponse
+                        {
+                            Id = exercise.Id,
+                            MinimumPassingScorePercent = exercise.PassingScorePercent,
+                            Passed = exerciseAttempts?.Any(attempt => attempt.IsCompleted
+                                && attempt.ScorePercent.HasValue
+                                && attempt.ScorePercent.Value >= exercise.PassingScorePercent) == true,
+                            LessonId = lessonId,
+                            LessonTitle = lesson?.Title ?? string.Empty,
+                            LessonStudied = lessonStudied,
+                            CertificateLevelId = lesson?.CertificateLevelId,
+                            Scope = exercise.Scope,
+                            Title = exercise.Title,
+                            ImageUrl = exercise.ImageUrl,
+                            Description = exercise.Description,
+                            LanguageSkillId = exercise.LanguageSkillId,
+                            LanguageSkillName = skillName,
+                            SortOrder = exercise.SortOrder,
+                            QuestionCount = questionCounts.GetValueOrDefault(exercise.Id),
+                            BestScorePercent = best,
+                            LatestAttempt = latest is null
+                                ? null
+                                : new PracticeLatestAttemptResponse
+                                {
+                                    AttemptId = latest.Id,
+                                    IsCompleted = latest.IsCompleted,
+                                    ScorePercent = latest.ScorePercent,
+                                    StartedAt = latest.StartedAt,
+                                    SubmittedAt = latest.SubmittedAt,
+                                },
+                        };
+                    })
+                    .ToList();
+
+                return ApiResponse<List<PracticeExerciseSummaryResponse>>.Success(response);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception,
+                    "Không thể tải Practice Exercise cho LanguageSkill {LanguageSkillId} và CertificateLevel {CertificateLevelId}.",
+                    languageSkillId,
+                    certificateLevelId);
+                return ApiResponse<List<PracticeExerciseSummaryResponse>>.Fail(
+                    "Không thể tải bài luyện tập theo kỹ năng.",
+                    HttpStatusCode.InternalServerError);
+            }
+        }
+
         public async Task<ApiResponse<StartPracticeAttemptResponse>> StartAttemptAsync(
             int practiceExerciseId,
             int userId,

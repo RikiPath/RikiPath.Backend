@@ -21,7 +21,10 @@ namespace RikiPath.Api.Controllers
         ILogger<ContentImportController>? logger = null,
         IAwsAudioFileStorageService? awsAudio = null,
         ZipExcelImportService? zipExcel = null,
-        ZipExcelReviewService? zipReview = null) : ControllerBase
+        ZipExcelReviewService? zipReview = null,
+        ManualContentService? manualContent = null,
+        IContentApprovalService? approvalService = null,
+        ISidebarCounterNotifier? sidebarNotifier = null) : ControllerBase
     {
         private const string ExcelContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         private static readonly JsonSerializerOptions WorkbookJson = new(JsonSerializerDefaults.Web);
@@ -86,8 +89,136 @@ namespace RikiPath.Api.Controllers
                 !Path.GetExtension(file.FileName).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
                 return BadRequest(ApiResponse<object>.Fail("Excel trong ZIP không hợp lệ hoặc vượt quá 40 MB."));
             await using var stream = file.OpenReadStream();
-            var result = await zipReview.CheckAsync(stream, file.FileName, authorId.Value, ct);
+            var result = await zipReview.CheckAsync(stream, file.FileName, authorId.Value, ct, User.IsInRole("Admin"));
             return StatusCode(result.StatusCode, result);
+        }
+
+        [HttpPost("zip-excel/admin-import")]
+        [Authorize(Roles = "Admin")]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(260L * 1024 * 1024)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 260L * 1024 * 1024)]
+        public async Task<IActionResult> AdminImportZipExcel(IFormFile? file,
+            [FromQuery] double? passingScorePercent, [FromQuery] double? questionPoints, CancellationToken ct)
+        {
+            if (zipExcel is null || zipReview is null || manualContent is null || approvalService is null)
+                return StatusCode(503, ApiResponse<object>.Fail("Dịch vụ nhập và tự động mapping ZIP chưa sẵn sàng."));
+            var adminId = GetCurrentUserId();
+            if (adminId is null)
+                return Unauthorized(ApiResponse<object>.Fail("Không xác định được tài khoản Quản trị viên."));
+            if (file is null || file.Length < 4 || file.Length > 250L * 1024 * 1024 ||
+                !Path.GetExtension(file.FileName).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(ApiResponse<object>.Fail("Chọn gói ZIP hợp lệ, tối đa 250 MB."));
+
+            PreparedZipExcelImport prepared;
+            try
+            {
+                await using var stream = file.OpenReadStream();
+                prepared = await zipExcel.PrepareAsync(stream, adminId.Value, ct, passingScorePercent, questionPoints);
+            }
+            catch (InvalidDataException ex) { return BadRequest(ApiResponse<object>.Fail(ex.Message)); }
+            catch (Amazon.Runtime.AmazonServiceException ex)
+            {
+                var failure = AwsAudioUploadErrors.Create<object>(ex, logger);
+                return StatusCode(failure.StatusCode, failure);
+            }
+            catch (InvalidOperationException)
+            {
+                return StatusCode(503, ApiResponse<object>.Fail("Kho media hoặc dịch vụ nhận dạng MP3 chưa sẵn sàng."));
+            }
+
+            var workbookBase64 = prepared.WorkbookBase64;
+            try
+            {
+                var transcriptCheck = await zipExcel.CompleteTranscriptsAsync(
+                    new ZipExcelTranscriptRequest(prepared.WorkbookBase64, prepared.TranscriptToken), adminId.Value, ct);
+                if (transcriptCheck.Ready && !string.IsNullOrWhiteSpace(transcriptCheck.WorkbookBase64))
+                    workbookBase64 = transcriptCheck.WorkbookBase64;
+            }
+            catch (InvalidDataException) { /* Keep prepared workbook when transcript enrichment is not ready yet. */ }
+
+            var workbookBytes = Convert.FromBase64String(workbookBase64);
+            await using var workbookStream = new MemoryStream(workbookBytes, writable: false);
+            var reviewResult = await zipReview.CheckAsync(workbookStream, prepared.WorkbookFileName, adminId.Value, ct, isAdmin: true);
+            if (!reviewResult.IsSuccess || reviewResult.Result is null)
+                return StatusCode(reviewResult.StatusCode, reviewResult);
+
+            var review = reviewResult.Result;
+            var reviewByRow = review.Rows.ToDictionary(r => (r.EntityType, r.SheetName, r.SourceRowNumber));
+            var actionableRows = new List<ConfirmImportRowRequest>();
+            foreach (var sheet in review.Preview.Sheets)
+            {
+                foreach (var row in sheet.Rows)
+                {
+                    if (!reviewByRow.TryGetValue((sheet.EntityType, sheet.SheetName, row.SourceRowNumber), out var rowReview))
+                        continue;
+                    if (rowReview.Decision is not ("Ready" or "New" or "Updated" or "Modified")) continue;
+                    var action = row.Action == ImportRowAction.New || rowReview.Decision == "New"
+                        ? ImportRowAction.New
+                        : ImportRowAction.Modified;
+                    if (string.IsNullOrWhiteSpace(row.PayloadJson)) continue;
+                    actionableRows.Add(new ConfirmImportRowRequest
+                    {
+                        EntityType = sheet.EntityType,
+                        Action = action,
+                        TargetEntityId = row.TargetEntityId,
+                        RowKey = row.RowKey,
+                        SourceRowNumber = row.SourceRowNumber,
+                        PayloadJson = row.PayloadJson,
+                        ChangedFields = row.ChangedFields,
+                    });
+                }
+            }
+
+            var invalidCount = review.Rows.Count(r => r.Decision is "Invalid" or "DuplicateInZip");
+            if (actionableRows.Count == 0)
+            {
+                if (invalidCount > 0)
+                    return BadRequest(ApiResponse<AdminZipDirectImportResponse>.Fail(
+                        $"Gói ZIP có {invalidCount} dòng lỗi hoặc trùng lặp và không có dòng hợp lệ để mapping."));
+
+                return Ok(ApiResponse<AdminZipDirectImportResponse>.Success(new AdminZipDirectImportResponse
+                {
+                    WorkbookFileName = prepared.WorkbookFileName,
+                    BatchId = Guid.Empty,
+                    MediaCount = prepared.Media.Count,
+                    ActionableCount = 0,
+                    SkippedCount = review.Rows.Count,
+                    InvalidCount = invalidCount,
+                    Rows = review.Rows,
+                    Topics = review.Topics,
+                }));
+            }
+
+            var batchId = Guid.NewGuid();
+            var confirmResult = await importService.ConfirmAsync(new ConfirmImportRequest
+            {
+                BatchId = batchId,
+                SourceFileName = file.FileName,
+                SubmitForReview = false,
+                Rows = actionableRows,
+            }, adminId.Value, ct);
+            if (!confirmResult.IsSuccess || confirmResult.Result is null)
+                return StatusCode(confirmResult.StatusCode, confirmResult);
+
+            var publishResult = await PublishBatchCoreAsync(confirmResult.Result.BatchId, adminId.Value, ct);
+            if (!publishResult.IsSuccess || publishResult.Result is null)
+                return StatusCode(publishResult.StatusCode, publishResult);
+
+            return Ok(ApiResponse<AdminZipDirectImportResponse>.Success(new AdminZipDirectImportResponse
+            {
+                WorkbookFileName = prepared.WorkbookFileName,
+                BatchId = publishResult.Result.BatchId,
+                MediaCount = prepared.Media.Count,
+                ActionableCount = actionableRows.Count,
+                PublishedCount = publishResult.Result.PublishedCount,
+                AlreadyApprovedCount = publishResult.Result.AlreadyApprovedCount,
+                SkippedCount = Math.Max(0, review.Rows.Count - actionableRows.Count) + confirmResult.Result.SkippedCount,
+                InvalidCount = invalidCount,
+                Failures = publishResult.Result.Failures,
+                Rows = review.Rows,
+                Topics = review.Topics,
+            }));
         }
 
         [HttpPost("listening-audio")]
@@ -389,14 +520,137 @@ namespace RikiPath.Api.Controllers
                 return Unauthorized(ApiResponse<ImportConfirmResponse>.Fail("Không xác định được thông tin người dùng."));
             }
 
+            if (request.AutoApprove)
+            {
+                if (!User.IsInRole("Admin"))
+                    return Forbid();
+                request.SubmitForReview = false;
+            }
+
             var result = await importService.ConfirmAsync(request, actorUserId.Value, cancellationToken);
 
-            if (!result.IsSuccess)
+            if (!result.IsSuccess || result.Result is null)
             {
                 return BadRequest(result);
             }
 
+            if (request.AutoApprove)
+            {
+                var publishResult = await PublishBatchCoreAsync(result.Result.BatchId, actorUserId.Value, cancellationToken);
+                if (!publishResult.IsSuccess || publishResult.Result is null)
+                {
+                    return StatusCode(publishResult.StatusCode, ApiResponse<ImportConfirmResponse>.Fail(
+                        publishResult.ErrorMessage ?? "Đã lưu dữ liệu nhưng chưa tự động mapping được.",
+                        (System.Net.HttpStatusCode)publishResult.StatusCode));
+                }
+
+                result.Result.PublishedCount = publishResult.Result.PublishedCount;
+                result.Result.AlreadyApprovedCount = publishResult.Result.AlreadyApprovedCount;
+                result.Result.PublishFailures = publishResult.Result.Failures;
+            }
+
             return Ok(result);
+        }
+
+        /// <summary>
+        /// Admin tự động duyệt và mapping toàn bộ một lô nhập liệu (ZIP / Excel) thay vì gửi chờ duyệt.
+        /// Hỗ trợ truyền maxItems + excludeIds để xử lý theo từng đợt nhỏ, tránh timeout với lô hàng trăm dòng.
+        /// </summary>
+        [HttpPost("admin/publish-batch/{batchId:guid}")]
+        [Authorize(Roles = "Admin")]
+        [ProducesResponseType(typeof(ApiResponse<AdminPublishImportBatchResponse>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ApiResponse<AdminPublishImportBatchResponse>), StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> PublishBatch(
+            [FromRoute] Guid batchId,
+            [FromQuery] int? maxItems = null,
+            [FromQuery] string? excludeIds = null,
+            CancellationToken cancellationToken = default)
+        {
+            var adminId = GetCurrentUserId();
+            if (adminId is null)
+                return Unauthorized(ApiResponse<AdminPublishImportBatchResponse>.Fail("Không xác định được tài khoản Quản trị viên."));
+
+            var excluded = ParseExcludeIds(excludeIds);
+            var result = await PublishBatchCoreAsync(batchId, adminId.Value, cancellationToken, maxItems, excluded);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        private static HashSet<int> ParseExcludeIds(string? excludeIds)
+        {
+            var result = new HashSet<int>();
+            if (string.IsNullOrWhiteSpace(excludeIds)) return result;
+            foreach (var part in excludeIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (int.TryParse(part, out var id) && id > 0)
+                    result.Add(id);
+            }
+            return result;
+        }
+
+        private async Task<ApiResponse<AdminPublishImportBatchResponse>> PublishBatchCoreAsync(
+            Guid batchId,
+            int adminUserId,
+            CancellationToken cancellationToken,
+            int? maxItems = null,
+            HashSet<int>? excludedIds = null)
+        {
+            if (manualContent is null || approvalService is null)
+                return ApiResponse<AdminPublishImportBatchResponse>.Fail(
+                    "Dịch vụ tự động mapping chưa sẵn sàng.", System.Net.HttpStatusCode.ServiceUnavailable);
+
+            var prepared = await manualContent.PrepareBatchForAdminPublishAsync(batchId, cancellationToken);
+            if (!prepared.IsSuccess || prepared.Result is null)
+                return ApiResponse<AdminPublishImportBatchResponse>.Fail(
+                    prepared.ErrorMessage ?? "Không thể chuẩn bị lô nội dung.",
+                    (System.Net.HttpStatusCode)prepared.StatusCode);
+
+            var eligibleIds = excludedIds is { Count: > 0 }
+                ? prepared.Result.PendingRequestIds.Where(id => !excludedIds.Contains(id)).ToArray()
+                : prepared.Result.PendingRequestIds;
+
+            var selectedIds = maxItems is > 0 && eligibleIds.Count > maxItems.Value
+                ? eligibleIds.Take(maxItems.Value).ToArray()
+                : eligibleIds;
+
+            var published = await approvalService.PublishBatchForAdminAsync(
+                batchId,
+                selectedIds,
+                prepared.Result.TotalCount,
+                prepared.Result.AlreadyApprovedCount,
+                cancellationToken);
+
+            if (!published.IsSuccess || published.Result is null)
+                return published;
+
+            var allExcluded = excludedIds is { Count: > 0 } ? new HashSet<int>(excludedIds) : new HashSet<int>();
+            foreach (var failure in published.Result.Failures)
+            {
+                if (failure.RequestId > 0) allExcluded.Add(failure.RequestId);
+            }
+
+            var counts = await manualContent.GetBatchPublishCountsAsync(batchId, allExcluded, cancellationToken);
+            published.Result.TotalCount = counts.TotalCount;
+            published.Result.RemainingCount = counts.RemainingPendingCount;
+            var approvedDelta = Math.Max(0, counts.ApprovedCount - prepared.Result.AlreadyApprovedCount);
+            if (approvedDelta > published.Result.PublishedCount)
+                published.Result.PublishedCount = approvedDelta;
+
+            if (published.Result.PublishedCount == 0
+                && published.Result.AlreadyApprovedCount == 0
+                && published.Result.RemainingCount == 0
+                && published.Result.Failures.Count > 0)
+            {
+                return ApiResponse<AdminPublishImportBatchResponse>.Fail(
+                    string.Join("; ", published.Result.Failures.Select(f => $"#{f.RequestId}: {f.Reason}")));
+            }
+
+            if (counts.RemainingPendingCount == 0 && sidebarNotifier is not null)
+            {
+                await sidebarNotifier.NotifyUsersAsync([adminUserId], "admin_content_published", cancellationToken);
+                await sidebarNotifier.NotifyAdminsAsync("admin_content_published", cancellationToken);
+            }
+
+            return published;
         }
 
         /// <summary>

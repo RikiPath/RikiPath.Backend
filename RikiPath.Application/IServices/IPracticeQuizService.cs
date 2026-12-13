@@ -7,7 +7,7 @@ namespace RikiPath.Application.IServices;
 public interface IPracticeQuizService
 {
     Task<ApiResponse<IReadOnlyList<PracticeExerciseSummaryResponse>>> GetLessonExercisesAsync(
-        int lessonId, CancellationToken cancellationToken);
+        int lessonId, CancellationToken cancellationToken, int? languageSkillId = null);
 
     Task<ApiResponse<IReadOnlyList<PracticeExerciseSummaryResponse>>> GetAssessmentRoadmapExercisesAsync(
         int lessonId, CancellationToken cancellationToken);

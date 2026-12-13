@@ -37,6 +37,8 @@ namespace RikiPath.Infrastructure
         public DbSet<CertificateLevel> CertificateLevels { get; set; }
         public DbSet<CertificateSection> CertificateSections { get; set; }
         public DbSet<LanguageSkill> LanguageSkills { get; set; }
+        public DbSet<PlacementAssessmentConfig> PlacementAssessmentConfigs { get; set; }
+        public DbSet<PlacementAssessmentSkillConfig> PlacementAssessmentSkillConfigs { get; set; }
 
         // Content
         public DbSet<Topic> Topics { get; set; }
@@ -291,6 +293,8 @@ namespace RikiPath.Infrastructure
             modelBuilder.ApplyConfiguration(new ContentAudioTranscriptionConfig());
             modelBuilder.ApplyConfiguration(new ContentPassageConfig());
             modelBuilder.ApplyConfiguration(new AdminAuditLogConfig());
+            modelBuilder.ApplyConfiguration(new PlacementAssessmentConfigConfig());
+            modelBuilder.ApplyConfiguration(new PlacementAssessmentSkillConfigConfig());
             modelBuilder.ApplyConfiguration(new LearnerFeedbackConfig());
         }
     }

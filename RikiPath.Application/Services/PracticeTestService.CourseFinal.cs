@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.IServices;
 using RikiPath.Application.Responses;
 using RikiPath.Application.Responses.PlacementTests;
 using RikiPath.Domain.Entities;
@@ -49,7 +50,17 @@ namespace RikiPath.Application.Services
                 CourseCompetencyPolicy.IsEligibleEnrollment(course),
                 forEnrollment,
                 now);
-            return ApiResponse<CourseFinalAssessmentStatusResponse>.Success(BuildCourseFinalStatus(course, state));
+            var levelCode = NormalizeLevelCode(!string.IsNullOrWhiteSpace(course.Cohort.Level)
+                ? course.Cohort.Level
+                : course.CertificateLevel?.Code);
+            int? levelId = course.CertificateLevelId;
+            if (!levelId.HasValue && !string.IsNullOrWhiteSpace(levelCode))
+            {
+                var allLevels = await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken);
+                levelId = allLevels.FirstOrDefault(l => !l.IsDeleted && NormalizeLevelCode(l.Code) == levelCode)?.Id;
+            }
+            var effectiveConfig = await ResolvePlacementConfigAsync(levelId, cancellationToken);
+            return ApiResponse<CourseFinalAssessmentStatusResponse>.Success(BuildCourseFinalStatus(course, state, effectiveConfig));
         }
 
         public async Task<ApiResponse<PlacementAttemptSnapshotResponse>> StartCourseFinalAssessmentAsync(
@@ -201,7 +212,9 @@ namespace RikiPath.Application.Services
         }
 
         private CourseFinalAssessmentStatusResponse BuildCourseFinalStatus(
-            StudyCourse course, CourseCompetencyPolicy.FinalAttemptState state)
+            StudyCourse course,
+            CourseCompetencyPolicy.FinalAttemptState state,
+            EffectivePlacementAssessmentConfig effectiveConfig)
         {
             var levelCode = NormalizeLevelCode(!string.IsNullOrWhiteSpace(course.Cohort?.Level)
                 ? course.Cohort!.Level
@@ -209,6 +222,18 @@ namespace RikiPath.Application.Services
             var canStart = state.Availability is CourseFinalAvailability.Available or CourseFinalAvailability.InProgress
                 && (state.Availability == CourseFinalAvailability.InProgress
                     || state.AttemptsUsed < CourseCompetencyPolicy.FinalAttemptLimit);
+            var includedSkills = effectiveConfig.Skills
+                .Where(s => s.IncludeInAssessment)
+                .OrderBy(s => s.AssessmentOrder)
+                .ThenBy(s => s.LanguageSkillId)
+                .ToList();
+            var plannedQuestionCount = includedSkills.Count > 0
+                ? includedSkills.Sum(s => s.QuestionCount)
+                : PlannedAssessmentQuestionCount;
+            var plannedSkillCodes = includedSkills.Count > 0
+                ? includedSkills.Select(s => s.NormalizedSkillCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                : JlptSkillAssessmentPolicy.RequiredJlptExamSkills.Select(s => s.ToString().ToLowerInvariant()).ToList();
+
             return new CourseFinalAssessmentStatusResponse
             {
                 EnrollmentId = course.Id,
@@ -231,9 +256,9 @@ namespace RikiPath.Application.Services
                     .Select(code => code!)
                     .Distinct()
                     .ToList(),
-                PlannedSkillCodes = JlptSkillAssessmentPolicy.RequiredJlptExamSkills.Select(s => s.ToString().ToLowerInvariant()).ToList(),
-                PlannedQuestionCount = PlannedAssessmentQuestionCount,
-                TimeLimitMinutes = PlacementTimeLimitMinutes,
+                PlannedSkillCodes = plannedSkillCodes,
+                PlannedQuestionCount = plannedQuestionCount,
+                TimeLimitMinutes = effectiveConfig.TimeLimitMinutes > 0 ? effectiveConfig.TimeLimitMinutes : PlacementTimeLimitMinutes,
             };
         }
 

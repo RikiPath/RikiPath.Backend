@@ -13,9 +13,12 @@ public class PracticeExercisesController(IPracticeQuizService practiceQuizServic
 {
     [HttpGet("lessons/{lessonId:int}")]
     [RequireFeature(FeatureCodes.PracticeExercises)]
-    public async Task<IActionResult> GetForLesson(int lessonId, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetForLesson(
+        int lessonId,
+        [FromQuery] int? languageSkillId,
+        CancellationToken cancellationToken)
     {
-        var response = await practiceQuizService.GetLessonExercisesAsync(lessonId, cancellationToken);
+        var response = await practiceQuizService.GetLessonExercisesAsync(lessonId, cancellationToken, languageSkillId);
         return StatusCode((int)response.StatusCode, response);
     }
 

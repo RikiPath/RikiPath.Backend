@@ -241,7 +241,24 @@ namespace RikiPath.Application.Responses.PlacementTests
         public List<PlacementLevelBreakdownItem> LevelBreakdowns { get; set; } = [];
         public List<SectionResultItem> Sections { get; set; } = [];
         public List<LearningPathSectionAssessmentResponse> SkillAssessments { get; set; } = [];
+        public PlacementResultChartConfigResponse? ChartConfig { get; set; }
         public bool IsLegacyRecovered { get; set; }
         public bool HasCompleteSkillData { get; set; } = true;
+    }
+
+    public sealed class PlacementResultChartConfigResponse
+    {
+        public int? AppliedConfigId { get; set; }
+        public int MinSkillsForRadarChart { get; set; } = 3;
+        public List<PlacementResultChartSkillItemResponse> Skills { get; set; } = [];
+    }
+
+    public sealed class PlacementResultChartSkillItemResponse
+    {
+        public int LanguageSkillId { get; set; }
+        public string SkillCode { get; set; } = string.Empty;
+        public string Label { get; set; } = string.Empty;
+        public int DisplayOrder { get; set; }
+        public bool ShowAsZeroWhenMissing { get; set; }
     }
 }

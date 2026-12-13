@@ -22,6 +22,21 @@ namespace RikiPath.WebApi.Controllers
             return StatusCode((int)result.StatusCode, result);
         }
 
+        [HttpGet("skill")]
+        public async Task<IActionResult> GetByLanguageSkill(
+            [FromQuery] int languageSkillId,
+            [FromQuery] int certificateLevelId,
+            CancellationToken cancellationToken)
+        {
+            var userId = claimService.GetUserClaim().Id;
+            var result = await practiceExerciseService.GetByLanguageSkillAsync(
+                languageSkillId,
+                certificateLevelId,
+                userId,
+                cancellationToken);
+            return StatusCode((int)result.StatusCode, result);
+        }
+
         [HttpPost("{practiceExerciseId:int}/start")]
         public async Task<IActionResult> StartAttempt(int practiceExerciseId, CancellationToken cancellationToken)
         {
