@@ -1604,7 +1604,7 @@ namespace RikiPath.Application.Services
                 question.IsDeleted = true;
                 foreach (var option in (question.Options ?? []).Where(o => !o.IsDeleted)) option.IsDeleted = true;
             }
-            exercise.Questions = MapQuestions(p.Questions);
+            exercise.Questions = (exercise.Questions ?? []).Concat(MapQuestions(p.Questions)).ToList();
             unitOfWork.PracticeExercises.Update(exercise);
         }
 

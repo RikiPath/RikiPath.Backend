@@ -83,4 +83,12 @@ public interface IStudyCourseService
     Task<PrivateVerificationReadResult?> CohortComplaintEvidenceAsync(int complaintId, CancellationToken ct);
     Task<ApiResponse<object>> CourseCompletionSummaryAsync(int courseId, CancellationToken ct);
     Task<ApiResponse<ProposalAttachmentDto>> GetAuthorizedCohortAttachmentAsync(int cohortId, int attachmentIndex, CancellationToken ct);
+    // Yêu cầu & phân công Giáo viên dạy thay cho một buổi học cụ thể (không đổi lịch cố định của lớp).
+    Task<ApiResponse<object>> RequestSessionSubstituteAsync(int cohortId, int sessionId, RequestSessionSubstituteRequest request, CancellationToken ct);
+    Task<ApiResponse<object>> SessionSubstituteRequestsAsync(string? status, CancellationToken ct);
+    Task<ApiResponse<object>> SessionSubstituteCandidatesAsync(int cohortId, int sessionId, CancellationToken ct);
+    Task<ApiResponse<object>> AssignSessionSubstituteAsync(int cohortId, int sessionId, AssignSessionSubstituteRequest request, CancellationToken ct);
+    Task<ApiResponse<object>> RejectSessionSubstituteAsync(int cohortId, int sessionId, RejectSessionSubstituteRequest request, CancellationToken ct);
+    // Admin xem tổng quan lịch trống & lịch đã xếp của toàn bộ Giáo viên trong hệ thống theo khoảng thời gian.
+    Task<ApiResponse<object>> AdminMentorAvailabilityOverviewAsync(DateTime? fromUtc, DateTime? toUtc, string? level, int? mentorId, CancellationToken ct);
 }

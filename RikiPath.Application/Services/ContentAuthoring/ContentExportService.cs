@@ -34,7 +34,7 @@ public sealed class ContentExportService(
     private static bool _fontsInitialized;
 
     public async Task<ApiResponse<ExportFileResult>> ExportExamAsync(
-        int examId, string format, bool includeAnswers, int actorUserId, bool isAuthorOrAdmin, CancellationToken ct)
+        int examId, string format, bool includeAnswers, int actorUserId, bool isAuthorOrAdmin, bool isAdmin, CancellationToken ct)
     {
         if (includeAnswers && !isAuthorOrAdmin)
             return ApiResponse<ExportFileResult>.Forbidden("Chỉ Tác giả nội dung hoặc Quản trị viên mới được xuất kèm Đáp án và Giải thích.");
@@ -74,6 +74,33 @@ public sealed class ContentExportService(
 
         if (test is null)
             return ApiResponse<ExportFileResult>.NotFound("Không tìm thấy bộ đề hoặc đề thi.");
+
+        if (!isAdmin)
+        {
+            if (test.IsArchivedVersion)
+                return ApiResponse<ExportFileResult>.Forbidden("Không được phép xuất phiên bản đề thi đã lưu trữ.");
+
+            var isApproved = await MockContentReviewState.IsApprovedExamAsync(unitOfWork, test, ct);
+
+            if (!isAuthorOrAdmin)
+            {
+                if (!isApproved)
+                    return ApiResponse<ExportFileResult>.Forbidden("Đề thi chưa được phê duyệt công khai.");
+            }
+            else
+            {
+                if (test.ExamKind == ExamKind.Placement)
+                    return ApiResponse<ExportFileResult>.Forbidden("Chỉ Quản trị viên mới được phép xuất đề đánh giá năng lực đầu vào.");
+
+                if (!isApproved)
+                {
+                    var owns = await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.MockTest, test.Id, ct)
+                        || await ContentBankOwnership.OwnsAsync(unitOfWork, actorUserId, ImportEntityType.PracticeSet, test.Id, ct);
+                    if (!owns)
+                        return ApiResponse<ExportFileResult>.Forbidden("Bạn chỉ có thể xuất đề thi do mình tạo hoặc đề đã được phê duyệt.");
+                }
+            }
+        }
 
         if (!isAuthorOrAdmin)
         {
@@ -124,14 +151,14 @@ public sealed class ContentExportService(
     }
 
     public async Task<ApiResponse<ExportFileResult>> ExportQuestionBankAsync(
-        QuestionBankQueryFilter filter, string format, bool includeAnswers, int actorUserId, bool isAuthorOrAdmin, CancellationToken ct)
+        QuestionBankQueryFilter filter, string format, bool includeAnswers, int actorUserId, bool isAuthorOrAdmin, bool isAdmin, CancellationToken ct)
     {
         if (!isAuthorOrAdmin)
             return ApiResponse<ExportFileResult>.Forbidden("Chỉ Quản lý nội dung hoặc Quản trị viên mới được phép xuất Ngân hàng câu hỏi.");
 
         filter.Page = 1;
         filter.PageSize = 200;
-        var res = await questionBankService.SearchAsync(filter, actorUserId, isAuthorOrAdmin, ct);
+        var res = await questionBankService.SearchAsync(filter, actorUserId, isAdmin, ct);
         if (!res.IsSuccess || res.Result is null)
             return ApiResponse<ExportFileResult>.Fail(res.ErrorMessage ?? "Không thể tải câu hỏi để export.", (HttpStatusCode)res.StatusCode);
 
@@ -164,13 +191,13 @@ public sealed class ContentExportService(
     }
 
     public async Task<ApiResponse<RoundTripVerificationResponse>> VerifyExamRoundTripAsync(
-        int examId, string format, int actorUserId, bool isAuthorOrAdmin, CancellationToken ct)
+        int examId, string format, int actorUserId, bool isAuthorOrAdmin, bool isAdmin, CancellationToken ct)
     {
         if (!isAuthorOrAdmin)
             return ApiResponse<RoundTripVerificationResponse>.Forbidden("Chỉ Tác giả hoặc Quản trị viên được kiểm tra round-trip.");
 
         var exportFmt = format.Trim().ToLowerInvariant() is "zip" or "json" ? format.Trim().ToLowerInvariant() : "xlsx";
-        var exported = await ExportExamAsync(examId, exportFmt, includeAnswers: true, actorUserId, isAuthorOrAdmin: true, ct);
+        var exported = await ExportExamAsync(examId, exportFmt, includeAnswers: true, actorUserId, isAuthorOrAdmin, isAdmin, ct);
         if (!exported.IsSuccess || exported.Result is null)
             return ApiResponse<RoundTripVerificationResponse>.Fail(exported.ErrorMessage ?? "Không xuất được dữ liệu gốc.", (HttpStatusCode)exported.StatusCode);
 

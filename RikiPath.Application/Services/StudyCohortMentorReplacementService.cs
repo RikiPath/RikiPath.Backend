@@ -5,6 +5,7 @@ using RikiPath.Application.Common;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
+using RikiPath.Domain;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 
@@ -39,29 +40,34 @@ public sealed partial class StudyCourseService
         var cohort = await CohortForMentorReplacement.SingleOrDefaultAsync(x => x.Id == cohortId, ct);
         Check("REPLACEMENT_COHORT_NOT_FOUND", cohort is not null, "Không tìm thấy lớp.", HttpStatusCode.NotFound);
         if (cohort is null) return new ReplacementEvaluation(null, null, policy, 0, [], [], checks, conflicts);
-        Check("REPLACEMENT_COHORT_NOT_ACTIVE", cohort.Status is "Published" or "Draft", "Lớp đã đóng; không thể thay Giáo viên.", HttpStatusCode.Conflict);
+        Check("REPLACEMENT_COHORT_NOT_ACTIVE", StudyCohortStatuses.IsOpenForAssignment(cohort.Status), "Lớp đã đóng; không thể thay Giáo viên.", HttpStatusCode.Conflict);
         Check("REPLACEMENT_SAME_MENTOR", cohort.MentorId != mentorId, "Giáo viên thay thế phải khác Giáo viên hiện tại.");
 
         var mentor = await uow.UserAccounts.Query().Include(x => x.MentorProfile).SingleOrDefaultAsync(x => x.Id == mentorId, ct);
         Check("REPLACEMENT_MENTOR_NOT_ELIGIBLE", mentor is { Role: Role.Mentor, IsDeleted: false }
                 && mentor.MentorProfile?.VerificationStatus == MentorVerificationStatus.Approved,
             "Giáo viên thay thế chưa được phê duyệt hồ sơ hoặc không còn hoạt động.");
-        var qualCodes = uow.MentorTeachingQualifications is null
-            ? new List<string>()
+        var allQuals = uow.MentorTeachingQualifications is null
+            ? []
             : await uow.MentorTeachingQualifications.Query().AsNoTracking()
                 .Include(q => q.CertificateLevel)
-                .Where(q => q.MentorUserId == mentorId && q.IsActive && q.RevokedAtUtc == null)
-                .Select(q => q.CertificateLevel.Code)
+                .Where(q => q.MentorUserId == mentorId)
+                .Select(q => new { q.CertificateLevel.Code, q.IsActive, q.RevokedAtUtc })
                 .ToListAsync(ct);
-        var highestRank = qualCodes
-            .Append(mentor?.MentorProfile?.JlptLevel)
-            .Select(RikiPath.Domain.MentorScheduling.MentorSlotPolicy.GetJlptRank)
-            .DefaultIfEmpty(0)
-            .Max();
+        var activeQualCodes = allQuals
+            .Where(q => q.IsActive && q.RevokedAtUtc == null)
+            .Select(q => q.Code)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var revokedQualCodes = allQuals
+            .Where(q => !q.IsActive || q.RevokedAtUtc != null)
+            .Select(q => q.Code)
+            .Where(c => !activeQualCodes.Contains(c, StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         var targetLevelCode = cohort.Level;
-        var hasDirectQualification = uow.MentorTeachingQualifications is not null && await uow.MentorTeachingQualifications.Query()
-            .AnyAsync(q => q.MentorUserId == mentorId && q.CertificateLevel.Code == targetLevelCode && q.IsActive && q.RevokedAtUtc == null, ct);
-        var qualified = hasDirectQualification || RikiPath.Domain.MentorScheduling.MentorSlotPolicy.CanMentorTeachLevel(highestRank, targetLevelCode);
+        var qualified = CanMentorTeachLevelGoverned(
+            activeQualCodes, revokedQualCodes, mentor?.MentorProfile?.JlptLevel, targetLevelCode);
         Check("REPLACEMENT_LEVEL_NOT_QUALIFIED", qualified, $"Giáo viên thay thế chưa được cấp quyền giảng dạy cấp độ {targetLevelCode}.");
 
         var earliest = now.AddHours(policy.MentorReplacementLeadHours);
@@ -73,7 +79,7 @@ public sealed partial class StudyCourseService
         Check("REPLACEMENT_LEAD_TIME", affected.All(s => s.Availability.StartTime >= earliest),
             $"Buổi học đầu tiên chuyển cho Giáo viên mới phải bắt đầu sau ít nhất {policy.MentorReplacementLeadHours} giờ; các buổi đã hoặc sắp diễn ra vẫn do Giáo viên hiện tại phụ trách.");
         Check("REPLACEMENT_SESSION_LOCKED", affected.All(s => s.Availability.IsApproved && !s.Availability.IsDeleted
-                && s.Availability.RejectedAt == null && s.Availability.ChangeRequestedAt == null && s.Availability.MentorId == cohort.MentorId),
+                && s.Availability.RejectedAt == null && !(s.Availability.ChangeRequestedAt != null && string.IsNullOrWhiteSpace(s.Availability.ChangeResolution)) && s.Availability.MentorId == cohort.MentorId),
             "Có buổi học đang chờ điều chỉnh lịch hoặc không còn thuộc Giáo viên hiện tại.", HttpStatusCode.Conflict);
         var affectedIds = affected.Select(s => s.AvailabilityId).ToList();
         Check("REPLACEMENT_PENDING_CHANGE_REQUEST", !await uow.CourseScheduleRequests.Query().AnyAsync(x => x.Status == "Pending"
@@ -120,7 +126,7 @@ public sealed partial class StudyCourseService
         var now = DateTime.UtcNow;
         var history = await uow.StudyCohortMentorAssignments.Query().AsNoTracking().Where(x => x.CohortId == cohortId)
             .OrderByDescending(x => x.Id).ToListAsync(ct);
-        var activeLearners = e.Cohort!.Enrollments.Count(x => x.Status == "Active" && x.PaymentStatus is "Paid" or "PartiallyRefunded");
+        var activeLearners = e.Cohort!.Enrollments.Count(x => x.Status is "Active" or "Ready" && x.PaymentStatus is "Paid" or "PartiallyRefunded");
         return new
         {
             CohortId = e.Cohort.Id, e.Cohort.Name, e.Cohort.Revision, e.Cohort.Capacity,
@@ -215,7 +221,7 @@ public sealed partial class StudyCourseService
                 old.IsDeleted = true; old.ModifiedDate = now;
                 old.ChangeResolution = $"Chuyển cho Giáo viên mới (thay Giáo viên phụ trách lớp {cohort.Name}).";
                 session.Availability = replacement;
-                foreach (var learnerSession in enrollments.Where(x => x.Status == "Active" && x.PaymentStatus is "Paid" or "PartiallyRefunded")
+                foreach (var learnerSession in enrollments.Where(x => x.Status is "Active" or "Ready" or "PendingPayment")
                     .SelectMany(x => x.Sessions).Where(x => x.AvailabilityId == old.Id && x.Status == "Scheduled"))
                 {
                     learnerSession.Availability = replacement;
@@ -246,7 +252,7 @@ public sealed partial class StudyCourseService
             await uow.SaveChangesAsync(token);
             Rule(cohort.Capacity == capacityBefore && cohort.Enrollments.Select(x => x.Id).OrderBy(x => x).SequenceEqual(enrollmentIds),
                 "REPLACEMENT_INVARIANT", "Sĩ số hoặc ghi danh bị thay đổi ngoài dự kiến.", HttpStatusCode.Conflict);
-            var learnerIds = enrollments.Where(x => x.Status == "Active" && x.PaymentStatus is "Paid" or "PartiallyRefunded").Select(x => x.LearnerId).ToList();
+            var learnerIds = enrollments.Where(x => x.Status is "Active" or "Ready" && x.PaymentStatus is "Paid" or "PartiallyRefunded").Select(x => x.LearnerId).Distinct().ToList();
             QueueNotifications($"cohort-mentor-replacement:{assignment.Id}", "StudyCohort", cohort.Id.ToString(),
                 learnerIds.Select(id => (id, "Lớp học có Giáo viên mới", $"Từ buổi {e.FromSessionNumber}, {NotificationDisplayNormalizer.ClassSubject(cohort.Name, lowercasePrefix: true)} sẽ do Giáo viên mới phụ trách.", "CohortMentorReplaced", (string?)"/my-courses"))
                     .Append((r.MentorId, "Bạn được phân công lớp mới", $"Bạn phụ trách {NotificationDisplayNormalizer.ClassSubject(cohort.Name, lowercasePrefix: true)} từ buổi {e.FromSessionNumber}.", "CohortMentorReplaced", (string?)$"/mentor/cohorts/{cohort.Id}"))

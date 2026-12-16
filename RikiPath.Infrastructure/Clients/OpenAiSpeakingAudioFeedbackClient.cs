@@ -1,31 +1,30 @@
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using RikiPath.Application.Exceptions;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
+using RikiPath.Application.Services;
+using RikiPath.Domain;
 
 namespace RikiPath.Infrastructure.Clients;
 
-/// <summary>Qualitative pronunciation guidance from the actual recording, without scores.</summary>
+/// <summary>Audio-based pronunciation, intonation, and Admin-configured audio criteria grading.</summary>
 public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUsageQuotaService quota)
     : ISpeakingAudioFeedbackClient
 {
-    private const string Instructions = """
-        Bạn là giáo viên phát âm tiếng Nhật. Hãy NGHE bản thu âm thực tế của học viên và đối chiếu với bản chép lời. Nếu có câu mẫu, chỉ dùng để hiểu ngữ cảnh.
-        Chỉ nhận xét những gì thật sự nghe được trong bản thu âm. Viết tiếng Việt, ngắn gọn và cụ thể. Không tự suy đoán lỗi nếu âm thanh không rõ.
-        pronunciationAdvice: chỉ ra tối đa hai điểm cần luyện âm, thanh âm hoặc trường âm/âm ngắt, kèm cách sửa cụ thể.
-        intonationAdvice: nhận xét định tính về nhịp nói, chỗ ngắt nghỉ và ngữ điệu nghe được; hướng dẫn cách đọc tự nhiên hơn.
-        Không chấm điểm, không đưa thang điểm hoặc xếp hạng JLPT; không khẳng định cao độ đúng/sai nếu không chắc.
-        Nếu âm thanh không đủ rõ để nhận xét chi tiết, hãy nói rõ điều đó.
-        Tuyệt đối không nhắc tên nhà cung cấp hay dịch vụ kỹ thuật bên thứ ba.
-        Chỉ trả về JSON object với hai chuỗi pronunciationAdvice và intonationAdvice, không Markdown.
-        """;
-
     public async Task<SpeakingAudioFeedback> AnalyzeAsync(int userId, Stream audio, string? referenceText,
         string transcript, CancellationToken cancellationToken)
     {
         await quota.EnsureWithinQuotaAsync(userId, AiFeature.Grading, cancellationToken);
+        var runtime = client.RuntimeSettings;
+        var prompts = runtime.Prompts ?? AiPromptTemplatesSettings.CreateDefaults();
+        prompts.EnsureDefaults();
+        var instructions = AiEvaluationVerificationHelper.BuildEffectiveSpeakingAudioSystemPrompt(prompts);
+        var audioCriteria = AiEvaluationVerificationHelper.GetSpeakingCriteriaBySource(
+            prompts, SpeakingCriterionConfig.SourceAudio);
+        var maxAudioTokens = runtime.EvaluationGuardrails?.SpeakingAudioMaxOutputTokens is >= 100 and <= 4000
+            ? runtime.EvaluationGuardrails.SpeakingAudioMaxOutputTokens
+            : 1000;
         using var buffer = new MemoryStream();
         await audio.CopyToAsync(buffer, cancellationToken);
         if (buffer.Length is < 45 or > 1_000_000)
@@ -49,7 +48,7 @@ public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUs
             modalities = new[] { "text" },
             messages = new object[]
             {
-                new { role = "system", content = Instructions },
+                new { role = "system", content = instructions },
                 new
                 {
                     role = "user",
@@ -60,7 +59,7 @@ public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUs
                     }
                 }
             },
-            max_completion_tokens = 600,
+            max_completion_tokens = maxAudioTokens,
             store = false
         };
         using var request = client.CreateRequest("chat/completions", JsonContent.Create(payload));
@@ -72,13 +71,7 @@ public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUs
             var content = root.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
             if (string.IsNullOrWhiteSpace(content))
                 throw new JsonException("OpenAI audio returned empty text.");
-            var answer = content.Trim();
-            if (answer.StartsWith("```", StringComparison.Ordinal))
-            {
-                var start = answer.IndexOf('\n');
-                var end = answer.LastIndexOf("```", StringComparison.Ordinal);
-                if (start >= 0 && end > start) answer = answer[(start + 1)..end].Trim();
-            }
+            var answer = AiEvaluationVerificationHelper.StripCodeFence(content);
             using var document = JsonDocument.Parse(answer);
             var feedback = document.RootElement;
             var pronunciation = feedback.GetProperty("pronunciationAdvice").GetString()?.Trim();
@@ -86,18 +79,55 @@ public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUs
             if (string.IsNullOrWhiteSpace(pronunciation) || string.IsNullOrWhiteSpace(intonation)
                 || pronunciation.Length > 1000 || intonation.Length > 1000)
                 throw new JsonException("OpenAI audio feedback was incomplete.");
-            if (Regex.IsMatch(pronunciation + " " + intonation,
-                @"\b\d+(?:[.,]\d+)?\s*(?:/\s*(?:10|100)\b|điểm\b)|\bN[1-5]\b",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
-                throw new JsonException("OpenAI audio feedback contained a score or JLPT level.");
+
+            var parsedCriteria = ParseAudioCriteria(feedback, audioCriteria);
             var tokens = root.TryGetProperty("usage", out var usage)
                 && usage.TryGetProperty("total_tokens", out var total) ? total.GetInt32() : 0;
             await quota.RecordUsageAsync(userId, AiFeature.Grading, tokens, cancellationToken);
-            return new SpeakingAudioFeedback(pronunciation, intonation);
+            return new SpeakingAudioFeedback(pronunciation, intonation, parsedCriteria);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
         {
             throw new AiServiceException("AI không trả về nhận xét âm thanh hợp lệ.", ex);
         }
+    }
+
+    private static List<SpeakingAudioCriterionScore>? ParseAudioCriteria(
+        JsonElement feedback,
+        IReadOnlyList<SpeakingCriterionConfig> configuredCriteria)
+    {
+        if (configuredCriteria.Count == 0)
+            return null;
+
+        if (!feedback.TryGetProperty("criteria", out var criteriaElement) || criteriaElement.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var rawItems = new List<SpeakingAudioCriterionScore>();
+        foreach (var item in criteriaElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var name = item.TryGetProperty("name", out var n) ? n.GetString()?.Trim() : null;
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            if (!item.TryGetProperty("score", out var s) || s.ValueKind != JsonValueKind.Number || !s.TryGetDouble(out var score))
+                continue;
+            var comment = item.TryGetProperty("comment", out var c) ? c.GetString()?.Trim() ?? string.Empty : string.Empty;
+            rawItems.Add(new SpeakingAudioCriterionScore(name, score, comment));
+        }
+
+        var matched = new List<SpeakingAudioCriterionScore>(configuredCriteria.Count);
+        foreach (var cfg in configuredCriteria)
+        {
+            var hit = rawItems.FirstOrDefault(x =>
+                string.Equals(x.Name, cfg.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (hit is null) continue;
+            var maxScore = cfg.MaxScore > 0 ? cfg.MaxScore : 10d;
+            if (hit.Score < 0 || hit.Score > maxScore) continue;
+            matched.Add(new SpeakingAudioCriterionScore(
+                cfg.Name.Trim(),
+                Math.Round(hit.Score, 1, MidpointRounding.AwayFromZero),
+                hit.Comment));
+        }
+
+        return matched.Count > 0 ? matched : null;
     }
 }

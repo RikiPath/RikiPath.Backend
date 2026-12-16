@@ -36,6 +36,8 @@ public sealed class AiRuntimeConfigurationCache
         configuration.GetSection("Translation").Bind(fallback.Translation);
         configuration.GetSection("AppSettings:Ai").Bind(fallback.Ai);
         configuration.GetSection("Ai").Bind(fallback.Ai);
+        if (fallback.LearningPathCriteria is not { Count: > 0 })
+            fallback.LearningPathCriteria = DefaultLearningPathCriteriaSeed.CreateAll();
         Fallback = fallback;
         _current = fallback;
     }
@@ -164,11 +166,119 @@ public sealed class AiRuntimeConfigurationService(
         cache.Publish(settings);
     }
 
+    /// <summary>
+    /// Seeds the built-in JLPT learning-path criteria (PRE_N5 → N5 through N2 → N2) on startup when
+    /// no criteria have been configured yet, preserving any existing API keys, models, and secrets.
+    /// </summary>
+    public async Task EnsureDefaultLearningPathCriteriaSeededAsync(CancellationToken ct)
+    {
+        var row = await db.AiRuntimeConfigurations.SingleOrDefaultAsync(x => x.Id == 1, ct);
+        if (row is not null)
+        {
+            var (existingSettings, existingSecrets) = Decode(row);
+            var existingList = existingSettings.LearningPathCriteria ?? [];
+            var existingKeys = existingList
+                .Select(c => $"{c.StartingLevelCode?.Trim().ToUpperInvariant()}:{c.GoalLevelCode?.Trim().ToUpperInvariant()}")
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var seededDefaults = await BuildFilteredDefaultCriteriaAsync(ct);
+            var toAdd = seededDefaults
+                .Where(c => !existingKeys.Contains($"{c.StartingLevelCode}:{c.GoalLevelCode}"))
+                .Take(Math.Max(0, 16 - existingList.Count))
+                .ToList();
+
+            if (toAdd.Count == 0)
+            {
+                cache.Publish(existingSettings);
+                return;
+            }
+
+            var editable = PublicCopy(existingSettings);
+            editable.LearningPathCriteria = [.. existingList, .. toAdd];
+            row.SettingsJson = JsonSerializer.Serialize(editable, JsonOptions);
+            row.Revision += 1;
+            row.UpdatedAtUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            cache.Publish(WithSecrets(editable, existingSecrets));
+            return;
+        }
+
+        var fallback = Clone(cache.Fallback);
+        var secrets = new Secrets
+        {
+            OpenAiApiKey = fallback.OpenAi.ApiKey,
+            OpenRouterApiKey = fallback.OpenRouter.ApiKey,
+            GeminiApiKeys = fallback.Gemini.ApiKey.ToList()
+        };
+        var initialEditable = PublicCopy(fallback);
+        initialEditable.LearningPathCriteria = await BuildFilteredDefaultCriteriaAsync(ct);
+        var newRow = new AiRuntimeConfiguration
+        {
+            Id = 1,
+            SettingsJson = JsonSerializer.Serialize(initialEditable, JsonOptions),
+            ProtectedSecretsJson = _protector.Protect(JsonSerializer.Serialize(secrets, JsonOptions)),
+            Revision = 1,
+            UpdatedAtUtc = DateTime.UtcNow,
+        };
+        db.AiRuntimeConfigurations.Add(newRow);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            cache.Publish(WithSecrets(initialEditable, secrets));
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            // Another instance seeded row 1 first; refresh cache from DB.
+            db.Entry(newRow).State = EntityState.Detached;
+            await RefreshCacheAsync(ct);
+        }
+    }
+
+    private async Task<List<LearningPathCriteriaSet>> BuildFilteredDefaultCriteriaAsync(CancellationToken ct)
+    {
+        var defaults = DefaultLearningPathCriteriaSeed.CreateAll();
+        var activeSections = await db.CertificateSections.AsNoTracking()
+            .Where(section => !section.IsDeleted
+                && !section.CertificateLevel.IsDeleted
+                && !section.CertificateLevel.CertificateType.IsDeleted
+                && section.CertificateLevel.CertificateType.IsActive
+                && section.CertificateLevel.CertificateType.Name == "JLPT")
+            .Select(section => new
+            {
+                GoalLevelCode = section.CertificateLevel.Code.ToUpper(),
+                SectionCode = section.Code.ToUpper(),
+            })
+            .ToListAsync(ct);
+        var sectionKeys = activeSections
+            .Select(section => $"{section.GoalLevelCode}:{section.SectionCode}")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var activeSkills = (await db.LanguageSkills.AsNoTracking()
+                .Where(skill => !skill.IsDeleted && skill.Code != null)
+                .Select(skill => skill.Code!)
+                .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var set in defaults)
+        {
+            var goal = set.GoalLevelCode.Trim().ToUpperInvariant();
+            set.SectionSkillCriteria = set.SectionSkillCriteria
+                .Where(rule =>
+                    sectionKeys.Contains($"{goal}:{rule.CertificateSectionCode.Trim().ToUpperInvariant()}")
+                    && activeSkills.Contains(rule.LanguageSkillCode.Trim().ToUpperInvariant()))
+                .ToList();
+        }
+        return defaults;
+    }
+
     private (AiRuntimeSettings Settings, Secrets Secrets) Decode(AiRuntimeConfiguration? row)
     {
         if (row is null)
         {
             var fallback = Clone(cache.Fallback);
+            fallback.Prompts ??= AiPromptTemplatesSettings.CreateDefaults();
+            fallback.Prompts.EnsureDefaults();
+            fallback.EvaluationGuardrails ??= AiEvaluationGuardrailsSettings.CreateDefaults();
+            fallback.EvaluationGuardrails.EnsureDefaults();
             return (fallback, new Secrets
             {
                 OpenAiApiKey = fallback.OpenAi.ApiKey,
@@ -178,6 +288,10 @@ public sealed class AiRuntimeConfigurationService(
         }
         var settings = JsonSerializer.Deserialize<AiRuntimeSettings>(row.SettingsJson, JsonOptions)
             ?? throw new InvalidOperationException("Stored AI configuration is invalid.");
+        settings.Prompts ??= AiPromptTemplatesSettings.CreateDefaults();
+        settings.Prompts.EnsureDefaults();
+        settings.EvaluationGuardrails ??= AiEvaluationGuardrailsSettings.CreateDefaults();
+        settings.EvaluationGuardrails.EnsureDefaults();
         var secrets = DecodeSecrets(row);
         return (WithSecrets(settings, secrets), secrets);
     }
@@ -251,6 +365,8 @@ public sealed class AiRuntimeConfigurationService(
             error = "Danh sách tài khoản không giới hạn AI không hợp lệ.";
         else if (ValidateLearningPathCriteria(settings.LearningPathCriteria) is { } criteriaError)
             error = criteriaError;
+        else if (ValidatePromptsAndGuardrails(settings.Prompts, settings.EvaluationGuardrails) is { } promptError)
+            error = promptError;
         else if ((request.OpenAiApiKey?.Length ?? 0) > 4096
                  || (settings.OpenAi.ApiKey?.Length ?? 0) > 4096
                  || (request.OpenRouterApiKey?.Length ?? 0) > 4096
@@ -268,6 +384,166 @@ public sealed class AiRuntimeConfigurationService(
                  && !string.Equals(request.OpenAiApiKey.Trim(), settings.OpenAi.ApiKey.Trim(), StringComparison.Ordinal))
             error = "Chỉ gửi ApiKey một lần trong cấu hình OpenAI.";
         return error is null;
+    }
+
+    private static string? ValidatePromptsAndGuardrails(
+        AiPromptTemplatesSettings? prompts,
+        AiEvaluationGuardrailsSettings? guardrails)
+    {
+        if (prompts is not null)
+        {
+            var allPrompts = new[]
+            {
+                prompts.LearningPathSystemPrompt,
+                prompts.EssayGradingSystemPrompt,
+                prompts.SpeakingTranscriptSystemPrompt,
+                prompts.SpeakingAudioSystemPrompt,
+                prompts.HomeworkGradingSystemPrompt,
+                prompts.MockTestExplanationSystemPrompt,
+                prompts.ContentReviewSystemPrompt,
+                prompts.OcrHandwritingSystemPrompt,
+            };
+            if (allPrompts.Any(p => string.IsNullOrWhiteSpace(p) || p.Trim().Length > 12000))
+                return "Mỗi System Prompt AI phải có từ 1 đến 12.000 ký tự và không được để trống.";
+
+            if (prompts.WritingReferenceStandard?.Trim().Length > 150)
+                return "Tên khung tham chiếu chấm bài viết tối đa 150 ký tự.";
+            if (prompts.SpeakingReferenceStandard?.Trim().Length > 150)
+                return "Tên khung tham chiếu chấm bài nói tối đa 150 ký tự.";
+
+            if (prompts.EssayScoringCriteria is null || prompts.EssayScoringCriteria.Count is < 1 or > 10)
+                return "Cần cấu hình từ 1 đến 10 tiêu chí chấm bài viết.";
+            var uniqueCriteria = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var weightSum = 0;
+            foreach (var c in prompts.EssayScoringCriteria)
+            {
+                if (c is null || string.IsNullOrWhiteSpace(c.Name) || c.Name.Trim().Length > 100)
+                    return "Tên tiêu chí chấm bài viết phải từ 1 đến 100 ký tự.";
+                if ((c.Description?.Trim().Length ?? 0) > 500)
+                    return $"Mô tả tiêu chí bài viết \"{c.Name.Trim()}\" tối đa 500 ký tự.";
+                if (!uniqueCriteria.Add(c.Name.Trim()))
+                    return $"Tiêu chí chấm bài viết bị trùng tên: \"{c.Name.Trim()}\".";
+                if (c.MaxScore is <= 0 or > 100)
+                    return $"Điểm tối đa của tiêu chí \"{c.Name.Trim()}\" phải lớn hơn 0 và không quá 100.";
+                if (c.WeightPercent is < 1 or > 100)
+                    return $"Trọng số của tiêu chí \"{c.Name.Trim()}\" phải từ 1% đến 100%.";
+                weightSum += c.WeightPercent;
+            }
+            if (weightSum != 100)
+                return $"Tổng trọng số các tiêu chí chấm bài viết phải bằng 100% (hiện tại là {weightSum}%).";
+
+            if (ValidateBands(prompts.WritingScoringBands, "bài viết") is { } writingBandError)
+                return writingBandError;
+
+            if (prompts.SpeakingScoringCriteria is null || prompts.SpeakingScoringCriteria.Count is < 1 or > 10)
+                return "Cần cấu hình từ 1 đến 10 tiêu chí chấm bài nói.";
+            var uniqueSpeakingCriteria = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var speakingWeightSum = 0;
+            foreach (var c in prompts.SpeakingScoringCriteria)
+            {
+                if (c is null || string.IsNullOrWhiteSpace(c.Name) || c.Name.Trim().Length > 100)
+                    return "Tên tiêu chí chấm bài nói phải từ 1 đến 100 ký tự.";
+                if ((c.Description?.Trim().Length ?? 0) > 500)
+                    return $"Mô tả tiêu chí bài nói \"{c.Name.Trim()}\" tối đa 500 ký tự.";
+                if (!uniqueSpeakingCriteria.Add(c.Name.Trim()))
+                    return $"Tiêu chí chấm bài nói bị trùng tên: \"{c.Name.Trim()}\".";
+                if (c.MaxScore is <= 0 or > 100)
+                    return $"Điểm tối đa của tiêu chí bài nói \"{c.Name.Trim()}\" phải lớn hơn 0 và không quá 100.";
+                if (c.WeightPercent is < 1 or > 100)
+                    return $"Trọng số của tiêu chí bài nói \"{c.Name.Trim()}\" phải từ 1% đến 100%.";
+                var source = c.EvaluationSource?.Trim();
+                if (!string.Equals(source, SpeakingCriterionConfig.SourceTranscript, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(source, SpeakingCriterionConfig.SourceAudio, StringComparison.OrdinalIgnoreCase))
+                    return $"Nguồn chấm của tiêu chí bài nói \"{c.Name.Trim()}\" phải là Transcript hoặc Audio.";
+                speakingWeightSum += c.WeightPercent;
+            }
+            if (speakingWeightSum != 100)
+                return $"Tổng trọng số các tiêu chí chấm bài nói phải bằng 100% (hiện tại là {speakingWeightSum}%).";
+
+            if (ValidateBands(prompts.SpeakingScoringBands, "bài nói") is { } speakingBandError)
+                return speakingBandError;
+
+            if (prompts.HomeworkLevelRubrics is null || prompts.HomeworkLevelRubrics.Count is < 1 or > 10)
+                return "Cần cấu hình ít nhất 1 rubric bài tập theo cấp độ JLPT.";
+            if (prompts.HomeworkLevelRubrics.Any(kv => string.IsNullOrWhiteSpace(kv.Key) || string.IsNullOrWhiteSpace(kv.Value) || kv.Value.Length > 2000))
+                return "Rubric bài tập theo cấp độ không được để trống và tối đa 2.000 ký tự.";
+        }
+
+        if (guardrails is not null)
+        {
+            if (guardrails.LearningPathPlanDays is < 1 or > 90)
+                return "Số ngày tạo lộ trình ôn luyện AI phải từ 1 đến 90 ngày.";
+            if (guardrails.MaxAiRetryAttempts is < 1 or > 5)
+                return "Số lần AI thử lại phải từ 1 đến 5.";
+            if (guardrails.MaxSubmissionTextLength is < 200 or > 20000)
+                return "Giới hạn độ dài bài làm chấm AI phải từ 200 đến 20.000 ký tự.";
+            if (guardrails.ShortPathMaxOutputTokens is < 500 or > 100000
+                || guardrails.SpeakingAudioMaxOutputTokens is < 100 or > 4000
+                || guardrails.MockTestExplanationMaxOutputTokens is < 200 or > 8000)
+                return "Giới hạn token đầu ra cho các tính năng AI nằm ngoài phạm vi cho phép.";
+            if (guardrails.PlanningSkillPassThresholdPercent is < 40d or > 100d)
+                return "Ngưỡng đạt kỹ năng để lập lộ trình phải từ 40% đến 100%.";
+            if (guardrails.MaxScoreFormulaDeviationPoints is < 0d or > 30d)
+                return "Ngưỡng lệch điểm công thức tối đa phải từ 0 đến 30 điểm.";
+            if (guardrails.CrossCheckMaxDiffPoints is < 1d or > 50d)
+                return "Ngưỡng lệch kiểm chứng chéo 2 lượt phải từ 1 đến 50 điểm.";
+            if (guardrails.BenchmarkPassTolerancePoints is < 0d or > 30d)
+                return "Sai số cho phép khi kiểm định mẫu chuẩn phải từ 0 đến 30 điểm.";
+            if (!string.IsNullOrWhiteSpace(guardrails.CrossCheckModel) && guardrails.CrossCheckModel.Length > 150)
+                return "Tên model kiểm chứng chéo tối đa 150 ký tự.";
+            if (guardrails.BenchmarkCases is { Count: > 20 })
+                return "Bộ mẫu kiểm định AI tối đa 20 bài mẫu.";
+            if (guardrails.BenchmarkCases is not null)
+            {
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in guardrails.BenchmarkCases)
+                {
+                    if (item is null || string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Name))
+                        return "Mỗi mẫu kiểm định AI phải có mã và tên rõ ràng.";
+                    if (!ids.Add(item.Id.Trim()))
+                        return $"Mã mẫu kiểm định AI bị trùng: \"{item.Id.Trim()}\".";
+                    if (string.IsNullOrWhiteSpace(item.SampleText) || item.SampleText.Length > 4000)
+                        return $"Nội dung bài mẫu \"{item.Name}\" không được để trống và tối đa 4.000 ký tự.";
+                    if (item.ExpectedMinScore is < 0 or > 100 || item.ExpectedMaxScore is < 0 or > 100
+                        || item.ExpectedMinScore > item.ExpectedMaxScore)
+                        return $"Khoảng điểm kỳ vọng của mẫu \"{item.Name}\" phải nằm trong 0–100 và min <= max.";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ValidateBands(IReadOnlyList<GradingBandConfig>? bands, string skillLabel)
+    {
+        if (bands is null || bands.Count is < 1 or > 15)
+            return $"Cần cấu hình từ 1 đến 15 mức band cho {skillLabel}.";
+
+        var uniqueCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ordered = new List<GradingBandConfig>(bands.Count);
+        foreach (var b in bands)
+        {
+            if (b is null || string.IsNullOrWhiteSpace(b.Code) || b.Code.Trim().Length > 40)
+                return $"Mã band của {skillLabel} phải từ 1 đến 40 ký tự.";
+            if (!uniqueCodes.Add(b.Code.Trim()))
+                return $"Mã band của {skillLabel} bị trùng: \"{b.Code.Trim()}\".";
+            if (string.IsNullOrWhiteSpace(b.Label) || b.Label.Trim().Length > 100)
+                return $"Tên hiển thị band \"{b.Code.Trim()}\" của {skillLabel} phải từ 1 đến 100 ký tự.";
+            if ((b.Descriptor?.Trim().Length ?? 0) > 500)
+                return $"Mô tả band \"{b.Label.Trim()}\" của {skillLabel} tối đa 500 ký tự.";
+            if (b.MinScore is < 0 or > 100 || b.MaxScore is < 0 or > 100 || b.MinScore > b.MaxScore)
+                return $"Khoảng điểm band \"{b.Label.Trim()}\" của {skillLabel} phải nằm trong 0–100 và min <= max.";
+            ordered.Add(b);
+        }
+
+        ordered.Sort((a, b) => a.MinScore.CompareTo(b.MinScore));
+        for (var i = 1; i < ordered.Count; i++)
+        {
+            if (ordered[i].MinScore <= ordered[i - 1].MaxScore)
+                return $"Khoảng điểm của band \"{ordered[i - 1].Label.Trim()}\" và \"{ordered[i].Label.Trim()}\" ({skillLabel}) bị chồng lấn.";
+        }
+
+        return null;
     }
 
     private static string? ValidateLearningPathCriteria(IReadOnlyList<LearningPathCriteriaSet>? criteriaSets)
@@ -444,7 +720,7 @@ public sealed class AiRuntimeConfigurationStartupLoader(
         {
             using var scope = scopes.CreateScope();
             await scope.ServiceProvider.GetRequiredService<AiRuntimeConfigurationService>()
-                .RefreshCacheAsync(stoppingToken);
+                .EnsureDefaultLearningPathCriteriaSeededAsync(stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

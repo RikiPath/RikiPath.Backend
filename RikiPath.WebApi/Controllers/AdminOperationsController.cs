@@ -9,6 +9,7 @@ using RikiPath.Application.Helpers;
 using RikiPath.Application.IServices;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
+using RikiPath.Domain.MentorScheduling;
 
 namespace RikiPath.WebApi.Controllers;
 
@@ -27,14 +28,17 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
         bool includeDisabled = false,
         CancellationToken ct = default)
     {
-        var query = uow.UserAccounts.Query().AsNoTracking();
+        IQueryable<UserAccount> query = uow.UserAccounts.Query().AsNoTracking()
+            .Include(x => x.MentorProfile);
         if (!includeInactive && !includeDisabled)
             query = query.Where(x => !x.IsDeleted);
         if (role is not null)
             query = query.Where(x => x.Role == role);
 
         var users = await query.OrderBy(x => x.Id).ToListAsync(ct);
-        return Ok(users.Select(UserDto).ToList());
+        var mentorIds = users.Where(u => u.Role == Role.Mentor).Select(u => u.Id).ToList();
+        var teachingByMentor = await LoadActiveTeachingLevelsByMentorAsync(mentorIds, ct);
+        return Ok(users.Select(u => UserDto(u, teachingByMentor.GetValueOrDefault(u.Id))).ToList());
     }
 
     /// <summary>Lấy thông tin một tài khoản theo ID.</summary>
@@ -42,12 +46,19 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
     public async Task<IActionResult> GetUser(int id, CancellationToken ct)
     {
         var user = await uow.UserAccounts.Query().AsNoTracking()
+            .Include(x => x.MentorProfile)
             .Include(x => x.TargetCertificateLevel)
             .Include(x => x.AssessedCertificateLevel)
             .Include(x => x.StartingCertificateLevel)
             .Include(x => x.SelfDeclaredCertificateLevel)
             .FirstOrDefaultAsync(x => x.Id == id, ct);
-        return user is null ? NotFound(new { errorMessage = "Không tìm thấy người dùng." }) : Ok(UserDto(user));
+        if (user is null)
+            return NotFound(new { errorMessage = "Không tìm thấy người dùng." });
+
+        var teachingLevels = user.Role == Role.Mentor
+            ? (await LoadActiveTeachingLevelsByMentorAsync([user.Id], ct)).GetValueOrDefault(user.Id)
+            : null;
+        return Ok(UserDto(user, teachingLevels));
     }
 
     /// <summary>Tạo tài khoản Giáo viên hoặc Content Author với mật khẩu mặc định.</summary>
@@ -62,6 +73,17 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
         var email = r.Email.Trim().ToLowerInvariant();
         if (await uow.UserAccounts.AnyAsync(x => x.Email != null && x.Email.ToLower() == email, ct))
             return Conflict(new { error = "Email đã được sử dụng.", errorMessage = "Email đã được sử dụng." });
+
+        string? resolvedJlptLevel = null;
+        List<string> resolvedTeachingCodes = [];
+        if (r.Role == Role.Mentor)
+        {
+            var (ok, errorMsg, jlptLevel, teachingCodes) = ResolveMentorLevelInput(r.JlptLevel, r.TeachingLevelCodes);
+            if (!ok)
+                return BadRequest(new { error = errorMsg, errorMessage = errorMsg });
+            resolvedJlptLevel = jlptLevel;
+            resolvedTeachingCodes = teachingCodes;
+        }
 
         var actor = claimService.GetUserClaim();
         var admin = await uow.UserAccounts.GetByIdAsync(actor.Id, ct);
@@ -84,6 +106,15 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
             CreatedDate = now,
         };
 
+        List<CertificateLevel> matchedLevels = [];
+        if (user.Role == Role.Mentor && resolvedTeachingCodes.Count > 0)
+        {
+            matchedLevels = await uow.CertificateLevels.Query().AsNoTracking()
+                .Where(l => !l.IsDeleted && !l.CertificateType.IsDeleted && l.CertificateType.IsActive
+                    && resolvedTeachingCodes.Contains(l.Code))
+                .ToListAsync(ct);
+        }
+
         await uow.ExecuteInTransactionAsync(async token =>
         {
             await uow.UserAccounts.AddAsync(user, token);
@@ -91,14 +122,32 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
 
             if (user.Role == Role.Mentor)
             {
-                await uow.MentorProfiles.AddAsync(new MentorProfile
+                var profile = new MentorProfile
                 {
                     MentorId = user.Id,
+                    JlptLevel = resolvedJlptLevel,
                     VerificationStatus = MentorVerificationStatus.Approved,
                     ReviewedAt = now,
                     ReviewedByAdminName = adminName,
                     CreatedDate = now,
-                }, token);
+                };
+                await uow.MentorProfiles.AddAsync(profile, token);
+                user.MentorProfile = profile;
+
+                if (uow.MentorTeachingQualifications is not null && matchedLevels.Count > 0)
+                {
+                    foreach (var lvl in matchedLevels)
+                    {
+                        await uow.MentorTeachingQualifications.AddAsync(new MentorTeachingQualification
+                        {
+                            MentorUserId = user.Id,
+                            CertificateLevelId = lvl.Id,
+                            IsActive = true,
+                            VerifiedByAdminId = actor.Id,
+                            VerifiedAtUtc = now,
+                        }, token);
+                    }
+                }
             }
 
             await uow.AdminAuditLogs.AddAsync(new AdminAuditLog
@@ -107,13 +156,22 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
                 EntityType = "UserAccount",
                 EntityId = user.Id,
                 Action = "Created",
-                AfterJson = JsonSerializer.Serialize(new { user.Id, user.Email, Role = user.Role.ToString(), IsActive = true, MentorVerificationStatus = user.Role == Role.Mentor ? MentorVerificationStatus.Approved.ToString() : null }),
+                AfterJson = JsonSerializer.Serialize(new
+                {
+                    user.Id,
+                    user.Email,
+                    Role = user.Role.ToString(),
+                    IsActive = true,
+                    MentorVerificationStatus = user.Role == Role.Mentor ? MentorVerificationStatus.Approved.ToString() : null,
+                    JlptLevel = resolvedJlptLevel,
+                    TeachingLevels = resolvedTeachingCodes.Count > 0 ? resolvedTeachingCodes : null,
+                }),
                 CreatedAtUtc = now,
             }, token);
             await uow.SaveChangesAsync(token);
         }, ct);
 
-        return CreatedAtAction(nameof(GetUser), new { id = user.Id }, UserDto(user));
+        return CreatedAtAction(nameof(GetUser), new { id = user.Id }, UserDto(user, resolvedTeachingCodes));
     }
 
     /// <summary>Cập nhật thông tin hồ sơ, role hoặc trạng thái hoạt động của tài khoản.</summary>
@@ -243,7 +301,14 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
     {
         var now = DateTime.UtcNow;
         var hasCohorts = await uow.StudyCohorts.Query()
-            .AnyAsync(c => c.MentorId == mentorId && c.Status == "Published" && c.EndsAt > now, ct);
+            .AnyAsync(c => (c.Status == RikiPath.Domain.StudyCohortStatuses.Published
+                    || c.Status == RikiPath.Domain.StudyCohortStatuses.Teaching)
+                && c.EndsAt > now
+                && (c.MentorId == mentorId
+                    || c.Sessions.Any(s => s.Availability != null
+                        && !s.Availability.IsDeleted
+                        && s.Availability.MentorId == mentorId
+                        && s.Availability.EndTime > now)), ct);
         if (hasCohorts) return true;
 
         var hasPendingInvitations = await uow.StudyCohortMentorInvitations.Query()
@@ -254,7 +319,72 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
             .AnyAsync(a => a.MentorId == mentorId && !a.IsDeleted && a.IsApproved && a.BookedCount > 0 && a.StartTime > now, ct);
     }
 
-    private static object UserDto(UserAccount u) => new
+    private async Task<Dictionary<int, List<string>>> LoadActiveTeachingLevelsByMentorAsync(
+        List<int> mentorIds, CancellationToken ct)
+    {
+        if (mentorIds.Count == 0 || uow.MentorTeachingQualifications is null)
+            return new Dictionary<int, List<string>>();
+
+        var rows = await uow.MentorTeachingQualifications.Query().AsNoTracking()
+            .Include(q => q.CertificateLevel)
+            .Where(q => mentorIds.Contains(q.MentorUserId) && q.IsActive && q.RevokedAtUtc == null)
+            .Select(q => new { q.MentorUserId, q.CertificateLevel.Code })
+            .ToListAsync(ct);
+
+        return rows
+            .GroupBy(r => r.MentorUserId)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(x => x.Code)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(MentorSlotPolicy.GetJlptRank)
+                    .ToList());
+    }
+
+    private static (bool Ok, string? Error, string? JlptLevel, List<string> TeachingCodes) ResolveMentorLevelInput(
+        string? rawJlptLevel, List<string>? rawTeachingCodes)
+    {
+        var normalizedJlpt = string.IsNullOrWhiteSpace(rawJlptLevel)
+            ? null
+            : rawJlptLevel.Trim().ToUpperInvariant();
+        if (normalizedJlpt is not null && MentorSlotPolicy.GetJlptRank(normalizedJlpt) == 0)
+            return (false, "Trình độ JLPT của Giáo viên phải là N5, N4, N3, N2 hoặc N1.", null, []);
+
+        var cleanedCodes = (rawTeachingCodes ?? [])
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var invalidTeaching = cleanedCodes.FirstOrDefault(c => !MentorSlotPolicy.IsSupportedClassLevel(c));
+        if (invalidTeaching is not null)
+            return (false, $"Cấp độ giảng dạy không hợp lệ: {invalidTeaching}. Chỉ hỗ trợ N5, N4, N3, N2.", null, []);
+
+        if (normalizedJlpt is null && cleanedCodes.Count == 0)
+            return (false, "Vui lòng chọn trình độ JLPT và cấp độ giảng dạy cho Giáo viên.", null, []);
+
+        if (cleanedCodes.Count == 0 && normalizedJlpt is not null)
+        {
+            var rank = MentorSlotPolicy.GetJlptRank(normalizedJlpt);
+            cleanedCodes = new[] { "N5", "N4", "N3", "N2" }
+                .Where(code => MentorSlotPolicy.CanMentorTeachLevel(rank, code))
+                .ToList();
+        }
+
+        if (normalizedJlpt is null && cleanedCodes.Count > 0)
+        {
+            normalizedJlpt = cleanedCodes
+                .OrderByDescending(MentorSlotPolicy.GetJlptRank)
+                .First();
+        }
+
+        var orderedCodes = cleanedCodes
+            .OrderBy(MentorSlotPolicy.GetJlptRank)
+            .ToList();
+        return (true, null, normalizedJlpt, orderedCodes);
+    }
+
+    private static object UserDto(UserAccount u, List<string>? teachingLevels = null) => new
     {
         u.Id,
         u.Email,
@@ -267,6 +397,8 @@ public class AdminOperationsController(IUnitOfWork uow, IClaimService claimServi
         IsActive = !u.IsDeleted,
         u.CreatedDate,
         LastActivityAt = u.ModifiedDate ?? u.CreatedDate,
+        JlptLevel = u.MentorProfile?.JlptLevel,
+        TeachingLevels = teachingLevels ?? [],
         TargetJlptLevel = u.TargetCertificateLevel?.Code,
         AssessedJlptLevel = u.AssessedCertificateLevel?.Code,
         StartingJlptLevel = u.StartingCertificateLevel?.Code,
@@ -284,6 +416,8 @@ public sealed class AdminCreateUserRequest
     public string? FullName { get; set; }
     public string? PhoneNumber { get; set; }
     public Role Role { get; set; } = Role.Learner;
+    public string? JlptLevel { get; set; }
+    public List<string>? TeachingLevelCodes { get; set; }
 }
 
 public sealed class AdminUpdateUserRequest

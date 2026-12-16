@@ -38,13 +38,15 @@ namespace RikiPath.WebApi.Controllers
             if (setupState is null)
                 return StatusCode(StatusCodes.Status404NotFound, ApiResponse<LearningPathResponse>.NotFound("Không tìm thấy người dùng."));
 
+            var missing = new List<(string Label, string ErrorCode, System.Net.HttpStatusCode StatusCode)>();
+
             // Never allow request body level IDs to bypass confirmed Learning Goal prerequisite.
             if (!setupState.HasConfirmedGoal)
             {
-                var fail = ApiResponse<LearningPathResponse>.Fail(
-                    "Vui lòng thiết lập mục tiêu JLPT (N5–N2) trước khi tạo lộ trình học AI.",
-                    System.Net.HttpStatusCode.BadRequest, errorCode: "LEARNING_PATH_GOAL_REQUIRED");
-                return StatusCode((int)fail.StatusCode, fail);
+                missing.Add((
+                    "mục tiêu học tập JLPT (cấp độ bắt đầu và mục tiêu N5–N2)",
+                    "LEARNING_PATH_GOAL_REQUIRED",
+                    System.Net.HttpStatusCode.BadRequest));
             }
 
             if (requestedTargetLevelId.HasValue && requestedTargetLevelId != setupState.TargetJlptLevelId)
@@ -53,32 +55,36 @@ namespace RikiPath.WebApi.Controllers
                     userId, requestedTargetLevelId.Value, cancellationToken);
                 if (!hasPlacementForTarget)
                 {
-                    var fail = ApiResponse<LearningPathResponse>.Fail(
-                        "Bạn cần hoàn thành bài đánh giá năng lực hợp lệ và tương thích cho cấp độ mục tiêu này trước khi tạo lộ trình AI.",
-                        System.Net.HttpStatusCode.Conflict, errorCode: "LEARNING_PATH_PLACEMENT_REQUIRED");
-                    return StatusCode((int)fail.StatusCode, fail);
+                    missing.Add((
+                        "kết quả bài đánh giá năng lực (Placement) hợp lệ cho cấp độ mục tiêu đã chọn",
+                        "LEARNING_PATH_PLACEMENT_REQUIRED",
+                        System.Net.HttpStatusCode.Conflict));
                 }
-                return null;
             }
-
-            if (!setupState.AiRoadmapEligible)
+            else if (!setupState.AiRoadmapEligible)
             {
                 var errorCode = setupState.PlacementCompatibilityStatus == "INSUFFICIENT_FOR_TARGET"
                     ? "PLACEMENT_INSUFFICIENT_FOR_TARGET"
                     : "LEARNING_PATH_PLACEMENT_REQUIRED";
-                var message = setupState.PlacementCompatibilityStatus == "INSUFFICIENT_FOR_TARGET"
-                    ? (setupState.PlacementCompatibilityReason ?? "Kết quả đánh giá hiện tại chưa đủ dữ liệu năng lực cho mục tiêu này. Vui lòng hoàn thành đánh giá bổ sung.")
-                    : setupState.IsPlacementExplicitlySkipped
-                        ? "Bạn đã chọn bỏ qua đánh giá năng lực. Hãy hoàn thành bài đánh giá năng lực để mở khóa lộ trình cá nhân hóa AI."
-                        : "Bạn cần hoàn thành bài đánh giá năng lực hợp lệ trước khi tạo lộ trình cá nhân hóa AI.";
-
-                var fail = ApiResponse<LearningPathResponse>.Fail(
-                    message,
-                    System.Net.HttpStatusCode.Conflict, errorCode: errorCode);
-                return StatusCode((int)fail.StatusCode, fail);
+                var label = setupState.PlacementCompatibilityStatus == "INSUFFICIENT_FOR_TARGET"
+                    ? "dữ liệu bài đánh giá năng lực đủ cho cấp độ mục tiêu (cần làm thêm bài đánh giá bổ sung)"
+                    : !string.IsNullOrWhiteSpace(setupState.TargetJlptLevelName)
+                        ? $"kết quả bài đánh giá năng lực (Placement) hợp lệ cho mục tiêu {setupState.TargetJlptLevelName}"
+                        : "kết quả bài đánh giá năng lực (Placement) hợp lệ";
+                missing.Add((label, errorCode, System.Net.HttpStatusCode.Conflict));
             }
 
-            return null;
+            if (missing.Count == 0)
+                return null;
+
+            var labels = missing.Select(item => item.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var primary = missing[0];
+            var fail = ApiResponse<LearningPathResponse>.Fail(
+                LearningPathService.FormatMissingInputsMessage(labels),
+                labels.Count == 1 ? primary.StatusCode : System.Net.HttpStatusCode.BadRequest,
+                errorCode: labels.Count == 1 ? primary.ErrorCode : "LEARNING_PATH_MISSING_INPUTS",
+                errors: labels);
+            return StatusCode((int)fail.StatusCode, fail);
         }
         /// <summary>Lấy lộ trình học gần nhất đã được tạo cho Learner hiện tại.</summary>
         /// <remarks>Không tự gọi AI. Result là null khi người học chưa từng tạo lộ trình.</remarks>

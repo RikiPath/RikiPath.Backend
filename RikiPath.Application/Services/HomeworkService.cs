@@ -35,7 +35,8 @@ public sealed partial class HomeworkService(
     INotificationService? notificationService = null,
     Microsoft.Extensions.Caching.Memory.IMemoryCache? memoryCache = null,
     Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? dataProtection = null,
-    Microsoft.Extensions.Logging.ILogger<HomeworkService>? logger = null)
+    Microsoft.Extensions.Logging.ILogger<HomeworkService>? logger = null,
+    Microsoft.Extensions.Options.IOptions<AiRuntimeSettings>? aiRuntimeOptions = null)
 {
     private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     private static readonly string[] SupportedLevels = ["N5", "N4", "N3", "N2", "N1"];
@@ -670,10 +671,10 @@ public sealed partial class HomeworkService(
         var score = request.Score ?? (request.PublishAiDraft ? target.AiDraftScore : null);
         if (string.IsNullOrWhiteSpace(feedback))
             return ApiResponse<HomeworkPublishedGradeView>.Fail("Vui lòng nhập nhận xét trước khi công bố cho học viên.");
-        if (score is null)
+        if (score is < 0 or > 100)
             return ApiResponse<HomeworkPublishedGradeView>.Fail("Nhập điểm từ 0 đến 100 trước khi công bố.");
         var published = await PublishGradeCoreAsync(assignmentId,
-            new PublishHomeworkGradeRequest(submissionId, (decimal)score.Value, feedback,
+            new PublishHomeworkGradeRequest(submissionId, score.HasValue ? (decimal)score.Value : null, feedback,
                 request.Corrections, request.QuestionReviews), request.Passed, ct, request.ExpectedRevision);
         return published.IsSuccess
             ? ApiResponse<HomeworkPublishedGradeView>.Success(new HomeworkPublishedGradeView(request.Passed, published.Result!.Score,

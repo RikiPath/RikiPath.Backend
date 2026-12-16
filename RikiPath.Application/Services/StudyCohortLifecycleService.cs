@@ -94,7 +94,7 @@ public sealed partial class StudyCourseService
         if (isShift)
             Check("COHORT_HAS_NO_SESSIONS", ordered.Count > 0, "Lớp chưa có buổi học nào để dời.", HttpStatusCode.UnprocessableEntity);
         Check("COHORT_SESSION_LOCKED", ordered.All(s => s.Availability.IsApproved && !s.Availability.IsDeleted
-                && s.Availability.RejectedAt == null && s.Availability.ChangeRequestedAt == null && s.Availability.MentorId == cohort.MentorId),
+                && s.Availability.RejectedAt == null && !(s.Availability.ChangeRequestedAt != null && string.IsNullOrWhiteSpace(s.Availability.ChangeResolution)) && s.Availability.MentorId == cohort.MentorId),
             "Có buổi học đang chờ điều chỉnh lịch hoặc không còn thuộc Giáo viên phụ trách của lớp.");
         Check("COHORT_SCHEDULE_CHANGE_PENDING", !await uow.CourseScheduleRequests.Query()
                 .AnyAsync(x => x.Status == "Pending" && x.Course.CohortId == cohortId, ct),
@@ -518,103 +518,9 @@ public sealed partial class StudyCourseService
         return result;
     });
 
-    public Task<ApiResponse<object>> MentorCancelRecruitingCohortAsync(int cohortId, CancelCohortEnrollmentRequest? request, CancellationToken ct) => Run(async () =>
-    {
-        if (Actor.Role != Role.Mentor)
-            throw new UnauthorizedAccessException();
-
-        var reason = string.IsNullOrWhiteSpace(request?.Reason)
-            ? "Giáo viên tự hủy lớp đang tuyển sinh khi chưa có học viên."
-            : request!.Reason!.Trim();
-        Rule(reason.Length <= 1000, "COHORT_CANCEL_REASON_TOO_LONG", "Lý do hủy lớp tối đa 1000 ký tự.");
-
-        object result = new { };
-        int? cancelMentorId = null;
-        await uow.ExecuteInTransactionAsync(async token =>
-        {
-            await uow.StudyCourses.LockCohortAsync(cohortId, token);
-            var cohort = await CohortWithSchedulingDetails.SingleOrDefaultAsync(x => x.Id == cohortId, token);
-            Rule(cohort is not null, "COHORT_NOT_FOUND", "Không tìm thấy lớp.", HttpStatusCode.NotFound);
-            if (cohort!.MentorId != Actor.Id)
-                throw new UnauthorizedAccessException();
-
-            if (cohort.Status == "Cancelled")
-            {
-                result = new
-                {
-                    CohortId = cohort.Id,
-                    CohortStatus = cohort.Status,
-                    cohort.CancellationReason,
-                    cohort.CancelledAtUtc,
-                    Idempotent = true,
-                };
-                return;
-            }
-
-            Rule(cohort.Status == "Published", "COHORT_NOT_RECRUITING",
-                "Chỉ có thể tự hủy lớp đang ở trạng thái tuyển sinh.", HttpStatusCode.Conflict);
-
-            var now = DateTime.UtcNow;
-            var blockers = cohort.Enrollments.Select(e => PaymentBlockerOf(e, now)).OfType<CohortPaymentBlocker>().ToList();
-            var confirmed = cohort.Enrollments.Count(e => e.PaymentStatus is "Paid" or "PartiallyRefunded"
-                && e.Status is not ("PaymentReview" or "Cancelled" or "Transferred" or "PendingPayment" or "PaymentExpired" or "PaymentFailed")
-                && ReservesSeat(e, now));
-
-            Rule(confirmed == 0, "COHORT_HAS_CONFIRMED_LEARNERS",
-                $"Lớp đã có {confirmed} học viên xác nhận; không thể tự hủy lớp.");
-            Rule(!blockers.Any(b => b.Kind == "PaymentReview"), "COHORT_PAYMENT_REVIEW_OPEN",
-                "Lớp có giao dịch thanh toán đang chờ Quản trị viên xem xét; chưa thể tự hủy lớp.");
-            Rule(!blockers.Any(b => b.Kind is "CheckoutHold" or "AwaitingReconciliation"), "COHORT_PAYMENT_PENDING",
-                "Lớp đang có học viên giữ chỗ thanh toán hoặc đơn chờ đối soát; chưa thể tự hủy lớp.");
-
-            await uow.StudyCourses.LockScheduleAsync(cohort.MentorId, cohort.MentorId, token);
-
-            cohort.Status = "Cancelled";
-            cohort.CancellationReason = reason;
-            cohort.CancelledAtUtc = now;
-            cohort.EnrollmentClosedAtUtc ??= now;
-            cohort.Revision++;
-
-            var releasedCount = 0;
-            foreach (var session in cohort.Sessions)
-            {
-                if (session.Availability is not null && !session.Availability.IsDeleted && session.Availability.StartTime > now.AddMinutes(-15))
-                {
-                    session.Availability.IsDeleted = true;
-                    session.Availability.ModifiedDate = now;
-                    session.Availability.ChangeResolution = reason;
-                    releasedCount++;
-                }
-            }
-
-            // Hủy mọi yêu cầu dời/hủy lớp đang chờ nếu có
-            var pendingReqs = await uow.CohortScheduleRequests.Query()
-                .Include(x => x.History)
-                .Where(x => x.CohortId == cohort.Id && x.Status == CohortScheduleRequest.Pending)
-                .ToListAsync(token);
-            foreach (var pendingReq in pendingReqs)
-            {
-                pendingReq.Status = CohortScheduleRequest.Withdrawn;
-                pendingReq.Revision++;
-                AddScheduleRequestEvent(pendingReq, "Withdrawn", "Giáo viên đã tự hủy lớp đang tuyển sinh.");
-            }
-
-            await uow.SaveChangesAsync(token);
-            cancelMentorId = cohort.MentorId;
-            result = new
-            {
-                CohortId = cohort.Id,
-                CohortStatus = cohort.Status,
-                cohort.CancellationReason,
-                cohort.CancelledAtUtc,
-                ReleasedSlotsCount = releasedCount,
-                Idempotent = false,
-            };
-        }, ct);
-
-        if (cancelMentorId is > 0)
-            await NotifyUsersCounterAsync([cancelMentorId.Value], "cohort_cancelled", ct);
-
-        return result;
-    });
+    public Task<ApiResponse<object>> MentorCancelRecruitingCohortAsync(int cohortId, CancelCohortEnrollmentRequest? request, CancellationToken ct)
+        => Task.FromResult(ApiResponse<object>.Fail(
+            "Giáo viên không có quyền hủy mở tuyển sinh lớp học. Vui lòng liên hệ Quản trị viên nếu cần điều chỉnh.",
+            HttpStatusCode.Forbidden,
+            "MENTOR_CANCEL_RECRUITING_DISABLED"));
 }

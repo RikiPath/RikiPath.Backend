@@ -206,17 +206,8 @@ public sealed class CohortEnrollmentDeadlineService(
             {
                 if (pending.PaymentExpiresAt.HasValue && pending.PaymentExpiresAt.Value > nowUtc)
                 {
-                    // Có học viên đang giữ chỗ thanh toán hợp lệ chưa hết hạn -> chờ đối soát trước khi tự hủy lớp.
-                    var liveStatus = await TryQueryPayOsStatusAsync(pending, token);
-                    if (liveStatus is not null
-                        && string.Equals(liveStatus.Status?.Trim(), "PAID", StringComparison.OrdinalIgnoreCase)
-                        && liveStatus.AmountPaid >= pending.Amount)
-                    {
-                        MarkPendingPaymentForAdminReview(pending, liveStatus.PaymentLinkId, nowUtc, adminIds);
-                        continue;
-                    }
-
-                    // Nếu không còn đủ thời gian giữ chỗ và chưa thanh toán, không xác nhận học viên.
+                    // Có học viên đang giữ chỗ thanh toán hợp lệ chưa hết hạn -> giữ nguyên để webhook / đối soát hoàn tất,
+                    // không tự hủy hoặc đẩy vào PaymentReview trước khi giữ chỗ hết hạn.
                     continue;
                 }
 
@@ -268,6 +259,15 @@ public sealed class CohortEnrollmentDeadlineService(
                 && e.Status == "PendingPayment"
                 && e.PaymentExpiresAt.HasValue
                 && e.PaymentExpiresAt.Value > nowUtc);
+
+            if (activeUnexpiredHolds > 0)
+            {
+                // Vẫn còn giữ chỗ thanh toán sống chưa hết hạn: lưu kết quả đối soát và hoãn chốt lớp
+                // để tránh học viên thanh toán đúng hạn bị rơi vào PaymentReview.
+                await db.SaveChangesAsync(token);
+                outcome = new CohortDeadlineProcessResult(false, "DeferredActiveHolds", ConfirmedCount: confirmedCount);
+                return;
+            }
 
             if (confirmedCount >= 1)
             {
@@ -334,14 +334,6 @@ public sealed class CohortEnrollmentDeadlineService(
 
                 await db.SaveChangesAsync(token);
                 outcome = new CohortDeadlineProcessResult(true, "ClosedWithLearners", ConfirmedCount: confirmedCount);
-                return;
-            }
-
-            if (activeUnexpiredHolds > 0)
-            {
-                // Vẫn còn giữ chỗ thanh toán sống chưa hết hạn: lưu kết quả đối soát và đợi giữ chỗ hoàn tất hoặc hết hạn.
-                await db.SaveChangesAsync(token);
-                outcome = new CohortDeadlineProcessResult(false, "DeferredActiveHolds");
                 return;
             }
 

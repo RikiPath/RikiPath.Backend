@@ -28,12 +28,14 @@ namespace RikiPath.Application.Services
         ILearnerSetupStateService? setupStateService = null,
         LearningPathGenerationTracker? generationTracker = null,
         ILearningPathCriteriaProvider? learningPathCriteriaProvider = null,
-        AdaptiveSkillProfileService? adaptiveSkillProfileService = null) : ILearningPathService
+        AdaptiveSkillProfileService? adaptiveSkillProfileService = null,
+        Microsoft.Extensions.Options.IOptions<AiRuntimeSettings>? aiRuntimeOptions = null) : ILearningPathService
     {
         // ===== Constants =====
         private const int MaxPlanDays = 730;          // Giới hạn vận hành cho khoảng ôn trước ngày thi.
-        private const int ShortPlanDays = 7;           // AI chỉ lập chặng ngắn; sau đó người học làm đề thi thử chung.
-        private const int MaxAiAttempts = 2;           // Retry khi AI trả JSON sai / lẫn tiếng Anh / phân bổ số bài không hợp lệ.
+        private const int DefaultPlanDays = 7;        // Seed mặc định 7 ngày; Admin có thể tùy chỉnh 1–90 ngày trong cấu hình AI.
+        private const int MaxAiBatchDays = 7;         // Mỗi lần gọi AI tối đa 7 ngày để JSON gọn và ổn định.
+        private const int MaxAiAttempts = 2;          // Giá trị dự phòng nếu Admin chưa cấu hình MaxAiRetryAttempts.
         private const int MaxCatalogLessons = 60;      // Giới hạn kho bài backend có thể chọn sau khi AI trả số lượng.
         private const double CompletedPercent = 100;
         private static readonly ConcurrentDictionary<int, SemaphoreSlim> UserGenerateLocks = new();
@@ -107,13 +109,47 @@ namespace RikiPath.Application.Services
             }
         }
 
+        public static string FormatMissingInputsMessage(IReadOnlyList<string> missingInputs)
+        {
+            var distinct = missingInputs
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => item.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var joined = distinct.Count switch
+            {
+                0 => "dữ liệu đầu vào cần thiết",
+                1 => distinct[0],
+                2 => $"{distinct[0]} và {distinct[1]}",
+                _ => $"{string.Join(", ", distinct.Take(distinct.Count - 1))} và {distinct[^1]}",
+            };
+            return $"Do thiếu {joined} nên AI không thể tạo lộ trình.";
+        }
+
+        private static ApiResponse<LearningPathResponse> BuildMissingInputsFailure(
+            List<(string Label, string ErrorCode, HttpStatusCode StatusCode)> missingInputs)
+        {
+            var labels = missingInputs
+                .Select(item => item.Label)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var primary = missingInputs[0];
+            var errorCode = labels.Count == 1 ? primary.ErrorCode : "LEARNING_PATH_MISSING_INPUTS";
+            var statusCode = labels.Count == 1 ? primary.StatusCode : HttpStatusCode.BadRequest;
+            return ApiResponse<LearningPathResponse>.Fail(
+                FormatMissingInputsMessage(labels),
+                statusCode,
+                errorCode: errorCode,
+                errors: labels);
+        }
+
         private async Task<ApiResponse<LearningPathResponse>> GenerateInternalAsync(
             LearningPathOptionsRequest options,
             PreviewLearningPathRequest? preview,
             bool isPreview,
             CancellationToken cancellationToken)
         {
-            // ---------- 1. Lấy user và mục tiêu học tập ----------
+            // ---------- 1. Lấy user và kiểm tra đầy đủ input trước khi gọi AI ----------
             int userId = 0;
             UserAccount? user;
 
@@ -132,62 +168,9 @@ namespace RikiPath.Application.Services
             if (user is null)
                 return ApiResponse<LearningPathResponse>.NotFound($"Không tìm thấy user Id = {userId}.");
 
-            var setupResolver = setupStateService ?? new LearnerSetupStateService(unitOfWork, claimService);
-            var currentSetupState = await setupResolver.ResolveForUserAsync(userId, includeProgress: false, cancellationToken);
-            if (!isPreview && (currentSetupState is null || !currentSetupState.HasConfirmedGoal))
-            {
-                return ApiResponse<LearningPathResponse>.Fail(
-                    "Vui lòng thiết lập mục tiêu JLPT (N5–N2) trước khi tạo lộ trình học AI.",
-                    HttpStatusCode.BadRequest, errorCode: "LEARNING_PATH_GOAL_REQUIRED");
-            }
-            if (!isPreview && currentSetupState is { HasConfirmedGoal: true, AiRoadmapEligible: false } &&
-                (!options.TargetCertificateLevelId.HasValue || options.TargetCertificateLevelId == currentSetupState.TargetJlptLevelId) &&
-                (!options.TargetJlptLevelId.HasValue || options.TargetJlptLevelId == currentSetupState.TargetJlptLevelId))
-            {
-                var errCode = currentSetupState.PlacementCompatibilityStatus == "INSUFFICIENT_FOR_TARGET"
-                    ? "PLACEMENT_INSUFFICIENT_FOR_TARGET"
-                    : "LEARNING_PATH_PLACEMENT_REQUIRED";
-                var msg = currentSetupState.PlacementCompatibilityStatus == "INSUFFICIENT_FOR_TARGET"
-                    ? (currentSetupState.PlacementCompatibilityReason ?? "Kết quả đánh giá hiện tại chưa đủ dữ liệu năng lực cho mục tiêu này. Vui lòng hoàn thành đánh giá bổ sung.")
-                    : currentSetupState.IsPlacementExplicitlySkipped
-                        ? "Bạn đã chọn bỏ qua đánh giá năng lực. Hãy hoàn thành bài đánh giá năng lực để mở khóa lộ trình cá nhân hóa AI."
-                        : "Bạn cần hoàn thành bài đánh giá năng lực hợp lệ trước khi tạo lộ trình cá nhân hóa AI.";
-                return ApiResponse<LearningPathResponse>.Fail(
-                    msg, HttpStatusCode.Conflict, errorCode: errCode);
-            }
-
             if (options.TargetCertificateLevelId.HasValue && options.TargetJlptLevelId.HasValue &&
                 options.TargetCertificateLevelId != options.TargetJlptLevelId)
                 return ApiResponse<LearningPathResponse>.Fail("Hai trường cấp độ mục tiêu không khớp nhau.", HttpStatusCode.BadRequest);
-            int dailyStudyMinutes, dailyStudyMinutesMax;
-            try
-            {
-                (dailyStudyMinutes, dailyStudyMinutesMax) = LearningPathPlanningPolicy.ResolveDailyMinutes(
-                    options.DailyStudyMinutes, options.DailyStudyMinutesMin, options.DailyStudyMinutesMax,
-                    user.DailyStudyMinutes, user.DailyStudyMinutesMin, user.DailyStudyMinutesMax);
-            }
-            catch (ArgumentException ex) { return ApiResponse<LearningPathResponse>.Fail(ex.Message, HttpStatusCode.BadRequest); }
-            var originalStartLevelId = user.StartingCertificateLevelId ?? user.TargetCertificateLevelId;
-            var originalTargetLevelId = user.TargetCertificateLevelId;
-            var targetLevelId = options.TargetCertificateLevelId ?? options.TargetJlptLevelId ?? user.TargetCertificateLevelId;
-            var startLevelId = preview?.StartingJlptLevelId ?? user.StartingCertificateLevelId ?? targetLevelId;
-            if (!startLevelId.HasValue || !targetLevelId.HasValue)
-                return ApiResponse<LearningPathResponse>.Fail(
-                    "Bạn cần chọn cấp độ bắt đầu và mục tiêu JLPT.", HttpStatusCode.BadRequest,
-                    errorCode: "LEARNING_PATH_GOAL_REQUIRED");
-
-            var visibleLevels = await unitOfWork.CertificateLevels.GetLearnerVisibleJlptLevelsAsync(cancellationToken);
-            var starting = visibleLevels.FirstOrDefault(level => level.Id == startLevelId.Value);
-            var target = visibleLevels.FirstOrDefault(level => level.Id == targetLevelId.Value);
-            if (starting is not null && target is not null && !JlptCurriculum.IsValidSpan(starting, target) && preview?.StartingJlptLevelId is null)
-                starting = target;
-            if (starting is null || target is null || !JlptCurriculum.IsValidSpan(starting, target))
-                return ApiResponse<LearningPathResponse>.Fail(
-                    "Lộ trình chỉ hỗ trợ các cặp cấp độ bắt đầu/mục tiêu mà hệ thống đã cấu hình.",
-                    HttpStatusCode.BadRequest, errorCode: "LEARNING_PATH_LEVEL_UNSUPPORTED");
-
-            if (options.CertificateTypeId.HasValue && options.CertificateTypeId.Value != target.CertificateTypeId)
-                return ApiResponse<LearningPathResponse>.Fail("Cấp độ không thuộc loại chứng chỉ đã chọn; hiện hỗ trợ JLPT.", HttpStatusCode.BadRequest);
 
             // Standard Roadmap remains available without Placement; an existing AI path
             // must only be replaced through preview and explicit confirmation.
@@ -197,52 +180,166 @@ namespace RikiPath.Application.Services
                     "Đã có lộ trình hoạt động; hãy xem trước rồi xác nhận thay đổi.",
                     HttpStatusCode.Conflict, errorCode: "PATH_PREVIEW_REQUIRED");
 
-            var certName = $"JLPT {target.Code}";
-            var examDate = options.TargetExamDate ?? user.TargetExamDate;
-            var utcNow = BusinessDateHelper.EnsureUtc(UtcNowProvider());
-            if (examDate.HasValue && !BusinessDateHelper.IsFutureExamDate(examDate.Value, utcNow))
+            var missingInputs = new List<(string Label, string ErrorCode, HttpStatusCode StatusCode)>();
+            var setupResolver = setupStateService ?? new LearnerSetupStateService(unitOfWork, claimService);
+            var currentSetupState = await setupResolver.ResolveForUserAsync(userId, includeProgress: false, cancellationToken);
+
+            var hasConfirmedGoal = isPreview || currentSetupState is { HasConfirmedGoal: true };
+            var originalStartLevelId = user.StartingCertificateLevelId ?? user.TargetCertificateLevelId;
+            var originalTargetLevelId = user.TargetCertificateLevelId;
+            var targetLevelId = options.TargetCertificateLevelId ?? options.TargetJlptLevelId ?? user.TargetCertificateLevelId;
+            var startLevelId = preview?.StartingJlptLevelId ?? user.StartingCertificateLevelId ?? targetLevelId;
+
+            if (!hasConfirmedGoal || !startLevelId.HasValue || !targetLevelId.HasValue)
             {
-                return ApiResponse<LearningPathResponse>.Fail(
-                    "Ngày dự định thi phải sau hôm nay. Vui lòng cập nhật ngày thi để tạo lộ trình.",
-                    HttpStatusCode.BadRequest);
+                missingInputs.Add((
+                    "mục tiêu học tập JLPT (cấp độ bắt đầu và mục tiêu N5–N2)",
+                    "LEARNING_PATH_GOAL_REQUIRED",
+                    HttpStatusCode.BadRequest));
             }
 
-            if (examDate is { } requestedDate && !BusinessDateHelper.IsJlptExamMonth(requestedDate))
-                return ApiResponse<LearningPathResponse>.Fail(BusinessDateHelper.InvalidJlptExamMonthMessage,
-                    HttpStatusCode.BadRequest, errorCode: BusinessDateHelper.InvalidJlptExamMonthCode);
+            var dailyStudyMinutes = 0;
+            var dailyStudyMinutesMax = 0;
+            var hasValidDailyMinutes = false;
+            try
+            {
+                (dailyStudyMinutes, dailyStudyMinutesMax) = LearningPathPlanningPolicy.ResolveDailyMinutes(
+                    options.DailyStudyMinutes, options.DailyStudyMinutesMin, options.DailyStudyMinutesMax,
+                    user.DailyStudyMinutes, user.DailyStudyMinutesMin, user.DailyStudyMinutesMax);
+                hasValidDailyMinutes = true;
+            }
+            catch (ArgumentException)
+            {
+                missingInputs.Add((
+                    "thời lượng học mỗi ngày hợp lệ (15–480 phút/ngày)",
+                    "LEARNING_PATH_MISSING_INPUTS",
+                    HttpStatusCode.BadRequest));
+            }
+
+            var visibleLevels = await unitOfWork.CertificateLevels.GetLearnerVisibleJlptLevelsAsync(cancellationToken);
+            var starting = startLevelId.HasValue ? visibleLevels.FirstOrDefault(level => level.Id == startLevelId.Value) : null;
+            var target = targetLevelId.HasValue ? visibleLevels.FirstOrDefault(level => level.Id == targetLevelId.Value) : null;
+            if (starting is not null && target is not null && !JlptCurriculum.IsValidSpan(starting, target) && preview?.StartingJlptLevelId is null)
+                starting = target;
+
+            if (startLevelId.HasValue && targetLevelId.HasValue &&
+                (starting is null || target is null || !JlptCurriculum.IsValidSpan(starting, target)))
+            {
+                missingInputs.Add((
+                    "cặp cấp độ bắt đầu và mục tiêu JLPT được hệ thống hỗ trợ",
+                    "LEARNING_PATH_LEVEL_UNSUPPORTED",
+                    HttpStatusCode.BadRequest));
+            }
+
+            if (target is not null && options.CertificateTypeId.HasValue && options.CertificateTypeId.Value != target.CertificateTypeId)
+                return ApiResponse<LearningPathResponse>.Fail("Cấp độ không thuộc loại chứng chỉ đã chọn; hiện hỗ trợ JLPT.", HttpStatusCode.BadRequest);
+
+            var examDate = options.TargetExamDate ?? user.TargetExamDate;
+            var utcNow = BusinessDateHelper.EnsureUtc(UtcNowProvider());
+            var examDateValid = true;
+            if (examDate.HasValue && !BusinessDateHelper.IsFutureExamDate(examDate.Value, utcNow))
+            {
+                examDateValid = false;
+                missingInputs.Add((
+                    "ngày dự định thi hợp lệ (phải sau hôm nay)",
+                    "LEARNING_PATH_MISSING_INPUTS",
+                    HttpStatusCode.BadRequest));
+            }
+            else if (examDate is { } requestedDate && !BusinessDateHelper.IsJlptExamMonth(requestedDate))
+            {
+                examDateValid = false;
+                missingInputs.Add((
+                    "ngày dự định thi thuộc kỳ thi JLPT hợp lệ (tháng 7 hoặc tháng 12)",
+                    BusinessDateHelper.InvalidJlptExamMonthCode,
+                    HttpStatusCode.BadRequest));
+            }
 
             DateTime today = BusinessDateHelper.GetVietnamToday(utcNow);
-            DateTime? normalizedExamDate = examDate.HasValue
+            DateTime? normalizedExamDate = examDate.HasValue && examDateValid
                 ? BusinessDateHelper.NormalizeExamDate(examDate.Value)
                 : null;
             int daysUntilExam = normalizedExamDate.HasValue
                 ? BusinessDateHelper.GetDaysUntilExam(normalizedExamDate.Value, utcNow)
                 : 0;
 
-            // ---------- 2. Bắt buộc phải có kết quả Placement để đánh giá riêng từng kỹ năng ----------
-            PlacementTestResultResponse? placementForPlan;
-            try
+            // ---------- 2. Kiểm tra kết quả Placement hợp lệ cho cấp độ mục tiêu ----------
+            var placementMissingReported = false;
+            if (!isPreview && currentSetupState is { HasConfirmedGoal: true, AiRoadmapEligible: false } &&
+                (!options.TargetCertificateLevelId.HasValue || options.TargetCertificateLevelId == currentSetupState.TargetJlptLevelId) &&
+                (!options.TargetJlptLevelId.HasValue || options.TargetJlptLevelId == currentSetupState.TargetJlptLevelId))
             {
-                placementForPlan = await LoadLatestPlacementResultAsync(userId, target.Id, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex, "Failed to load latest Placement result. UserId={UserId}", userId);
-                return ApiResponse<LearningPathResponse>.Fail(
-                    "Không thể tải kết quả đánh giá năng lực gần nhất.",
-                    HttpStatusCode.InternalServerError,
-                    errors: BuildDebugErrors(ex));
+                placementMissingReported = true;
+                var errCode = currentSetupState.PlacementCompatibilityStatus == "INSUFFICIENT_FOR_TARGET"
+                    ? "PLACEMENT_INSUFFICIENT_FOR_TARGET"
+                    : "LEARNING_PATH_PLACEMENT_REQUIRED";
+                var label = currentSetupState.PlacementCompatibilityStatus == "INSUFFICIENT_FOR_TARGET"
+                    ? "dữ liệu bài đánh giá năng lực đủ cho cấp độ mục tiêu (cần làm thêm bài đánh giá bổ sung)"
+                    : target is not null
+                        ? $"kết quả bài đánh giá năng lực (Placement) hợp lệ cho mục tiêu {target.Code}"
+                        : "kết quả bài đánh giá năng lực (Placement) hợp lệ";
+                missingInputs.Add((label, errCode, HttpStatusCode.Conflict));
             }
 
-            if (placementForPlan is null)
-                return ApiResponse<LearningPathResponse>.Fail(
-                    $"Bạn cần hoàn thành bài đánh giá năng lực cho mục tiêu {target.Code} trước khi tạo lộ trình AI.",
-                    HttpStatusCode.BadRequest, errorCode: "LEARNING_PATH_PLACEMENT_REQUIRED");
+            PlacementTestResultResponse? placementForPlan = null;
+            if (target is not null && !placementMissingReported)
+            {
+                try
+                {
+                    placementForPlan = await LoadLatestPlacementResultAsync(userId, target.Id, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogError(ex, "Failed to load latest Placement result. UserId={UserId}", userId);
+                    return ApiResponse<LearningPathResponse>.Fail(
+                        "Không thể tải kết quả đánh giá năng lực gần nhất.",
+                        HttpStatusCode.InternalServerError,
+                        errors: BuildDebugErrors(ex));
+                }
+
+                if (placementForPlan is null)
+                {
+                    placementMissingReported = true;
+                    missingInputs.Add((
+                        $"kết quả bài đánh giá năng lực (Placement) hợp lệ cho mục tiêu {target.Code}",
+                        "LEARNING_PATH_PLACEMENT_REQUIRED",
+                        HttpStatusCode.BadRequest));
+                }
+            }
+            else if (target is null && !placementMissingReported &&
+                     currentSetupState is not { AiRoadmapEligible: true })
+            {
+                placementMissingReported = true;
+                missingInputs.Add((
+                    "kết quả bài đánh giá năng lực (Placement) hợp lệ",
+                    "LEARNING_PATH_PLACEMENT_REQUIRED",
+                    HttpStatusCode.BadRequest));
+            }
+
+            // Nếu đã thiếu mục tiêu/cấp độ/Placement/ngày thi/thời lượng thì kiểm tra nốt cấu hình tiêu chí (nếu xác định được cặp cấp độ) rồi dừng trước khi gọi AI.
+            if (starting is null || target is null || placementForPlan is null)
+            {
+                if (starting is not null && target is not null)
+                {
+                    var preflightCriteria = learningPathCriteriaProvider?.GetFor(starting.Code, target.Code);
+                    if (preflightCriteria?.GoalCriteria is not { Count: > 0 })
+                    {
+                        missingInputs.Add((
+                            $"cấu hình tiêu chí mục tiêu lộ trình ({starting.Code} → {target.Code}) từ Quản trị viên",
+                            "LEARNING_PATH_CRITERIA_NOT_CONFIGURED",
+                            HttpStatusCode.Conflict));
+                    }
+                }
+                return BuildMissingInputsFailure(missingInputs);
+            }
+
+            var certName = $"JLPT {target.Code}";
 
             // ---------- 3. Đánh giá riêng từ vựng / ngữ pháp / đọc hiểu / nghe hiểu ----------
             generationTracker?.ReportStage(userId, LearningPathGenerationStages.Analyzing);
             var targetRank = JlptCurriculum.Rank(target.Code);
-            var sectionAssessments = JlptSkillAssessmentPolicy.Assess(placementForPlan, target.Code);
+            var planningPassThreshold = aiRuntimeOptions?.Value?.EvaluationGuardrails?.PlanningSkillPassThresholdPercent ?? 80d;
+            var sectionAssessments = JlptSkillAssessmentPolicy.Assess(
+                placementForPlan, target.Code, planningPassThresholdPercent: planningPassThreshold);
             AdaptiveSkillProfileService.Result? adaptiveProfile = null;
             try
             {
@@ -254,15 +351,50 @@ namespace RikiPath.Application.Services
                 logger.LogWarning(ex, "Could not load accumulated learner skill evidence. UserId={UserId}", userId);
             }
             var assessments = ComputeSkillAssessments(sectionAssessments, targetRank, adaptiveProfile?.Skills);
+            if (!assessments.Any(item => item.HasData))
+            {
+                missingInputs.Add((
+                    $"dữ liệu điểm đánh giá kỹ năng từ bài đánh giá năng lực cho mục tiêu {target.Code}",
+                    "LEARNING_PATH_PLACEMENT_REQUIRED",
+                    HttpStatusCode.BadRequest));
+            }
+
             var startingStudyLevelCode = target.Code.Equals("N5", StringComparison.OrdinalIgnoreCase)
                 && assessments.Any(item => item.EstimatedLevelRank == 0)
                     ? "PRE_N5"
                     : starting.Code;
             var learningPathCriteria = learningPathCriteriaProvider?.GetFor(startingStudyLevelCode, target.Code);
             if (learningPathCriteria?.GoalCriteria is not { Count: > 0 })
+            {
+                missingInputs.Add((
+                    $"cấu hình tiêu chí mục tiêu lộ trình ({startingStudyLevelCode} → {target.Code}) từ Quản trị viên",
+                    "LEARNING_PATH_CRITERIA_NOT_CONFIGURED",
+                    HttpStatusCode.Conflict));
+            }
+
+            // Kiểm tra kho bài học phù hợp trước khi gọi AI (gộp cùng danh sách thiếu input nếu có).
+            List<CatalogLesson> catalog;
+            try
+            {
+                catalog = await LoadLearnerDataAsync(userId, visibleLevels, assessments);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Failed to load eligible lessons before AI generation. UserId={UserId}", userId);
                 return ApiResponse<LearningPathResponse>.Fail(
-                    $"Admin chưa cấu hình tiêu chí mục tiêu cho lộ trình {startingStudyLevelCode} → {target.Code}.",
-                    HttpStatusCode.Conflict, errorCode: "LEARNING_PATH_CRITERIA_NOT_CONFIGURED");
+                    "Không thể tải dữ liệu học tập của bạn.", HttpStatusCode.InternalServerError, errors: BuildDebugErrors(ex));
+            }
+
+            if (catalog.Count == 0)
+            {
+                missingInputs.Add((
+                    $"bài học phù hợp chưa hoàn thành cho {certName}",
+                    "LEARNING_PATH_NO_ELIGIBLE_LESSONS",
+                    HttpStatusCode.BadRequest));
+            }
+
+            if (!hasValidDailyMinutes || missingInputs.Count > 0)
+                return BuildMissingInputsFailure(missingInputs);
 
             // Each skill draws from the same daily budget.
             var studyMinutesBySkill = assessments.ToDictionary(a => a.Group, a =>
@@ -292,38 +424,42 @@ namespace RikiPath.Application.Services
             var studyDeadline = planningExamDate?.AddDays(-LearningPathPlanningPolicy.RestDays);
             var totalStudyDays = studyDeadline.HasValue ? (studyDeadline.Value - today).Days : recommendedStudyDays;
             if (totalStudyDays <= 0)
-                return ApiResponse<LearningPathResponse>.Fail(
-                    "Không còn ngày ôn trước ba ngày nghỉ sát kỳ thi. Vui lòng chọn kỳ thi sau.", HttpStatusCode.BadRequest,
-                    errorCode: "LEARNING_PATH_EXAM_TOO_SOON");
+            {
+                missingInputs.Add((
+                    "đủ số ngày ôn tập trước 3 ngày nghỉ sát kỳ thi (ngày thi quá gần)",
+                    "LEARNING_PATH_EXAM_TOO_SOON",
+                    HttpStatusCode.BadRequest));
+                return BuildMissingInputsFailure(missingInputs);
+            }
             if (totalStudyDays > MaxPlanDays)
-                return ApiResponse<LearningPathResponse>.Fail(
-                    "Chỉ hỗ trợ khoảng ôn tới ngày thi tối đa 730 ngày. Vui lòng chọn ngày thi gần hơn.", HttpStatusCode.BadRequest,
-                    errorCode: "LEARNING_PATH_PLAN_TOO_LONG");
+            {
+                missingInputs.Add((
+                    "ngày dự định thi trong giới hạn tối đa 730 ngày",
+                    "LEARNING_PATH_PLAN_TOO_LONG",
+                    HttpStatusCode.BadRequest));
+                return BuildMissingInputsFailure(missingInputs);
+            }
+            var configuredPlanDays = aiRuntimeOptions?.Value?.EvaluationGuardrails?.LearningPathPlanDays is >= 1 and <= 90
+                ? aiRuntimeOptions.Value.EvaluationGuardrails.LearningPathPlanDays
+                : DefaultPlanDays;
             var planDays = normalizedExamDate.HasValue
-                ? Math.Min(totalStudyDays, ShortPlanDays)
-                : ShortPlanDays;
-            var totalBatches = (planDays + ShortPlanDays - 1) / ShortPlanDays;
+                ? Math.Min(totalStudyDays, configuredPlanDays)
+                : configuredPlanDays;
+            var totalBatches = (planDays + MaxAiBatchDays - 1) / MaxAiBatchDays;
+            var maxAiAttempts = aiRuntimeOptions?.Value?.EvaluationGuardrails?.MaxAiRetryAttempts is >= 1 and <= 5
+                ? aiRuntimeOptions.Value.EvaluationGuardrails.MaxAiRetryAttempts
+                : MaxAiAttempts;
             var horizon = LearningPathPlanningPolicy.ClassifyHorizon(assessments.Max(a => a.GapLevels), recommendedStudyDays,
                 assessments.All(a => a.HasPlacementEvidence));
 
-            // ---------- 4. Tải ứng viên bài học cho backend, không đưa nội dung bài vào prompt ----------
+            // ---------- 4. Chuẩn bị prompt gửi AI (chỉ số thống kê, không đưa nội dung bài vào prompt) ----------
             string promptText;
             Dictionary<int, CatalogLesson> catalogById;
-            List<CatalogLesson> catalog;
             List<string> coverageWarnings;
             Dictionary<JlptStudySkill, double> studyShare;
             HashSet<int> lessonsWithPractice;
             try
             {
-                catalog = await LoadLearnerDataAsync(userId, visibleLevels, assessments);
-
-                if (catalog.Count == 0)
-                {
-                    return ApiResponse<LearningPathResponse>.Fail(
-                        $"Hiện chưa có bài học nào phù hợp để ôn tập cho {certName} (hoặc bạn đã hoàn thành tất cả).",
-                        HttpStatusCode.BadRequest, errorCode: "LEARNING_PATH_NO_ELIGIBLE_LESSONS");
-                }
-
                 catalogById = catalog.ToDictionary(c => c.Id);
                 var catalogLessonIds = catalogById.Keys.ToArray();
                 lessonsWithPractice = await LessonPracticeProgress.WithReadyExercisesAsync(
@@ -352,9 +488,10 @@ namespace RikiPath.Application.Services
 
                 var availableLessonCounts = catalog.GroupBy(lesson => lesson.Group)
                     .ToDictionary(group => group.Key, group => group.Count());
+                var initialBatchDays = Math.Min(planDays, MaxAiBatchDays);
                 promptText = BuildPrompt(
                     assessments, availableLessonCounts,
-                    certName, planningExamDate, today, planningExamDate.HasValue ? (planningExamDate.Value - today).Days : 0, Math.Min(planDays, ShortPlanDays),
+                    certName, planningExamDate, today, planningExamDate.HasValue ? (planningExamDate.Value - today).Days : 0, initialBatchDays,
                     recommendedStudyDays, isExamDateRealistic, suggestedExamDate,
                     planningDailyStudyMinutes, user.StudyTimePreference);
                 promptText += $"\nKhoảng thời gian người học đã chọn: {dailyStudyMinutes}–{dailyStudyMinutesMax} phút/ngày. " +
@@ -388,14 +525,14 @@ namespace RikiPath.Application.Services
             var isTestFixtureResponse = false;
             try
             {
-                for (var offset = 0; offset < planDays; offset += ShortPlanDays)
+                for (var offset = 0; offset < planDays; offset += MaxAiBatchDays)
                 {
                     generationTracker?.ReportStage(userId, LearningPathGenerationStages.Designing,
-                        completedBatches: offset / ShortPlanDays, totalBatches: totalBatches, planDurationDays: planDays);
-                    var batchDays = Math.Min(ShortPlanDays, planDays - offset);
+                        completedBatches: offset / MaxAiBatchDays, totalBatches: totalBatches, planDurationDays: planDays);
+                    var batchDays = Math.Min(MaxAiBatchDays, planDays - offset);
                     var batchPrompt = promptText
-                        .Replace($"Lập đúng {Math.Min(planDays, ShortPlanDays)} ngày", $"Lập đúng {batchDays} ngày")
-                        .Replace($"mảng đúng {Math.Min(planDays, ShortPlanDays)} phần tử", $"mảng đúng {batchDays} phần tử");
+                        .Replace($"Lập đúng {Math.Min(planDays, MaxAiBatchDays)} ngày", $"Lập đúng {batchDays} ngày")
+                        .Replace($"mảng đúng {Math.Min(planDays, MaxAiBatchDays)} phần tử", $"mảng đúng {batchDays} phần tử");
                     batchPrompt += $"\n[CHẶNG ÔN NGẮN HẠN] Chỉ xếp {planDays} ngày trước mắt; sau đó người học làm đề thi thử JLPT chung của hệ thống để đánh giá lại. Chặng này gồm ngày {offset + 1} đến {offset + batchDays}, " +
                         $"từ {today.AddDays(offset):dd/MM/yyyy} đến {today.AddDays(offset + batchDays - 1):dd/MM/yyyy}. " +
                         "Đánh số day từ 1 trong đợt; không lập lịch vào ba ngày nghỉ trước thi. " +
@@ -412,7 +549,7 @@ namespace RikiPath.Application.Services
                     }
                     AiLearningPathResult? batch = null;
                     string? lastError = null;
-                    for (var attempt = 1; attempt <= MaxAiAttempts; attempt++)
+                    for (var attempt = 1; attempt <= maxAiAttempts; attempt++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var currentPrompt = lastError is null ? batchPrompt :

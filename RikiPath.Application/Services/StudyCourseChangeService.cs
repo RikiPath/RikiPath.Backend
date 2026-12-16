@@ -141,8 +141,9 @@ public sealed partial class StudyCourseService
                             "Lịch thay thế lớp nhóm phải giữ nguyên sức chứa và cấu hình.");
                     }
                     var learners = cohort.Enrollments
-                        .Where(e => e.PaymentStatus is "Paid" or "PartiallyRefunded" && e.Status == "Active")
-                        .Select(e => e.LearnerId).ToList();
+                        .Where(e => (e.PaymentStatus is "Paid" or "PartiallyRefunded" && e.Status is "Active" or "Ready")
+                            || (e.PaymentStatus == "Pending" && e.Status == "PendingPayment" && e.PaymentExpiresAt > conflictNow))
+                        .Select(e => e.LearnerId).Distinct().ToList();
                     RequireConflict(!await uow.StudyCourses.Query().AnyAsync(e => learners.Contains(e.LearnerId)
                         && (e.PaymentStatus == "Paid" || e.PaymentStatus == "PartiallyRefunded" || (e.PaymentStatus == "Pending" && e.PaymentExpiresAt > conflictNow))
                         && e.Status != "Cancelled" && e.Status != "Transferred" && e.Status != "PaymentReview"
@@ -153,7 +154,9 @@ public sealed partial class StudyCourseService
                     oldAvailability.ModifiedDate = DateTime.UtcNow;
                     oldAvailability.ChangeResolution = $"Đã dời buổi {classSession.Number} của lớp {cohort.Name} sang khung giờ mới.";
                     classSession.AvailabilityId = slot.Id; classSession.Availability = slot;
-                    foreach (var enrollment in cohort.Enrollments.Where(e => e.PaymentStatus is "Paid" or "PartiallyRefunded" && e.Status == "Active"))
+                    foreach (var enrollment in cohort.Enrollments.Where(e =>
+                        (e.PaymentStatus is "Paid" or "PartiallyRefunded" && e.Status is "Active" or "Ready")
+                        || (e.PaymentStatus == "Pending" && e.Status == "PendingPayment" && e.PaymentExpiresAt > conflictNow)))
                     {
                         var item = enrollment.Sessions.SingleOrDefault(s => s.AvailabilityId == previousId && s.Status == "Scheduled");
                         if (item is null) continue;

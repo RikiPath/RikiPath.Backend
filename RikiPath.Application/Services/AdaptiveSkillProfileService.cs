@@ -88,7 +88,7 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
             }
         }
 
-        // 2. Non-Placement MockTest / PracticeSet Section Results
+        // 2. Non-Placement MockTest / PracticeSet Section Results (filtered strictly to targetLevelId)
         var mockResults = await unitOfWork.MockTestSectionResults.Query()
             .AsNoTracking()
             .Where(r => !r.IsDeleted
@@ -98,7 +98,8 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
                 && r.MockTestAttempt.SubmittedAt != null
                 && !r.MockTestAttempt.IsPlacementAssessment
                 && r.MockTestAttempt.AttemptKind == AttemptKind.MockTest
-                && r.TotalCount > 0)
+                && r.TotalCount > 0
+                && (targetLevelId <= 0 || r.MockTestSection.MockTest.CertificateLevelId == targetLevelId))
             .Select(r => new
             {
                 r.CorrectCount,
@@ -130,7 +131,7 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
             UpdateLatest(acc, assessedAt);
         }
 
-        // 3. Practice Exercise Attempts (QuickCheck / GroupQuiz / StageAssessment, excl. Homework)
+        // 3. Practice Exercise Attempts (QuickCheck / GroupQuiz / StageAssessment, excl. Homework, strictly filtered to targetLevelId)
         var practiceAttempts = await unitOfWork.PracticeExerciseAttempts.Query()
             .AsNoTracking()
             .Where(a => !a.IsDeleted
@@ -139,7 +140,10 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
                 && a.IsCompleted
                 && a.SubmittedAt != null
                 && a.ScorePercent.HasValue
-                && !a.PracticeExercise.IsDeleted)
+                && !a.PracticeExercise.IsDeleted
+                && (targetLevelId <= 0
+                    || a.PracticeExercise.CertificateLevelId == targetLevelId
+                    || (a.PracticeExercise.CertificateLevelId == null && a.PracticeExercise.Lesson != null && a.PracticeExercise.Lesson.CertificateLevelId == targetLevelId)))
             .Select(a => new
             {
                 a.PracticeExerciseId,
@@ -167,8 +171,11 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
         var latestByExercise = new HashSet<int>();
         foreach (var pa in practiceAttempts)
         {
-            var isLatestForExercise = latestByExercise.Add(pa.PracticeExerciseId);
-            if (isLatestForExercise && pa.ScorePercent < pa.PassingScore)
+            // Chỉ tính lượt nộp mới nhất của mỗi bài tập để chống spam làm lại 1 bài dễ làm méo hồ sơ năng lực.
+            if (!latestByExercise.Add(pa.PracticeExerciseId))
+                continue;
+
+            if (pa.ScorePercent < pa.PassingScore)
             {
                 if (pa.LessonId.HasValue) failedLessonIds.Add(pa.LessonId.Value);
                 if (pa.DirectTopicId.HasValue) weakTopicIds.Add(pa.DirectTopicId.Value);
@@ -198,17 +205,19 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
             UpdateLatest(acc, assessedAt);
 
             var topicLabel = pa.TopicTitle ?? pa.ExerciseTitle;
-            if (isLatestForExercise && !string.IsNullOrWhiteSpace(topicLabel))
+            if (!string.IsNullOrWhiteSpace(topicLabel))
             {
                 if (pa.ScorePercent < pa.PassingScore) acc.WeakTopics.Add(topicLabel);
                 else if (pa.ScorePercent >= 85) acc.StrongTopics.Add(topicLabel);
             }
         }
 
-        // 4. Direct Kanji practice evidence: reading self-assessments and guided writing scores.
+        // 4. Direct Kanji practice evidence: reading self-assessments and guided writing scores (capped & scoped to targetLevelId).
         var kanjiPracticeCards = await unitOfWork.ReviewCards.Query()
             .AsNoTracking()
             .Where(card => !card.IsDeleted && card.UserId == userId && card.KanjiId.HasValue
+                && card.Kanji != null && !card.Kanji.IsDeleted && card.Kanji.Status == ContentStatus.Published
+                && (targetLevelId <= 0 || card.Kanji.ContentLevelMappings!.Any(m => !m.IsDeleted && m.CertificateLevelId == targetLevelId))
                 && (card.SourceType == "KanjiReadingAssessment"
                     || (card.Mode == ReviewMode.Writing && card.WritingScore.HasValue)))
             .Select(card => new
@@ -223,27 +232,44 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
             })
             .ToListAsync(cancellationToken);
 
-        foreach (var card in kanjiPracticeCards)
+        if (kanjiPracticeCards.Count > 0)
         {
             var acc = buckets["kanji"];
-            var isWriting = card.Mode == ReviewMode.Writing && card.WritingScore.HasValue;
-            var totalAnswers = Math.Max(0, card.CorrectCount) + Math.Max(0, card.IncorrectCount);
-            if (!isWriting && totalAnswers <= 0) continue;
+            double kanjiRawWeightedSum = 0d;
+            double kanjiRawWeight = 0d;
+            var kanjiEvidenceCount = 0;
 
-            var assessedAt = BusinessDateHelper.EnsureUtc(
-                isWriting ? card.WritingScoreUpdatedAt ?? card.LastReviewedAt ?? utcNow : card.LastReviewedAt ?? utcNow);
-            var decay = DecayFactor(utcNow, assessedAt, isWriting ? 45d : 60d);
-            var score = isWriting
-                ? card.WritingScore!.Value
-                : totalAnswers == 0 ? 0d : card.CorrectCount * 100d / totalAnswers;
-            var questionUnits = isWriting ? 1d : Math.Min(5, totalAnswers);
-            var weight = questionUnits * decay;
-            acc.WeightedScoreSum += score * weight;
-            acc.TotalWeight += weight;
-            acc.PrimaryWeightedQuestions += questionUnits * decay;
-            acc.EvidenceCount += isWriting ? 1 : totalAnswers;
-            acc.Sources.Add(isWriting ? "KanjiWritingPractice" : "KanjiReadingAssessment");
-            UpdateLatest(acc, assessedAt);
+            foreach (var card in kanjiPracticeCards)
+            {
+                var isWriting = card.Mode == ReviewMode.Writing && card.WritingScore.HasValue;
+                var totalAnswers = Math.Max(0, card.CorrectCount) + Math.Max(0, card.IncorrectCount);
+                if (!isWriting && totalAnswers <= 0) continue;
+
+                var assessedAt = BusinessDateHelper.EnsureUtc(
+                    isWriting ? card.WritingScoreUpdatedAt ?? card.LastReviewedAt ?? utcNow : card.LastReviewedAt ?? utcNow);
+                var decay = DecayFactor(utcNow, assessedAt, isWriting ? 45d : 60d);
+                var score = isWriting
+                    ? Math.Clamp(card.WritingScore!.Value, 0, 100)
+                    : totalAnswers == 0 ? 0d : card.CorrectCount * 100d / totalAnswers;
+                var questionUnits = isWriting ? 0.5d : Math.Min(3, totalAnswers) * 0.5d;
+                var w = questionUnits * decay;
+                kanjiRawWeightedSum += score * w;
+                kanjiRawWeight += w;
+                kanjiEvidenceCount += isWriting ? 1 : totalAnswers;
+                acc.Sources.Add(isWriting ? "KanjiWritingPractice" : "KanjiReadingAssessment");
+                UpdateLatest(acc, assessedAt);
+            }
+
+            if (kanjiRawWeight > 0d)
+            {
+                // Trần trọng số tự luyện Kanji ở mức 2.5 (tương đương SRS) và không cộng PrimaryWeightedQuestions
+                // để tín hiệu tự đánh giá hỗ trợ tinh chỉnh điểm Kanji nhưng không thay thế bằng chứng thi chính thức.
+                var avgKanjiPracticeScore = kanjiRawWeightedSum / kanjiRawWeight;
+                var cappedWeight = Math.Min(2.5, kanjiRawWeight);
+                acc.WeightedScoreSum += avgKanjiPracticeScore * cappedWeight;
+                acc.TotalWeight += cappedWeight;
+                acc.EvidenceCount += kanjiEvidenceCount;
+            }
         }
 
         // 5. Scheduled SRS Recall Signal (NEVER counts Free Practice or unreviewed flashcard creation)

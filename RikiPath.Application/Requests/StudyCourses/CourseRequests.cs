@@ -85,3 +85,9 @@ public sealed record UpdateCohortMentorReviewRequest(int Rating, string? Comment
 public sealed record RespondCohortComplaintRequest(string Response, int? ExpectedRevision = null);
 public sealed record DecideCohortComplaintRequest(string Status, string Decision, int? ExpectedRevision = null);
 public sealed record ReviewCourseChange(bool Approve, string Response, int? NewAvailabilityId = null, bool RestoreSessionCredit = false, bool EntireClassConfirmed = false);
+/// <summary>Mentor gửi yêu cầu xin dạy thay cho một buổi học cụ thể của lớp.</summary>
+public sealed record RequestSessionSubstituteRequest(string Reason);
+/// <summary>Admin phân công một Mentor đang trống lịch vào dạy thay cho một buổi học cụ thể.</summary>
+public sealed record AssignSessionSubstituteRequest(int SubstituteMentorId, string? Note = null);
+/// <summary>Admin từ chối yêu cầu xin dạy thay của một buổi học cụ thể.</summary>
+public sealed record RejectSessionSubstituteRequest(string Reason);

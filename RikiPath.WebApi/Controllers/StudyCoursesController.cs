@@ -190,6 +190,29 @@ public sealed class StudyCoursesController(
     [HttpPost("cohorts/{cohortId:int}/mentor-change-requests"), Authorize(Roles = "Mentor")]
     public async Task<IActionResult> RequestCohortMentorChange(int cohortId, RequestCohortMentorChangeRequest r, CancellationToken ct)
         => Result(await service.RequestCohortMentorChangeAsync(cohortId, r, ct));
+    /// <summary>Giáo viên báo bận và gửi yêu cầu xin dạy thay cho một buổi học cụ thể.</summary>
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
+    [HttpPost("cohorts/{cohortId:int}/sessions/{sessionId:int}/substitute-request"), Authorize(Roles = "Mentor")]
+    public async Task<IActionResult> RequestSessionSubstitute(int cohortId, int sessionId, RequestSessionSubstituteRequest r, CancellationToken ct)
+        => Result(await service.RequestSessionSubstituteAsync(cohortId, sessionId, r, ct));
+    /// <summary>Danh sách yêu cầu dạy thay theo từng buổi học (Admin xem tất cả; Mentor xem yêu cầu liên quan).</summary>
+    [HttpGet("session-substitute-requests"), Authorize(Roles = "Admin,Mentor")]
+    public async Task<IActionResult> SessionSubstituteRequests([FromQuery] string? status, CancellationToken ct)
+        => Result(await service.SessionSubstituteRequestsAsync(status, ct));
+    /// <summary>Admin kiểm tra danh sách Giáo viên đủ cấp độ và đang trống đúng khung giờ của buổi học cần dạy thay.</summary>
+    [HttpGet("cohorts/{cohortId:int}/sessions/{sessionId:int}/substitute-candidates"), Authorize(Roles = "Admin")]
+    public async Task<IActionResult> SessionSubstituteCandidates(int cohortId, int sessionId, CancellationToken ct)
+        => Result(await service.SessionSubstituteCandidatesAsync(cohortId, sessionId, ct));
+    /// <summary>Admin phân công Giáo viên trống lịch dạy thay cho đúng buổi học đó.</summary>
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
+    [HttpPost("cohorts/{cohortId:int}/sessions/{sessionId:int}/substitute-assign"), Authorize(Roles = "Admin")]
+    public async Task<IActionResult> AssignSessionSubstitute(int cohortId, int sessionId, AssignSessionSubstituteRequest r, CancellationToken ct)
+        => Result(await service.AssignSessionSubstituteAsync(cohortId, sessionId, r, ct));
+    /// <summary>Admin từ chối yêu cầu xin dạy thay của một buổi học cụ thể.</summary>
+    [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
+    [HttpPost("cohorts/{cohortId:int}/sessions/{sessionId:int}/substitute-reject"), Authorize(Roles = "Admin")]
+    public async Task<IActionResult> RejectSessionSubstitute(int cohortId, int sessionId, RejectSessionSubstituteRequest r, CancellationToken ct)
+        => Result(await service.RejectSessionSubstituteAsync(cohortId, sessionId, r, ct));
     /// <summary>
     /// Admin xem trước xung đột lịch dạy của Mentor (trùng giờ, thời gian nghỉ, giới hạn ngày/tuần) cho các khung giờ đã chọn.
     /// Chỉ mang tính tham khảo; khi lưu/công bố lớp hệ thống vẫn kiểm tra lại trong giao dịch.
@@ -206,6 +229,15 @@ public sealed class StudyCoursesController(
     public async Task<IActionResult> AdminCatalog(CancellationToken ct) => Result(await service.AdminCatalogAsync(ct));
     [HttpGet("mentors"), Authorize(Roles = "Admin")]
     public async Task<IActionResult> Mentors(CancellationToken ct) => Result(await service.MentorsAsync(ct));
+    /// <summary>Admin xem tổng quan lịch trống và lịch đã xếp của toàn bộ Giáo viên trong hệ thống theo tuần/khoảng ngày.</summary>
+    [HttpGet("mentors/availability-overview"), Authorize(Roles = "Admin")]
+    public async Task<IActionResult> MentorAvailabilityOverview(
+        [FromQuery] DateTime? fromUtc,
+        [FromQuery] DateTime? toUtc,
+        [FromQuery] string? level,
+        [FromQuery] int? mentorId,
+        CancellationToken ct)
+        => Result(await service.AdminMentorAvailabilityOverviewAsync(fromUtc, toUtc, level, mentorId, ct));
     [HttpPost("certificates"), Authorize(Roles = "Admin")]
     public async Task<IActionResult> CreateCertificate(SaveCourseCertificate r, CancellationToken ct) => Result(await service.SaveCertificateAsync(null, r, ct));
     [HttpPut("certificates/{id:int}"), Authorize(Roles = "Admin")]

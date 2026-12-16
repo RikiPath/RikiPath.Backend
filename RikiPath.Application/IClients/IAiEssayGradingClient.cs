@@ -10,4 +10,14 @@ public interface IAiEssayGradingClient
 
     Task<string> GenerateGradingJsonAsync(
         int userId, string systemPrompt, string userPrompt, CancellationToken cancellationToken, int maxOutputTokens);
+
+    Task<string> GenerateGradingJsonAsync(
+        int userId,
+        string systemPrompt,
+        string userPrompt,
+        CancellationToken cancellationToken,
+        string? modelOverride,
+        bool bypassQuota = false,
+        bool countRequest = true)
+        => GenerateGradingJsonAsync(userId, systemPrompt, userPrompt, cancellationToken);
 }

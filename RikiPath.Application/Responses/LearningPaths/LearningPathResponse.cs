@@ -6,7 +6,7 @@ namespace RikiPath.Application.Responses.LearningPaths
         public int Version { get; set; }
         public string Status { get; set; } = "ACTIVE";
         public string Horizon { get; set; } = "long_term";
-        /// <summary>Số ngày trong chặng ôn AI được tạo, tối đa bảy ngày.</summary>
+        /// <summary>Số ngày trong chặng ôn AI được tạo theo cấu hình Admin (mặc định 7 ngày).</summary>
         public int PlanDurationDays { get; set; }
         public DateTime? TargetExamDate { get; set; }
         public int? DaysUntilExam { get; set; }

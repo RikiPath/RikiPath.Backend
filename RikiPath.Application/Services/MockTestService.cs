@@ -1153,6 +1153,26 @@ namespace RikiPath.Application.Services
                         return;
                     }
 
+                    // Recompute correctness for ALL answers (including autosaved answers when expired == true and submittedAnswers is empty)
+                    foreach (var snapshot in snapshotAnswers)
+                    {
+                        var question = snapshot.MockQuestion;
+                        var frozenQuestion = frozenQuestionsById is not null &&
+                            frozenQuestionsById.TryGetValue(snapshot.MockQuestionId, out var foundQuestion)
+                            ? foundQuestion : null;
+                        var structured = ParseJsonElement(snapshot.ResponseJson);
+                        var selectedOption = frozenQuestion is not null || snapshot.SelectedOptionId is null
+                            ? null
+                            : question.Options?.FirstOrDefault(option => option.Id == snapshot.SelectedOptionId);
+                        snapshot.IsCorrect = frozenQuestion is not null
+                            ? IsFrozenAnswerCorrect(frozenQuestion, snapshot.SelectedOptionId, structured)
+                            : IsSingleChoiceQuestion(question.QuestionType)
+                            ? selectedOption?.IsCorrect == true
+                            : question.QuestionType.Equals("MultipleChoice", StringComparison.OrdinalIgnoreCase)
+                                ? IsMultipleChoiceCorrect(question, structured)
+                                : IsStructuredResponseCorrect(question, structured);
+                    }
+
                     var correctByQuestion = snapshotAnswers.ToDictionary(answer => answer.MockQuestionId, answer => answer.IsCorrect);
                     var questions = snapshotAnswers.Select(answer => answer.MockQuestion).ToList();
                     var levelCode = mockTest.CertificateLevel?.Code ?? existingSnapshot?.JlptLevelName ?? string.Empty;
@@ -1395,8 +1415,18 @@ namespace RikiPath.Application.Services
                         }
                     }
 
+                    var selectedOption = frozen is not null || answer.SelectedOptionId is null
+                        ? null
+                        : question.Options?.FirstOrDefault(option => option.Id == answer.SelectedOptionId);
                     snapshot.SelectedOptionId = answer.SelectedOptionId;
                     snapshot.ResponseJson = answer.Response?.GetRawText();
+                    snapshot.IsCorrect = frozen is not null
+                        ? IsFrozenAnswerCorrect(frozen, answer.SelectedOptionId, answer.Response)
+                        : IsSingleChoiceQuestion(question.QuestionType)
+                        ? selectedOption?.IsCorrect == true
+                        : question.QuestionType.Equals("MultipleChoice", StringComparison.OrdinalIgnoreCase)
+                            ? IsMultipleChoiceCorrect(question, answer.Response)
+                            : IsStructuredResponseCorrect(question, answer.Response);
                     var saveUtc = DateTime.UtcNow;
                     if (existingSnap is not null)
                     {

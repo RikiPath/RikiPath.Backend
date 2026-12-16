@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
+using RikiPath.Domain;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 
@@ -83,6 +84,7 @@ public sealed partial class StudyCourseService
         var mentorFilter = filter?.MentorId;
         IQueryable<StudyCohort> query = uow.StudyCohorts.Query().Include(x => x.GroupPolicy)
             .Include(x => x.Mentor).Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.GroupPolicy)
+            .Include(x => x.Sessions).ThenInclude(x => x.Availability).ThenInclude(x => x.Mentor)
             .Include(x => x.Enrollments).ThenInclude(e => e.Sessions)
             .AsSplitQuery();
         if (Actor.Role is Role.Admin or Role.Mentor)
@@ -91,7 +93,10 @@ public sealed partial class StudyCourseService
         }
         query = query.Where(x =>
             (Actor.Role == Role.Admin && x.Status != "Draft")
-            || (Actor.Role == Role.Mentor && x.MentorId == Actor.Id && x.Status != "Draft")
+            || (Actor.Role == Role.Mentor && x.Status != "Draft" && (x.MentorId == Actor.Id
+                || x.Sessions.Any(s => s.Availability != null && !s.Availability.IsDeleted
+                    && s.Availability.IsApproved && s.Availability.RejectedAt == null
+                    && s.Availability.MentorId == Actor.Id)))
             || (Actor.Role != Role.Admin && Actor.Role != Role.Mentor && x.Status == "Published" && x.StartsAt > now));
         if (mentorFilter.HasValue) query = query.Where(x => x.MentorId == mentorFilter.Value);
         var rows = await query.OrderBy(x => x.StartsAt).ToListAsync(ct);
@@ -225,10 +230,10 @@ public sealed partial class StudyCourseService
             var paidTransactionsCount = settledOrders.Count(c => c.PaymentStatus is "Paid" or "PartiallyRefunded");
             var refundedTransactionsCount = settledOrders.Count(c => c.PaymentStatus is "Refunded" or "PartiallyRefunded");
 
-            var requiresEntitlement = x.Sessions.Any(s => s.Availability.GroupPolicyId.HasValue);
+            var requiresEntitlement = x.GroupPolicyId.HasValue || x.Sessions.Any(s => s.Availability.GroupPolicyId.HasValue);
             var decision = !requiresEntitlement
                 ? new GroupEnrollmentEntitlementDecision(true, RequiresCheckout: true)
-                : (groupEntitlementContract ?? new GroupEnrollmentEntitlementContract())
+                : (groupEntitlementContract ?? new GroupEnrollmentEntitlementContract(uow))
                     .EvaluateGroupEnrollment(x, Actor.Id, null);
             var myEnrollment = Actor.Role == Role.Learner
                 ? x.Enrollments.FirstOrDefault(c => c.LearnerId == Actor.Id && ReservesSeat(c, now))
@@ -256,14 +261,14 @@ public sealed partial class StudyCourseService
                 || hasAnyCompletedSession
                 || enrollmentClosesAtUtc <= now
                 || x.StartsAt <= now;
-            var isWorkScheduleEligible = isCohortActiveOrPublished
-                && confirmedEnrolledCount >= 1
-                && isEnrollmentClosed;
+            var isWorkScheduleEligible = isCohortActiveOrPublished;
             var isWorkspaceOpen = isCohortActiveOrPublished
                 && confirmedEnrolledCount >= 1
                 && isEnrollmentClosed
                 && !withinScheduleWindow;
-            var mayJoinClassRoom = isWorkspaceOpen && (isMentorView && x.MentorId == Actor.Id
+            var isPrimaryMentor = isMentorView && x.MentorId == Actor.Id;
+            var isSubstituteCohort = isMentorView && x.MentorId != Actor.Id;
+            var mayJoinClassRoom = isWorkspaceOpen && (isPrimaryMentor
                 || Actor.Role == Role.Learner && confirmedEnrollments.Any(c => c.LearnerId == Actor.Id
                     && c.Status is "Ready" or "Active"));
             var nextJoinableSession = x.Sessions
@@ -282,6 +287,7 @@ public sealed partial class StudyCourseService
                 x.Id,
                 x.Name,
                 x.MentorId,
+                IsSubstituteCohort = isSubstituteCohort,
                 MentorName = $"{x.Mentor.FirstName} {x.Mentor.LastName}".Trim(),
                 MentorAvatarUrl = x.Mentor.AvatarUrl,
                 MentorRatingAverage = hasMentorRating && mentorRating.ReviewCount > 0 ? mentorRating.AverageRating : (double?)null,
@@ -338,11 +344,7 @@ public sealed partial class StudyCourseService
                     }).ToList()
                     : new List<object>(),
                 CheckoutHoldMinutes = isMentorView ? 0 : cohortPolicy.CheckoutHoldMinutes,
-                CanSelfCancelRecruiting = isMentorView
-                    && string.Equals(statusNormalized, "Published", StringComparison.OrdinalIgnoreCase)
-                    && confirmedEnrolledCount == 0
-                    && pendingHoldCount == 0
-                    && withinScheduleWindow,
+                CanSelfCancelRecruiting = false,
                 IsWorkScheduleEligible = isWorkScheduleEligible,
                 IsWorkspaceOpen = isWorkspaceOpen,
                 CanAssignHomework = isMentorView && isWorkspaceOpen
@@ -389,6 +391,15 @@ public sealed partial class StudyCourseService
                             .FirstOrDefault();
                         // Số học viên chưa có kết quả điểm danh của buổi (chỉ có nghĩa sau khi buổi thực sự bắt đầu).
                         var isSlotMentor = isMentorView && s.Availability.MentorId == Actor.Id;
+                        var canJoinThisSession = isWorkspaceOpen && canJoinSessionNumber
+                            && nextJoinableSession!.Id == s.Id
+                            && s.Availability.RoomId != Guid.Empty
+                            && (isMentorView ? isSlotMentor : mayJoinClassRoom);
+                        var substituteStatus = ResolveSubstituteStatus(s.Availability);
+                        var isSubstitutePending = substituteStatus == "Pending";
+                        var sessionMentorName = s.Availability.Mentor is null
+                            ? $"{x.Mentor.FirstName} {x.Mentor.LastName}".Trim()
+                            : $"{s.Availability.Mentor.FirstName} {s.Availability.Mentor.LastName}".Trim();
                         var pendingAttendanceCount = isMentorView && s.Status is "InProgress" or "Completed"
                             ? confirmedEnrollments.Count(c => !c.Sessions.Any(cs => cs.AvailabilityId == s.AvailabilityId
                                 && cs.Status is "Present" or "Absent" or "ExcusedAbsent" or "Completed"))
@@ -398,9 +409,7 @@ public sealed partial class StudyCourseService
                             s.Id,
                             s.Status,
                             LifecycleStatus = s.Status ?? "Unknown",
-                            CanJoinRoom = mayJoinClassRoom && canJoinSessionNumber
-                                && nextJoinableSession!.Id == s.Id
-                                && s.Availability.RoomId != Guid.Empty,
+                            CanJoinRoom = canJoinThisSession,
                             s.ActualStartedAtUtc,
                             s.ActualEndedAtUtc,
                             // Kết thúc buổi không còn bị chặn bởi điểm danh thiếu: kết quả đã lưu được chốt,
@@ -423,6 +432,21 @@ public sealed partial class StudyCourseService
                             MentorJoinedAtUtc = mentorJoinedAtUtc,
                             IsSessionLive = s.Status == "InProgress",
                             SessionCompleted = s.Status == "Completed",
+                            SessionMentorId = s.Availability.MentorId,
+                            SessionMentorName = sessionMentorName,
+                            IsSubstituted = s.Availability.MentorId != x.MentorId,
+                            IsMyTeachingSession = isSlotMentor,
+                            SubstituteStatus = substituteStatus,
+                            SubstituteRequestPending = isSubstitutePending,
+                            SubstituteRequestReason = s.Availability.ChangeRequestReason,
+                            SubstituteRequestedAtUtc = AsUtc(s.Availability.ChangeRequestedAt),
+                            SubstituteResolution = s.Availability.ChangeResolution,
+                            CanRequestSubstitute = isSlotMentor
+                                && StudyCohortStatuses.IsActiveOperational(statusNormalized)
+                                && (s.Status is null or "Scheduled")
+                                && s.ActualStartedAtUtc is null
+                                && s.Availability.StartTime > now
+                                && !isSubstitutePending,
                         };
                     }),
                 RescheduledHistorySessions = !includeMentorWorkHistory || string.Equals(statusNormalized, "Cancelled", StringComparison.OrdinalIgnoreCase)
@@ -463,13 +487,13 @@ public sealed partial class StudyCourseService
         {
             Role.Admin => true,
             Role.Mentor => (cohort.Status != "Draft" && cohort.MentorId == Actor.Id)
-                || cohort.Status is "Published" or "Completed"
+                || cohort.Status is StudyCohortStatuses.Published or StudyCohortStatuses.Teaching or StudyCohortStatuses.Completed
                 || await uow.StudyCohortMentorInvitations.Query().AsNoTracking().AnyAsync(
                     i => i.CohortId == cohortId && i.MentorId == Actor.Id
                         && (i.Status == StudyCohortMentorInvitation.Pending
                             || i.Status == StudyCohortMentorInvitation.Accepted),
                     ct),
-            Role.Learner => cohort.Status is "Published" or "Completed"
+            Role.Learner => cohort.Status is StudyCohortStatuses.Published or StudyCohortStatuses.Teaching or StudyCohortStatuses.Completed
                 || await uow.StudyCourses.Query().AsNoTracking()
                     .AnyAsync(c => c.CohortId == cohortId && c.LearnerId == Actor.Id && c.Status != "Cancelled", ct),
             _ => false,
