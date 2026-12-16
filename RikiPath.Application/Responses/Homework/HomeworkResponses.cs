@@ -25,7 +25,7 @@ public sealed record HomeworkAiBatchItem(int AssignmentId, HomeworkAiGradeDraft?
 public sealed record HomeworkFileView(Guid Key, string FileName, string ContentType, long SizeBytes, string? Kind = null);
 
 // PR #70 (teammate) + Task 02 + Authored Homework: đã gộp đầy đủ tham số của cả hai nhánh
-public sealed record HomeworkGrade(double Score, string Feedback, DateTime PublishedAt,
+public sealed record HomeworkGrade(double? Score, string Feedback, DateTime PublishedAt,
     IReadOnlyList<HomeworkCorrection>? Corrections = null, IReadOnlyList<HomeworkQuestionReview>? QuestionReviews = null);
 public sealed record HomeworkSubmissionDetail(int Id, string? TextContent, string? FileUrl, DateTime SubmittedAt,
     int RevisionCount = 1, DateTime? LastRevisedAtUtc = null, bool HasScan = false, HomeworkGrade? Grade = null,

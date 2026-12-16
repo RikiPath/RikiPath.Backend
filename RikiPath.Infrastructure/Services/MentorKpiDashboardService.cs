@@ -381,28 +381,36 @@ public sealed class MentorKpiDashboardService(AppDbContext context, IClaimServic
             .ToDictionary(g => g.Key, g => g.Select(e => e.Row.ScheduledStartUtc).ToList());
         foreach (var cid in evals.Select(e => e.Row.CohortId).Concat(units.Select(u => u.Cohort)).Distinct())
         {
-            var taughtStarts = taughtByCohort.GetValueOrDefault(cid) ?? [];
-            int TaughtBefore(DateTime t) => taughtStarts.Count(x => x < t);
-            int Req(DateTime t) => acc.HomeworkTargetDisabled ? 0
-                : (int)Math.Ceiling(TaughtBefore(t) * (decimal)policy.HomeworkMinimumCount / policy.HomeworkPerSessionCount);
-            int AssignedBefore(DateTime t) => units.Count(u => u.Cohort == cid && u.AssignedAt < t);
-            var reqStart = Req(d.StartUtc);
-            var reqEnd = Req(d.EndUtc);
-            var satisfiedStart = Math.Min(AssignedBefore(d.StartUtc), reqStart);
-            var satisfiedEnd = Math.Min(AssignedBefore(d.EndUtc), reqEnd);
-            var requiredInPeriod = reqEnd - reqStart;
-            // Earlier extra homework of the SAME class may cover this period; a deficit made up later is capped so no
-            // class compensates another and no assignment is counted in two periods.
-            var recognized = Math.Clamp(satisfiedEnd - satisfiedStart, 0, requiredInPeriod);
-            if (requiredInPeriod > 0)
+            var cohort = d.Cohorts[cid];
+            // Chỉ tính chỉ tiêu giao bài tập cho Giáo viên phụ trách chính của lớp;
+            // Giáo viên dạy thay 1 buổi không có quyền giao bài nên không bị phạt rớt KPI giao bài.
+            var isPrimaryCohortMentor = cohort.MentorId == mentorId;
+            var requiredInPeriod = 0;
+            var recognized = 0;
+            if (isPrimaryCohortMentor)
             {
-                acc.RequiredHomework += requiredInPeriod;
-                acc.RecognizedHomework += recognized;
-                acc.ClassesWithTarget++;
-                if (recognized >= requiredInPeriod) acc.ClassesMeetingTarget++;
+                var taughtStarts = taughtByCohort.GetValueOrDefault(cid) ?? [];
+                int TaughtBefore(DateTime t) => taughtStarts.Count(x => x < t);
+                int Req(DateTime t) => acc.HomeworkTargetDisabled ? 0
+                    : (int)Math.Ceiling(TaughtBefore(t) * (decimal)policy.HomeworkMinimumCount / policy.HomeworkPerSessionCount);
+                int AssignedBefore(DateTime t) => units.Count(u => u.Cohort == cid && u.AssignedAt < t);
+                var reqStart = Req(d.StartUtc);
+                var reqEnd = Req(d.EndUtc);
+                var satisfiedStart = Math.Min(AssignedBefore(d.StartUtc), reqStart);
+                var satisfiedEnd = Math.Min(AssignedBefore(d.EndUtc), reqEnd);
+                requiredInPeriod = reqEnd - reqStart;
+                // Earlier extra homework of the SAME class may cover this period; a deficit made up later is capped so no
+                // class compensates another and no assignment is counted in two periods.
+                recognized = Math.Clamp(satisfiedEnd - satisfiedStart, 0, requiredInPeriod);
+                if (requiredInPeriod > 0)
+                {
+                    acc.RequiredHomework += requiredInPeriod;
+                    acc.RecognizedHomework += recognized;
+                    acc.ClassesWithTarget++;
+                    if (recognized >= requiredInPeriod) acc.ClassesMeetingTarget++;
+                }
             }
             var classPeriodRows = periodRows.Where(r => r.CohortId == cid).ToList();
-            var cohort = d.Cohorts[cid];
             classRows.Add(new KpiClassRowResponse(cid, cohort.Name, LevelOf(cohort),
                 classPeriodRows.Count(r => r.Status is TimesheetStatus.Taught or TimesheetStatus.Pending or TimesheetStatus.Absent),
                 classPeriodRows.Count(r => r.Status == TimesheetStatus.Taught),
@@ -543,7 +551,17 @@ public sealed class MentorKpiDashboardService(AppDbContext context, IClaimServic
         }
         else if (s.Status == "InProgress")
         {
-            status = TimesheetStatus.InProgress;
+            // Buổi đang mở tự động nhưng đã quá giờ kết thúc mà chưa chốt Completed -> chuyển Pending
+            // để tính đủ vào mẫu số KPI và cho phép Admin đối soát vắng mặt.
+            if (end <= d.NowUtc)
+            {
+                status = TimesheetStatus.Pending;
+                reason = s.ActualStartedAtUtc.HasValue ? "NotEndedAfterSchedule" : "NotCompleted";
+            }
+            else
+            {
+                status = TimesheetStatus.InProgress;
+            }
         }
         else if (end <= d.NowUtc)
         {

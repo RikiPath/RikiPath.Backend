@@ -43,7 +43,8 @@ public sealed class AdminDashboardService(IUnitOfWork unitOfWork, IClaimService 
         var pendingCohortScheduleRequests = await unitOfWork.CohortScheduleRequests.Query()
             .CountAsync(x => x.Status == CohortScheduleRequest.Pending, cancellationToken);
         var publishedCohorts = await unitOfWork.StudyCohorts.Query()
-            .CountAsync(x => x.Status == "Published", cancellationToken);
+            .CountAsync(x => x.Status == RikiPath.Domain.StudyCohortStatuses.Published
+                || x.Status == RikiPath.Domain.StudyCohortStatuses.Teaching, cancellationToken);
         var draftCohorts = await unitOfWork.StudyCohorts.Query()
             .CountAsync(x => x.Status == "Draft", cancellationToken);
         var paymentReviewCourses = await unitOfWork.StudyCourses.Query()

@@ -474,7 +474,10 @@ public sealed class MentorDiscoveryService(
         if (unitOfWork.StudyCohorts != null)
         {
             var cohortLevelRows = await unitOfWork.StudyCohorts.Query().AsNoTracking()
-                .Where(c => mentorIds.Contains(c.MentorId) && (c.Status == "Published" || c.Status == "Completed"))
+                .Where(c => mentorIds.Contains(c.MentorId)
+                    && (c.Status == RikiPath.Domain.StudyCohortStatuses.Published
+                        || c.Status == RikiPath.Domain.StudyCohortStatuses.Teaching
+                        || c.Status == RikiPath.Domain.StudyCohortStatuses.Completed))
                 .Select(c => new
                 {
                     c.MentorId,

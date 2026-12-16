@@ -81,5 +81,13 @@ namespace RikiPath.WebApi.Controllers
             var result = await kanjiWritingPracticeService.GetScoresAsync(cancellationToken);
             return Ok(result);
         }
+
+        [RequireFeature(FeatureCodes.JapaneseLibrary)]
+        [HttpGet("assessment-summary")]
+        public async Task<IActionResult> GetAssessmentSummary(CancellationToken cancellationToken)
+        {
+            var result = await kanjiWritingPracticeService.GetAssessmentSummaryAsync(cancellationToken);
+            return Ok(result);
+        }
     }
 }

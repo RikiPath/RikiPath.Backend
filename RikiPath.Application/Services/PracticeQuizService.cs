@@ -99,20 +99,23 @@ public class PracticeQuizService(
                 (exercise.Scope != PracticeExerciseScopes.GroupQuiz && exercise.Scope != PracticeExerciseScopes.StageAssessment))
                 return ApiResponse<PracticeExerciseAttemptResponse>.NotFound("Không tìm thấy bài kiểm tra chặng.");
 
-            // Check unlock status against standard adaptive roadmap so learner must study preceding lessons first
+            // Check unlock status against standard adaptive roadmap so learner must study preceding lessons first (fail-closed)
             var roadmapSvc = standardRoadmapService ?? new StandardRoadmapService(unitOfWork, claimService);
             var roadmapRes = await roadmapSvc.GetAssessmentRoadmapAsync(cancellationToken);
-            if (roadmapRes.IsSuccess && roadmapRes.Result is { } roadmap)
+            if (!roadmapRes.IsSuccess || roadmapRes.Result is not { } roadmap)
             {
-                var checkpoint = roadmap.Stages
-                    .SelectMany(s => new[] { s.GroupQuiz, s.StageAssessment })
-                    .FirstOrDefault(cp => cp is not null && cp.ExerciseId == practiceExerciseId);
-                if (checkpoint is { IsUnlocked: false })
-                {
-                    return ApiResponse<PracticeExerciseAttemptResponse>.Fail(
-                        checkpoint.LockReason ?? "Hãy học xong các bài trong chặng trước khi làm bài kiểm tra.",
-                        HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
-                }
+                return ApiResponse<PracticeExerciseAttemptResponse>.Fail(
+                    roadmapRes.ErrorMessage ?? "Không thể xác minh trạng thái mở khóa chặng kiểm tra.",
+                    HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
+            }
+            var checkpoint = roadmap.Stages
+                .SelectMany(s => new[] { s.GroupQuiz, s.StageAssessment })
+                .FirstOrDefault(cp => cp is not null && cp.ExerciseId == practiceExerciseId);
+            if (checkpoint is null || !checkpoint.IsUnlocked)
+            {
+                return ApiResponse<PracticeExerciseAttemptResponse>.Fail(
+                    checkpoint?.LockReason ?? "Bài kiểm tra chặng chưa mở khóa hoặc không thuộc lộ trình hiện tại của bạn.",
+                    HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
             }
 
             var questions = GetVisibleQuestions(exercise);
@@ -275,6 +278,11 @@ public class PracticeQuizService(
                 practiceExerciseId, cancellationToken);
             if (exercise is null || exercise.IsDeleted)
                 return ApiResponse<PracticeExerciseAttemptResponse>.NotFound("Không tìm thấy bài Practice Exercise.");
+
+            if (!assignmentId.HasValue && exercise.Scope is PracticeExerciseScopes.GroupQuiz or PracticeExerciseScopes.StageAssessment)
+                return ApiResponse<PracticeExerciseAttemptResponse>.Fail(
+                    "Bài kiểm tra chặng phải được mở qua lộ trình đánh giá sau khi hoàn thành điều kiện mở khóa.",
+                    HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
 
             var lesson = exercise.LessonId is int exLessonId
                 ? await unitOfWork.Lessons.GetLearnerVisibleByIdAsync(exLessonId, cancellationToken)
@@ -515,6 +523,11 @@ public class PracticeQuizService(
             if (exercise is null || exercise.IsDeleted)
                 return ApiResponse<PracticeExerciseAttemptResultResponse>.NotFound("Không tìm thấy bài Practice Exercise.");
 
+            if (!assignmentId.HasValue && !isCheckpoint && exercise.Scope is PracticeExerciseScopes.GroupQuiz or PracticeExerciseScopes.StageAssessment)
+                return ApiResponse<PracticeExerciseAttemptResultResponse>.Fail(
+                    "Bài kiểm tra chặng phải được nộp qua đúng luồng kiểm tra chặng.",
+                    HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
+
             if (fromAssessmentRoadmap && exercise.LessonId is int roadmapLessonId)
             {
                 var access = await CheckAssessmentRoadmapLessonAsync(roadmapLessonId, cancellationToken);
@@ -526,16 +539,18 @@ public class PracticeQuizService(
             {
                 var roadmapRes = await (standardRoadmapService ?? new StandardRoadmapService(unitOfWork, claimService))
                     .GetAssessmentRoadmapAsync(cancellationToken);
-                if (roadmapRes.IsSuccess && roadmapRes.Result is { } gateRoadmap)
-                {
-                    var cpGate = gateRoadmap.Stages
-                        .SelectMany(s => new[] { s.GroupQuiz, s.StageAssessment })
-                        .FirstOrDefault(cp => cp is not null && cp.ExerciseId == exercise.Id);
-                    if (cpGate is { IsUnlocked: false })
-                        return ApiResponse<PracticeExerciseAttemptResultResponse>.Fail(
-                            cpGate.LockReason ?? "Hãy học xong các bài trong chặng trước khi làm bài kiểm tra.",
-                            HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
-                }
+                if (!roadmapRes.IsSuccess || roadmapRes.Result is not { } gateRoadmap)
+                    return ApiResponse<PracticeExerciseAttemptResultResponse>.Fail(
+                        roadmapRes.ErrorMessage ?? "Không thể xác minh trạng thái mở khóa chặng kiểm tra.",
+                        HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
+
+                var cpGate = gateRoadmap.Stages
+                    .SelectMany(s => new[] { s.GroupQuiz, s.StageAssessment })
+                    .FirstOrDefault(cp => cp is not null && cp.ExerciseId == exercise.Id);
+                if (cpGate is null || !cpGate.IsUnlocked)
+                    return ApiResponse<PracticeExerciseAttemptResultResponse>.Fail(
+                        cpGate?.LockReason ?? "Bài kiểm tra chặng chưa mở khóa hoặc không thuộc lộ trình hiện tại của bạn.",
+                        HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
             }
 
             var questions = GetVisibleQuestions(exercise);

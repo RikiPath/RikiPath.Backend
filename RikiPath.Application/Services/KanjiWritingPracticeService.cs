@@ -137,6 +137,15 @@ namespace RikiPath.Application.Services
         {
             try
             {
+                if (request is null || request.KanjiId <= 0)
+                    return ApiResponse<SubmitKanjiWritingResultResponse>.Fail("KanjiId không hợp lệ.", HttpStatusCode.BadRequest);
+
+                var kanji = await unitOfWork.Kanjis.FirstOrDefaultAsync(
+                    k => k.Id == request.KanjiId && !k.IsDeleted && k.Status == ContentStatus.Published,
+                    cancellationToken);
+                if (kanji is null)
+                    return ApiResponse<SubmitKanjiWritingResultResponse>.NotFound("Chữ Hán không tồn tại hoặc chưa được xuất bản.");
+
                 var userId = claimService.GetUserClaim().Id;
 
                 var reviewItem = await unitOfWork.ReviewCards.FirstOrDefaultAsync(
@@ -159,12 +168,17 @@ namespace RikiPath.Application.Services
 
                 var isNewItem = reviewItem.Id == 0;
 
-                var quality = MapMistakesToQuality(request.TotalMistakes);
+                var sanitizedMistakes = Math.Max(0, request.TotalMistakes);
+                var sanitizedTotalStrokes = request.TotalStrokeCount > 0 ? request.TotalStrokeCount : Math.Max(0, kanji.StrokeCount);
+                var sanitizedCorrectStrokes = sanitizedTotalStrokes > 0
+                    ? Math.Clamp(request.CorrectStrokeCount, 0, sanitizedTotalStrokes)
+                    : Math.Max(0, request.CorrectStrokeCount);
+                var quality = MapMistakesToQuality(sanitizedMistakes);
                 ApplySm2(reviewItem, quality);
                 reviewItem.LastReviewedAt = DateTime.UtcNow;
                 reviewItem.WritingScore = Math.Clamp(request.Score, 0, 100);
-                reviewItem.WritingCorrectStrokeCount = Math.Max(0, request.CorrectStrokeCount);
-                reviewItem.WritingTotalStrokeCount = Math.Max(0, request.TotalStrokeCount);
+                reviewItem.WritingCorrectStrokeCount = sanitizedCorrectStrokes;
+                reviewItem.WritingTotalStrokeCount = sanitizedTotalStrokes;
                 reviewItem.WritingPracticeMode = request.PracticeMode is "free" ? "free" : "guided";
                 reviewItem.WritingScoreUpdatedAt = DateTime.UtcNow;
                 reviewItem.CardType = "Kanji";
@@ -228,6 +242,120 @@ namespace RikiPath.Application.Services
             catch (Exception ex)
             {
                 return ApiResponse<List<KanjiWritingScoreResponse>>.Fail($"Không thể tải điểm luyện viết: {ex.Message}");
+            }
+        }
+
+        public async Task<ApiResponse<KanjiAssessmentSummaryResponse>> GetAssessmentSummaryAsync(
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                var userId = claimService.GetUserClaim().Id;
+                var now = DateTime.UtcNow;
+
+                var cards = await unitOfWork.ReviewCards.Query()
+                    .AsNoTracking()
+                    .Where(card => !card.IsDeleted
+                        && card.UserId == userId
+                        && card.KanjiId.HasValue
+                        && (card.SourceType == "KanjiReadingAssessment"
+                            || (card.Mode == ReviewMode.Writing && card.WritingScore.HasValue)))
+                    .Select(card => new
+                    {
+                        KanjiId = card.KanjiId!.Value,
+                        card.Mode,
+                        card.SourceType,
+                        card.WritingScore,
+                        card.WritingPracticeMode,
+                        card.WritingScoreUpdatedAt,
+                        card.CorrectCount,
+                        card.IncorrectCount,
+                        card.LastReviewedAt,
+                        card.NextReviewDate,
+                    })
+                    .ToListAsync(cancellationToken);
+
+                var items = new List<KanjiAssessmentItemResponse>();
+                var writingScores = new List<int>();
+                var totalReadingCorrect = 0;
+                var totalReadingAnswers = 0;
+
+                foreach (var group in cards.GroupBy(c => c.KanjiId))
+                {
+                    var writingCard = group
+                        .Where(c => c.Mode == ReviewMode.Writing && c.WritingScore.HasValue)
+                        .OrderByDescending(c => c.WritingScoreUpdatedAt ?? c.LastReviewedAt)
+                        .FirstOrDefault();
+                    var readingCards = group
+                        .Where(c => c.SourceType == "KanjiReadingAssessment")
+                        .ToList();
+
+                    var readCorrect = readingCards.Sum(c => Math.Max(0, c.CorrectCount));
+                    var readIncorrect = readingCards.Sum(c => Math.Max(0, c.IncorrectCount));
+                    var readTotal = readCorrect + readIncorrect;
+                    double? readAcc = readTotal > 0 ? Math.Round(readCorrect * 100d / readTotal, 1) : null;
+
+                    if (writingCard is not null)
+                        writingScores.Add(writingCard.WritingScore!.Value);
+                    if (readTotal > 0)
+                    {
+                        totalReadingCorrect += readCorrect;
+                        totalReadingAnswers += readTotal;
+                    }
+
+                    var isDue = (writingCard is not null && writingCard.NextReviewDate <= now)
+                        || readingCards.Any(c => readTotal > 0 && c.NextReviewDate <= now);
+
+                    var writingScore = writingCard?.WritingScore;
+                    var isWeak = (writingScore.HasValue && writingScore.Value < 70)
+                        || (readAcc.HasValue && readAcc.Value < 70);
+                    var isMastered = !isWeak && (
+                        (writingScore >= 85 && (!readAcc.HasValue || readAcc.Value >= 80))
+                        || (readTotal >= 2 && readAcc >= 85 && (!writingScore.HasValue || writingScore.Value >= 80)));
+
+                    var status = isWeak ? "Weak" : isMastered ? "Mastered" : "Learning";
+                    DateTime? lastAssessed = group
+                        .Select(c => c.WritingScoreUpdatedAt ?? c.LastReviewedAt)
+                        .Where(d => d.HasValue)
+                        .OrderByDescending(d => d)
+                        .FirstOrDefault();
+
+                    items.Add(new KanjiAssessmentItemResponse
+                    {
+                        KanjiId = group.Key,
+                        WritingScore = writingScore,
+                        WritingPracticeMode = writingCard?.WritingPracticeMode,
+                        ReadingCorrectCount = readCorrect,
+                        ReadingIncorrectCount = readIncorrect,
+                        ReadingAccuracyPercent = readAcc,
+                        Status = status,
+                        NeedsPractice = isWeak || isDue,
+                        IsDueForReview = isDue,
+                        LastAssessedAt = lastAssessed,
+                    });
+                }
+
+                var assessedReadingCount = items.Count(i => i.ReadingCorrectCount + i.ReadingIncorrectCount > 0);
+                return ApiResponse<KanjiAssessmentSummaryResponse>.Success(new KanjiAssessmentSummaryResponse
+                {
+                    AssessedWritingCount = writingScores.Count,
+                    AverageWritingScore = writingScores.Count > 0 ? Math.Round(writingScores.Average(), 1) : null,
+                    AssessedReadingCount = assessedReadingCount,
+                    ReadingCorrectCount = totalReadingCorrect,
+                    ReadingTotalAnswers = totalReadingAnswers,
+                    ReadingAccuracyPercent = totalReadingAnswers > 0
+                        ? Math.Round(totalReadingCorrect * 100d / totalReadingAnswers, 1)
+                        : null,
+                    WeakCount = items.Count(i => i.Status == "Weak"),
+                    MasteredCount = items.Count(i => i.Status == "Mastered"),
+                    DueForReviewCount = items.Count(i => i.IsDueForReview),
+                    Items = items,
+                });
+            }
+            catch (Exception ex)
+            {
+                return ApiResponse<KanjiAssessmentSummaryResponse>.Fail(
+                    $"Không thể tải tổng quan đánh giá năng lực Kanji: {ex.Message}");
             }
         }
 

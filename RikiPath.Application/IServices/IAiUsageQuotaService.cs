@@ -17,7 +17,8 @@ namespace RikiPath.Application.IServices
         Task EnsureWithinQuotaAsync(int userId, AiFeature feature, CancellationToken cancellationToken);
 
         // Cộng dồn số token thực tế đã dùng (lấy từ usage.total_tokens trong response của provider)
-        // và tăng số lượt gọi lên 1. PHẢI gọi SAU khi gọi provider AI thành công (kể cả lần retry).
-        Task RecordUsageAsync(int userId, AiFeature feature, int tokensUsed, CancellationToken cancellationToken);
+        // và tùy chọn tăng số lượt gọi lên 1 (countRequest = false cho retry/cross-check nội bộ để
+        // không trừ oan lượt của học viên nhưng vẫn thống kê đủ chi phí token).
+        Task RecordUsageAsync(int userId, AiFeature feature, int tokensUsed, CancellationToken cancellationToken, bool countRequest = true);
     }
 }

@@ -1767,10 +1767,21 @@ namespace RikiPath.Application.Services
                 if (!string.IsNullOrWhiteSpace(kanji.SinoVietnamese)) readings.Add(kanji.SinoVietnamese);
                 var readingText = readings.Count > 0 ? string.Join(" · ", readings) : null;
 
+                var requestedSourceType = string.IsNullOrWhiteSpace(request.SourceType)
+                    ? (lessonId.HasValue ? "Lesson" : "Kanji")
+                    : request.SourceType.Trim();
+                if (requestedSourceType.Equals("KanjiReadingAssessment", StringComparison.OrdinalIgnoreCase)
+                    || requestedSourceType.Equals("KanjiWritingPractice", StringComparison.OrdinalIgnoreCase))
+                {
+                    return ApiResponse<ResolvedCardCandidate>.Fail(
+                        "Loại nguồn thẻ ôn tập này do hệ thống quản lý, không được tạo thủ công.",
+                        HttpStatusCode.BadRequest);
+                }
+
                 var key = SrsSchedulingHelper.BuildNormalizedContentKey("Kanji", null, kanji.Id, null, null, null, kanji.Character, kanji.Meaning);
                 return ApiResponse<ResolvedCardCandidate>.Success(new ResolvedCardCandidate(
                     "Kanji",
-                    string.IsNullOrWhiteSpace(request.SourceType) ? (lessonId.HasValue ? "Lesson" : "Kanji") : request.SourceType.Trim(),
+                    requestedSourceType,
                     request.SourceId ?? lessonId ?? kanji.Id,
                     kanji.Version,
                     request.SourceLabel ?? lessonTitle ?? "Ngân hàng Chữ Hán",

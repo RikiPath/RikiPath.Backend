@@ -79,7 +79,7 @@ namespace RikiPath.Application.Services
             return Task.CompletedTask;
         }
 
-        public Task RecordUsageAsync(int userId, AiFeature feature, int tokensUsed, CancellationToken cancellationToken)
+        public Task RecordUsageAsync(int userId, AiFeature feature, int tokensUsed, CancellationToken cancellationToken, bool countRequest = true)
         {
             if (IsUnlimitedUser())
                 return Task.CompletedTask;
@@ -88,8 +88,9 @@ namespace RikiPath.Application.Services
             {
                 var key = BuildKey(userId, feature);
                 var usage = GetOrCreateUsage(userId, feature);
-                usage.RequestCount += 1;
-                usage.TokensUsed += tokensUsed;
+                if (countRequest)
+                    usage.RequestCount += 1;
+                usage.TokensUsed += Math.Max(0, tokensUsed);
                 _cache.Set(key, usage, NextMidnightVietnamTimeUtc());
             }
 

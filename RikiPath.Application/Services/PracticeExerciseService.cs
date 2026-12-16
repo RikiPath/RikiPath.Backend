@@ -275,6 +275,11 @@ namespace RikiPath.Application.Services
                     return ApiResponse<StartPracticeAttemptResponse>.NotFound(
                         "Không tìm thấy bài luyện tập.");
 
+                if (exercise.Scope is PracticeExerciseScopes.GroupQuiz or PracticeExerciseScopes.StageAssessment)
+                    return ApiResponse<StartPracticeAttemptResponse>.Fail(
+                        "Bài kiểm tra chặng phải được mở từ lộ trình học sau khi hoàn thành điều kiện mở khóa.",
+                        HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
+
                 if (exercise.LessonId is int linkedLessonId)
                 {
                     var linkedLesson = await unitOfWork.Lessons.GetByIdAsync(linkedLessonId, cancellationToken);
@@ -419,6 +424,17 @@ namespace RikiPath.Application.Services
                     return ApiResponse<SubmitPracticeAttemptResponse>.Fail(
                         "Lượt làm bài đã được nộp trước đó.",
                         HttpStatusCode.Conflict);
+
+                var exercise = await unitOfWork.PracticeExercises.GetByIdAsync(
+                    attempt.PracticeExerciseId,
+                    cancellationToken);
+                if (exercise is null || exercise.IsDeleted)
+                    return ApiResponse<SubmitPracticeAttemptResponse>.NotFound(
+                        "Không tìm thấy bài luyện tập.");
+                if (exercise.Scope is PracticeExerciseScopes.GroupQuiz or PracticeExerciseScopes.StageAssessment)
+                    return ApiResponse<SubmitPracticeAttemptResponse>.Fail(
+                        "Bài kiểm tra chặng phải được nộp qua đúng luồng kiểm tra chặng.",
+                        HttpStatusCode.Conflict, "CHECKPOINT_LOCKED");
 
                 var questions = (await unitOfWork.PracticeQuestions.FindAsync(
                         question => question.PracticeExerciseId == attempt.PracticeExerciseId && !question.IsDeleted,

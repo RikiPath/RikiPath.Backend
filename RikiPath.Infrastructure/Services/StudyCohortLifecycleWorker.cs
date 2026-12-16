@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using RikiPath.Application;
 using RikiPath.Application.IClients;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Services;
@@ -113,36 +114,62 @@ public sealed class StudyCohortLifecycleWorker(
 
     private async Task ExpireStaleSeatHoldsAsync(IServiceProvider sp, AppDbContext db, DateTime nowUtc, CancellationToken ct)
     {
-        var expiredCourses = await db.StudyCourses
+        var candidates = await db.StudyCourses.AsNoTracking()
             .Where(c => c.PaymentStatus == "Pending"
                 && c.PaymentExpiresAt.HasValue
                 && c.PaymentExpiresAt.Value <= nowUtc)
             .OrderBy(c => c.Id)
+            .Select(c => new { c.Id, c.Amount, c.CheckoutUrl, c.OrderSnapshot })
             .Take(100)
             .ToListAsync(ct);
 
-        if (expiredCourses.Count == 0)
+        if (candidates.Count == 0)
             return;
 
         var paymentClient = sp.GetService<IPaymentGatewayClient>();
+        var uow = sp.GetRequiredService<IUnitOfWork>();
         List<int>? cachedAdminIds = null;
+        var processedCount = 0;
 
-        foreach (var course in expiredCourses)
+        foreach (var candidate in candidates)
         {
-            if (paymentClient is not null && course.Amount > 0 && !string.IsNullOrWhiteSpace(course.CheckoutUrl))
+            PaymentLinkInformation? info = null;
+            string? remoteStatus = null;
+            long orderCode = 0;
+
+            if (paymentClient is not null && candidate.Amount > 0 && !string.IsNullOrWhiteSpace(candidate.CheckoutUrl))
             {
-                var orderCode = CourseOrderCodes.FromSnapshot(course.Id, course.OrderSnapshot);
-                PaymentLinkInformation? info = null;
+                orderCode = CourseOrderCodes.FromSnapshot(candidate.Id, candidate.OrderSnapshot);
                 try
                 {
                     info = await paymentClient.GetPaymentInformationAsync(orderCode, ct);
+                    remoteStatus = info?.Status?.Trim().ToUpperInvariant();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.LogDebug(ex, "Lifecycle worker skipped PayOS status check for expired hold StudyCourse #{CourseId}.", course.Id);
+                    logger.LogDebug(ex, "Lifecycle worker skipped PayOS status check for expired hold StudyCourse #{CourseId}.", candidate.Id);
+                }
+            }
+
+            var transitionedToExpired = false;
+            var transitioned = false;
+
+            await uow.ExecuteInTransactionAsync(async token =>
+            {
+                await uow.StudyCourses.LockAsync(candidate.Id, token);
+                var course = await db.StudyCourses
+                    .Include(c => c.Audit)
+                    .FirstOrDefaultAsync(c => c.Id == candidate.Id, token);
+
+                // Chống race condition với PayOS webhook: nếu đơn đã được thanh toán/hủy/hết hạn trong lúc gọi PayOS thì bỏ qua.
+                if (course is null
+                    || !string.Equals(course.PaymentStatus, "Pending", StringComparison.OrdinalIgnoreCase)
+                    || !course.PaymentExpiresAt.HasValue
+                    || course.PaymentExpiresAt.Value > nowUtc)
+                {
+                    return;
                 }
 
-                var remoteStatus = info?.Status?.Trim().ToUpperInvariant();
                 if (info is not null && remoteStatus == "PAID" && info.AmountPaid >= course.Amount)
                 {
                     course.PaymentStatus = "Paid";
@@ -163,70 +190,83 @@ public sealed class StudyCohortLifecycleWorker(
                     cachedAdminIds ??= await db.Set<UserAccount>().AsNoTracking()
                         .Where(u => u.Role == Role.Admin && !u.IsDeleted)
                         .Select(u => u.Id)
-                        .ToListAsync(ct);
+                        .ToListAsync(token);
 
-                    var notifications = new List<object>
+                    var outboxKey = $"course-payment-review:{course.Id}";
+                    if (!await db.MentorOutboxEvents.AnyAsync(e => e.EventKey == outboxKey, token))
                     {
-                        new
+                        var notifications = new List<object>
                         {
-                            UserId = course.LearnerId,
-                            Title = "Giao dịch đang chờ xem xét",
-                            Message = "Giao dịch đã được ghi nhận sau khi giữ chỗ hết hạn. Quản trị viên sẽ xem xét yêu cầu của bạn.",
-                            Type = "PaymentReview",
-                            LinkUrl = "/my-courses/",
+                            new
+                            {
+                                UserId = course.LearnerId,
+                                Title = "Giao dịch đang chờ xem xét",
+                                Message = "Giao dịch đã được ghi nhận sau khi giữ chỗ hết hạn. Quản trị viên sẽ xem xét yêu cầu của bạn.",
+                                Type = "PaymentReview",
+                                LinkUrl = "/my-courses/",
+                            }
+                        };
+                        foreach (var adminId in cachedAdminIds)
+                        {
+                            notifications.Add(new
+                            {
+                                UserId = adminId,
+                                Title = "Đơn ghi danh cần xem xét thanh toán",
+                                Message = "Một giao dịch ghi danh được thanh toán sau khi giữ chỗ hết hạn; vui lòng xem xét xử lý.",
+                                Type = "PaymentReview",
+                                LinkUrl = $"/admin/payments?stream=study_course&id={course.Id}",
+                            });
                         }
-                    };
-                    foreach (var adminId in cachedAdminIds)
-                    {
-                        notifications.Add(new
+                        db.MentorOutboxEvents.Add(new MentorOutboxEvent
                         {
-                            UserId = adminId,
-                            Title = "Đơn ghi danh cần xem xét thanh toán",
-                            Message = "Một giao dịch ghi danh được thanh toán sau khi giữ chỗ hết hạn; vui lòng xem xét xử lý.",
-                            Type = "PaymentReview",
-                            LinkUrl = $"/admin/payments?stream=study_course&id={course.Id}",
+                            EventKey = outboxKey,
+                            AggregateType = "StudyCourse",
+                            AggregateId = course.Id.ToString(CultureInfo.InvariantCulture),
+                            EventType = "CohortLearningNotification",
+                            EventVersion = 1,
+                            PayloadJson = JsonSerializer.Serialize(new { Notifications = notifications }),
+                            CreatedAtUtc = nowUtc,
+                            AvailableAtUtc = nowUtc,
                         });
                     }
-                    db.MentorOutboxEvents.Add(new MentorOutboxEvent
+                    transitioned = true;
+                }
+                else
+                {
+                    course.PaymentStatus = "Expired";
+                    course.Status = "PaymentExpired";
+                    course.Audit.Add(new CourseAuditEntry
                     {
-                        EventKey = $"course-payment-review:{course.Id}",
-                        AggregateType = "StudyCourse",
-                        AggregateId = course.Id.ToString(CultureInfo.InvariantCulture),
-                        EventType = "CohortLearningNotification",
-                        EventVersion = 1,
-                        PayloadJson = JsonSerializer.Serialize(new { Notifications = notifications }),
-                        CreatedAtUtc = nowUtc,
-                        AvailableAtUtc = nowUtc,
+                        CourseId = course.Id,
+                        Action = "SeatHoldExpired",
+                        Detail = "Hết thời gian giữ chỗ thanh toán; chỗ đã được tự động giải phóng.",
+                        At = nowUtc,
                     });
-                    continue;
+                    transitioned = true;
+                    transitionedToExpired = true;
                 }
 
-                if (info is not null && remoteStatus == "PENDING")
+                await db.SaveChangesAsync(token);
+            }, ct);
+
+            if (transitioned)
+                processedCount++;
+
+            if (transitionedToExpired && paymentClient is not null && orderCode > 0 && remoteStatus == "PENDING")
+            {
+                try
                 {
-                    try
-                    {
-                        await paymentClient.CancelPaymentLinkAsync(orderCode, "Hết thời gian giữ chỗ thanh toán", ct);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        logger.LogDebug(ex, "Lifecycle worker best-effort PayOS cancel failed for StudyCourse #{CourseId}.", course.Id);
-                    }
+                    await paymentClient.CancelPaymentLinkAsync(orderCode, "Hết thời gian giữ chỗ thanh toán", ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogDebug(ex, "Lifecycle worker best-effort PayOS cancel failed for StudyCourse #{CourseId}.", candidate.Id);
                 }
             }
-
-            course.PaymentStatus = "Expired";
-            course.Status = "PaymentExpired";
-            course.Audit.Add(new CourseAuditEntry
-            {
-                CourseId = course.Id,
-                Action = "SeatHoldExpired",
-                Detail = "Hết thời gian giữ chỗ thanh toán; chỗ đã được tự động giải phóng.",
-                At = nowUtc,
-            });
         }
 
-        await db.SaveChangesAsync(ct);
-        logger.LogInformation("Processed {Count} stale StudyCourse seat hold(s).", expiredCourses.Count);
+        if (processedCount > 0)
+            logger.LogInformation("Processed {Count} stale StudyCourse seat hold(s).", processedCount);
     }
 
     private async Task ProcessEnrollmentDeadlinesAsync(IServiceProvider sp, CancellationToken ct)

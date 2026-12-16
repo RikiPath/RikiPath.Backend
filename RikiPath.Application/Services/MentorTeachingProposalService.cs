@@ -3342,7 +3342,9 @@ public sealed class MentorTeachingProposalService(
         int mentorId, DateTime nowUtc, CancellationToken ct)
     {
         var activeCohorts = await unitOfWork.StudyCohorts.Query().AsNoTracking()
-            .Where(c => c.MentorId == mentorId && c.Status == "Published" && c.EndsAt > nowUtc)
+            .Where(c => c.MentorId == mentorId
+                && (c.Status == RikiPath.Domain.StudyCohortStatuses.Published || c.Status == RikiPath.Domain.StudyCohortStatuses.Teaching)
+                && c.EndsAt > nowUtc)
             .Select(c => new { c.Id, c.SourceProposalId, SessionsPerWeek = c.Sessions.Select(s => s.Availability.StartTime.DayOfWeek).Distinct().Count() })
             .ToListAsync(ct);
 

@@ -23,8 +23,21 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
         var actor = claims.GetUserClaim();
         if (actor.Role != Role.Mentor) throw new UnauthorizedAccessException();
         var result = await deadlines.CloseEarlyAsync(cohortId, actor.Id, ct);
-        return result.Processed ? ApiResponse<object>.Success(result)
-            : ApiResponse<object>.Fail(result.Outcome, HttpStatusCode.Conflict);
+        if (result.Processed)
+            return ApiResponse<object>.Success(result);
+
+        return result.Outcome switch
+        {
+            "DeferredActiveHolds" => ApiResponse<object>.Fail(
+                "Đang có học viên giữ chỗ chờ thanh toán; vui lòng thử chốt tuyển sinh lại sau vài phút khi giao dịch hoàn tất hoặc hết hạn.",
+                HttpStatusCode.Conflict,
+                "COHORT_ACTIVE_HOLDS"),
+            "ConfirmedLearnerRequired" => ApiResponse<object>.Fail(
+                "Cần ít nhất 1 học viên đã xác nhận thanh toán mới có thể đóng tuyển sinh sớm.",
+                HttpStatusCode.Conflict,
+                "COHORT_CONFIRMED_LEARNER_REQUIRED"),
+            _ => ApiResponse<object>.Fail(result.Outcome, HttpStatusCode.Conflict)
+        };
     }
 
     public Task<ApiResponse<object>> StartFromMeetingAsync(int cohortId, int sessionId, int mentorUserId, CancellationToken ct)
@@ -180,14 +193,17 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                     .Include(c => c.Enrollments).ThenInclude(e => e.Sessions)
                     .AsSplitQuery().SingleOrDefaultAsync(c => c.Id == cohortId, token);
                 if (cohort is null) throw new LifecycleConflict("Không tìm thấy lớp học.");
-                if (cohort.MentorId != actorId) throw new UnauthorizedAccessException();
+                var session = cohort.Sessions.SingleOrDefault(s => s.Id == sessionId);
+                if (session is null || session.Availability is null)
+                    throw new LifecycleConflict("Buổi học không hợp lệ.");
+                // Mentor thực dạy của buổi (kể cả Giáo viên dạy thay 1 buổi) có quyền bắt đầu và kết thúc buổi đó.
+                if (session.Availability.MentorId != actorId) throw new UnauthorizedAccessException();
                 await uow.StudyCourses.LockScheduleAsync(actorId, actorId, token);
                 if (cohort.Status is "Draft" or "Cancelled" || !cohort.EnrollmentClosedAtUtc.HasValue)
                     throw new LifecycleConflict("Lớp học chưa được chốt.");
                 var roster = cohort.Enrollments.Where(Paid).ToList();
                 if (roster.Count == 0) throw new LifecycleConflict("Lớp chưa có ghi danh hợp lệ.");
-                var session = cohort.Sessions.SingleOrDefault(s => s.Id == sessionId);
-                if (session is null || session.Availability.MentorId != actorId || session.Availability.IsDeleted || !session.Availability.IsApproved
+                if (session.Availability.IsDeleted || !session.Availability.IsApproved
                     || session.Availability.RejectedAt.HasValue || session.Status is "Cancelled" or "Rescheduled")
                     throw new LifecycleConflict("Buổi học không hợp lệ.");
                 if (start)
@@ -228,12 +244,36 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                     }
                     if (session.Status != "InProgress")
                         throw new LifecycleConflict("Buổi học chưa được mở.");
+                    // Buổi cuối cùng sẽ khóa vĩnh viễn hồ sơ lớp (Completed) -> bắt buộc chốt đủ điểm danh
+                    // toàn bộ các buổi hợp lệ trước khi kết thúc buổi cuối để không khóa điểm danh bổ sung & quyền xét ôn lại JLPT.
+                    var required = ClassSessionOpening.RequiredInOrder(cohort);
+                    var isFinalRequiredSession = required.Count > 0 && required.All(s => s.Id == session.Id || s.Status == "Completed");
+                    if (isFinalRequiredSession)
+                    {
+                        var incompleteSessions = required
+                            .Select(s => new
+                            {
+                                s.Number,
+                                Pending = roster.Count(c =>
+                                    c.Sessions.Any(cs => cs.AvailabilityId == s.AvailabilityId)
+                                    && !HasMarkedResult(c, s.AvailabilityId))
+                            })
+                            .Where(x => x.Pending > 0)
+                            .ToList();
+                        if (incompleteSessions.Count > 0)
+                        {
+                            var detail = string.Join(", ", incompleteSessions.Select(x => $"buổi {x.Number} ({x.Pending} học viên)"));
+                            throw new LifecycleConflict(
+                                $"Chưa thể kết thúc buổi học cuối và chốt hoàn thành lớp vì còn học viên chưa điểm danh: {detail}. Vui lòng hoàn tất điểm danh trước khi kết thúc buổi cuối.");
+                        }
+                    }
                     // Kết thúc buổi tự động chốt toàn bộ kết quả đã lưu (khóa theo ActualEndedAtUtc).
-                    // Học viên chưa có kết quả giữ "Chưa điểm danh" — không tự gán Vắng mặt — và Mentor được bổ sung sau.
-                    pendingAttendance = roster.Count(c => !HasMarkedResult(c, session.AvailabilityId));
+                    // Với các buổi chưa phải buổi cuối, học viên chưa có kết quả giữ "Chưa điểm danh" — không tự gán Vắng mặt — và Mentor được bổ sung sau.
+                    pendingAttendance = roster.Count(c =>
+                        c.Sessions.Any(cs => cs.AvailabilityId == session.AvailabilityId)
+                        && !HasMarkedResult(c, session.AvailabilityId));
                     session.Status = "Completed";
                     session.ActualEndedAtUtc = DateTime.UtcNow;
-                    var required = ClassSessionOpening.RequiredInOrder(cohort);
                     if (required.Count > 0 && required.All(s => s.Status == "Completed"))
                     {
                         cohort.Status = "Completed";
@@ -252,7 +292,8 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                     }
                 }
                 cohort.Revision++;
-                recipients = roster.Select(c => c.LearnerId).Append(cohort.MentorId).Distinct().ToList();
+                var completedNotificationRecipients = roster.Select(c => c.LearnerId).Append(cohort.MentorId).Distinct().ToList();
+                recipients = completedNotificationRecipients.Append(session.Availability.MentorId).Distinct().ToList();
                 if (!start && cohort.Status == "Completed")
                 {
                     // Notify once for the completed course, not for each started/completed session.
@@ -261,7 +302,7 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                         EventKey = $"class-session:{session.Id}:CohortCompleted", AggregateType = "StudyCohort",
                         AggregateId = cohort.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         EventType = "CohortLearningNotification", EventVersion = 1,
-                        PayloadJson = JsonSerializer.Serialize(new { Notifications = recipients.Select(id => new {
+                        PayloadJson = JsonSerializer.Serialize(new { Notifications = completedNotificationRecipients.Select(id => new {
                             UserId = id, Title = "Khóa học đã hoàn thành",
                             Message = id == cohort.MentorId
                                 ? $"{NotificationDisplayNormalizer.ClassSubject(cohort.Name)} đã hoàn thành toàn bộ buổi học."

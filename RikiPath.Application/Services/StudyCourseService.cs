@@ -284,7 +284,8 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         var courses = await Details.Where(x => actor.Role == Role.Admin ||
             (actor.Role == Role.Learner && x.LearnerId == actor.Id)
             || (actor.Role == Role.Mentor && (x.Cohort != null
-                ? x.Cohort.MentorId == actor.Id && x.Cohort.Status != "Draft"
+                ? x.Cohort.Status != "Draft" && (x.Cohort.MentorId == actor.Id
+                    || x.Cohort.Sessions.Any(s => s.Availability != null && !s.Availability.IsDeleted && s.Availability.MentorId == actor.Id))
                 : x.MentorId == actor.Id)))
             .OrderByDescending(x => x.Id).ToListAsync(ct);
         var isLearner = actor.Role == Role.Learner;
@@ -631,33 +632,36 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
                     return;
                 }
                 var policySlots = cohort.Sessions.Where(s => s.Availability.GroupPolicyId.HasValue).Select(s => s.Availability).ToList();
-                if (policySlots.Count > 0)
+                var effectivePolicy = cohort.GroupPolicy ?? policySlots.FirstOrDefault()?.GroupPolicy;
+
+                // Luôn kiểm tra quyền ghi danh miễn phí do Admin cấp (kể cả lớp tạo trước khi gán GroupPolicyId lên từng buổi).
+                var decision = (groupEntitlementContract ?? new GroupEnrollmentEntitlementContract(uow))
+                    .EvaluateGroupEnrollment(cohort, Actor.Id, r.EntitlementReference);
+                if (!string.IsNullOrWhiteSpace(r.EntitlementReference))
+                    Rule(decision.IsAuthorized, "COHORT_ENTITLEMENT_INVALID",
+                        decision.ErrorMessage ?? "Mã quyền ghi danh lớp nhóm không hợp lệ.", HttpStatusCode.Conflict);
+                // Có quyền do Admin cấp -> ghi danh trực tiếp; chưa có -> thanh toán PayOS theo học phí của lớp.
+                entitlementMode = decision.IsAuthorized
+                    ? decision
+                    : new GroupEnrollmentEntitlementDecision(true, RequiresCheckout: true);
+
+                if (cohort.GroupPolicyId.HasValue || policySlots.Count > 0)
                 {
-                    var decision = (groupEntitlementContract ?? new GroupEnrollmentEntitlementContract())
-                        .EvaluateGroupEnrollment(cohort, Actor.Id, r.EntitlementReference);
-                    if (!string.IsNullOrWhiteSpace(r.EntitlementReference))
-                        Rule(decision.IsAuthorized, "COHORT_ENTITLEMENT_INVALID",
-                            decision.ErrorMessage ?? "Mã quyền ghi danh lớp nhóm không hợp lệ.", HttpStatusCode.Conflict);
-                    // Có quyền do Admin cấp -> ghi danh trực tiếp; chưa có -> thanh toán PayOS theo học phí của lớp.
-                    entitlementMode = decision.IsAuthorized
-                        ? decision
-                        : new GroupEnrollmentEntitlementDecision(true, RequiresCheckout: true);
-                    var policy = policySlots[0].GroupPolicy;
-                    if (policy is not null)
+                    if (effectivePolicy is not null)
                     {
-                        Rule((cohort.CapacitySnapshot ?? cohort.Capacity) <= policy.MaxLearners, "COHORT_POLICY_CAPACITY",
+                        Rule((cohort.CapacitySnapshot ?? cohort.Capacity) <= effectivePolicy.MaxLearners, "COHORT_POLICY_CAPACITY",
                             "Sĩ số lớp vượt giới hạn chính sách hiện hành.", HttpStatusCode.Conflict);
-                        cohortPolicyId = policy.Id;
-                        cohortPolicyVersion = policy.Version;
+                        cohortPolicyId = effectivePolicy.Id;
+                        cohortPolicyVersion = effectivePolicy.Version;
                     }
                     else
                     {
-                        cohortPolicyId = cohort.GroupPolicyId ?? policySlots[0].GroupPolicyId;
+                        cohortPolicyId = cohort.GroupPolicyId ?? policySlots.FirstOrDefault()?.GroupPolicyId;
                         cohortPolicyVersion = cohort.PolicyVersionSnapshot;
                     }
                 }
                 cohortCapacitySnapshot = cohort.CapacitySnapshot is int capSnap && capSnap > 0 ? capSnap : cohort.Capacity;
-                Rule(cohort.Sessions.All(s => s.Availability.IsApproved && !s.Availability.IsDeleted && s.Availability.RejectedAt == null && s.Availability.ChangeRequestedAt == null),
+                Rule(cohort.Sessions.All(s => s.Availability.IsApproved && !s.Availability.IsDeleted && s.Availability.RejectedAt == null && !(s.Availability.ChangeRequestedAt != null && string.IsNullOrWhiteSpace(s.Availability.ChangeResolution))),
                     "COHORT_SCHEDULE_PENDING", "Lịch lớp đang chờ xử lý điều chỉnh.", HttpStatusCode.Conflict);
                 var confirmedCount = cohort.Enrollments.Count(x => x.PaymentStatus is "Paid" or "PartiallyRefunded"
                     && x.Status is not ("PaymentReview" or "Cancelled" or "Transferred" or "PendingPayment" or "PaymentExpired" or "PaymentFailed"));

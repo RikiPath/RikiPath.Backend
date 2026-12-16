@@ -167,7 +167,14 @@ namespace RikiPath.Application.Services
                 {
                     var now = DateTime.UtcNow;
                     var hasActiveCohorts = await unitOfWork.StudyCohorts.Query()
-                        .AnyAsync(c => c.MentorId == mentorId && c.Status == "Published" && c.EndsAt > now, cancellationToken);
+                        .AnyAsync(c => (c.Status == RikiPath.Domain.StudyCohortStatuses.Published
+                                || c.Status == RikiPath.Domain.StudyCohortStatuses.Teaching)
+                            && c.EndsAt > now
+                            && (c.MentorId == mentorId
+                                || c.Sessions.Any(s => s.Availability != null
+                                    && !s.Availability.IsDeleted
+                                    && s.Availability.MentorId == mentorId
+                                    && s.Availability.EndTime > now)), cancellationToken);
                     var hasPendingInvitations = await unitOfWork.StudyCohortMentorInvitations.Query()
                         .AnyAsync(i => i.MentorId == mentorId && i.Status == StudyCohortMentorInvitation.Pending && i.Cohort.EndsAt > now, cancellationToken);
                     var hasBookedSlots = await unitOfWork.MentorAvailabilities.Query()

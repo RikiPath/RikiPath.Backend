@@ -24,8 +24,15 @@ public static class OpenAiRegistration
             sp.GetRequiredService<AiRuntimeConfigurationCache>(), x => x.Translation));
         services.AddSingleton<IOptions<AiSettings>>(sp => new AiLiveOptions<AiSettings>(
             sp.GetRequiredService<AiRuntimeConfigurationCache>(), x => x.Ai));
+        services.AddSingleton<IOptions<AiRuntimeSettings>>(sp => new AiLiveOptions<AiRuntimeSettings>(
+            sp.GetRequiredService<AiRuntimeConfigurationCache>(), x => x));
+        services.AddSingleton<IOptions<AiPromptTemplatesSettings>>(sp => new AiLiveOptions<AiPromptTemplatesSettings>(
+            sp.GetRequiredService<AiRuntimeConfigurationCache>(), x => x.Prompts));
+        services.AddSingleton<IOptions<AiEvaluationGuardrailsSettings>>(sp => new AiLiveOptions<AiEvaluationGuardrailsSettings>(
+            sp.GetRequiredService<AiRuntimeConfigurationCache>(), x => x.EvaluationGuardrails));
         services.AddScoped<AiRuntimeConfigurationService>();
         services.AddScoped<IAdminAiConfigurationService>(sp => sp.GetRequiredService<AiRuntimeConfigurationService>());
+        services.AddScoped<IAiEvaluationBenchmarkService, RikiPath.Application.Services.AiEvaluationBenchmarkService>();
         services.AddSingleton<ILearningPathCriteriaProvider, AiRuntimeLearningPathCriteriaProvider>();
         services.AddHostedService<AiRuntimeConfigurationStartupLoader>();
         services.AddHttpClient("translation-provider", http => http.Timeout = Timeout.InfiniteTimeSpan);

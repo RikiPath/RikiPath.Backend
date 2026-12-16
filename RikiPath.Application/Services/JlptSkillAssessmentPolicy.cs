@@ -45,9 +45,11 @@ public static class JlptSkillAssessmentPolicy
 
     public static List<LearningPathSectionAssessmentResponse> Assess(PlacementTestResultResponse placement, string targetCode,
         IReadOnlyList<SectionResultItem>? skillEvidence = null,
-        IReadOnlyDictionary<string, int>? minimumSamplesBySkill = null)
+        IReadOnlyDictionary<string, int>? minimumSamplesBySkill = null,
+        double planningPassThresholdPercent = 80d)
     {
         const int defaultMinimumSample = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel;
+        var passThreshold = Math.Clamp(planningPassThresholdPercent, 40d, 100d);
         return Enum.GetValues<JlptStudySkill>().Select(skill =>
         {
             var skillKey = skill.ToString().ToLowerInvariant();
@@ -77,7 +79,7 @@ public static class JlptSkillAssessmentPolicy
                     TotalCount = group.Sum(x => x.Section.TotalCount),
                     ScorePercent = Math.Round(group.Sum(x => x.Section.CorrectCount) * 100d / group.Sum(x => x.Section.TotalCount), 2),
                     MeetsPlanningThreshold = group.Sum(x => x.Section.TotalCount) >= minimumSample &&
-                        group.Sum(x => x.Section.CorrectCount) * 100d / group.Sum(x => x.Section.TotalCount) >= 80
+                        group.Sum(x => x.Section.CorrectCount) * 100d / group.Sum(x => x.Section.TotalCount) >= passThreshold
                 }).OrderBy(x => EvidenceRank(x.LevelCode)).ToList();
             var targetEvidence = levels.FirstOrDefault(level => level.LevelCode == targetCode && level.TotalCount >= minimumSample);
             var total = levels.Sum(x => x.TotalCount);

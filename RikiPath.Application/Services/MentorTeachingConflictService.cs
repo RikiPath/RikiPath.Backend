@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.IServices;
+using RikiPath.Domain;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.MentorScheduling;
 
@@ -131,11 +132,12 @@ public sealed class MentorTeachingConflictService(IUnitOfWork uow, IMentorGroupP
         var excludeCohortId = o.ExcludeCohortId ?? 0;
         var excludeProposalId = o.ExcludeProposalId ?? 0;
 
-        // (a) Buổi học chính thức của lớp đang mở hoặc lời mời đang chờ xác nhận của chính Giáo viên (loại trừ lớp đã hủy/từ chối).
+        // (a) Buổi học chính thức của lớp đang mở/đang giảng dạy hoặc lời mời đang chờ xác nhận của chính Giáo viên (loại trừ lớp đã hủy/từ chối).
         var cohortRows = await uow.StudyCohorts.Query().AsNoTracking()
             .Where(g => g.Id != excludeCohortId
-                && (g.Status == "Published"
-                    || (g.Status == "Draft" && uow.StudyCohortMentorInvitations.Query()
+                && (g.Status == StudyCohortStatuses.Published
+                    || g.Status == StudyCohortStatuses.Teaching
+                    || (g.Status == StudyCohortStatuses.Draft && uow.StudyCohortMentorInvitations.Query()
                         .Any(i => i.CohortId == g.Id && i.MentorId == mentorId
                             && i.Status == StudyCohortMentorInvitation.Pending))))
             .SelectMany(g => g.Sessions

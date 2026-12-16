@@ -81,21 +81,23 @@ public sealed class ContentTemplatesAndExportController(
         [FromQuery] string format = "xlsx",
         CancellationToken ct = default)
     {
-        var isPrivileged = User.IsInRole("ContentAuthor") || User.IsInRole("Admin");
-        var res = await exportService.VerifyExamRoundTripAsync(examId, format, claimService.GetUserClaim().Id, isPrivileged, ct);
+        var isAdmin = User.IsInRole("Admin");
+        var isPrivileged = isAdmin || User.IsInRole("ContentAuthor");
+        var res = await exportService.VerifyExamRoundTripAsync(examId, format, claimService.GetUserClaim().Id, isPrivileged, isAdmin, ct);
         return StatusCode(res.StatusCode, res);
     }
 
     [HttpGet("api/content-export/exams/{examId:int}")]
-    [Authorize]
+    [Authorize(Roles = "Learner,ContentAuthor,Admin")]
     public async Task<IActionResult> ExportExam(
         int examId,
         [FromQuery] string format = "pdf",
         [FromQuery] bool includeAnswers = false,
         CancellationToken ct = default)
     {
-        var isAuthorOrAdmin = User.IsInRole("ContentAuthor") || User.IsInRole("Admin");
-        var res = await exportService.ExportExamAsync(examId, format, includeAnswers, claimService.GetUserClaim().Id, isAuthorOrAdmin, ct);
+        var isAdmin = User.IsInRole("Admin");
+        var isAuthorOrAdmin = isAdmin || User.IsInRole("ContentAuthor");
+        var res = await exportService.ExportExamAsync(examId, format, includeAnswers, claimService.GetUserClaim().Id, isAuthorOrAdmin, isAdmin, ct);
         if (!res.IsSuccess || res.Result is null)
             return StatusCode(res.StatusCode, ApiResponse<object>.Fail(res.ErrorMessage ?? "Không thể xuất đề.", (System.Net.HttpStatusCode)res.StatusCode, errorCode: res.ErrorCode));
 
@@ -120,8 +122,9 @@ public sealed class ContentTemplatesAndExportController(
             QuestionType = questionType,
             Keyword = keyword,
         };
+        var isAdmin = User.IsInRole("Admin");
         var res = await exportService.ExportQuestionBankAsync(
-            filter, format, includeAnswers, claimService.GetUserClaim().Id, true, ct);
+            filter, format, includeAnswers, claimService.GetUserClaim().Id, isAuthorOrAdmin: true, isAdmin, ct);
         if (!res.IsSuccess || res.Result is null)
             return StatusCode(res.StatusCode, ApiResponse<object>.Fail(res.ErrorMessage ?? "Không thể xuất ngân hàng câu hỏi.", (System.Net.HttpStatusCode)res.StatusCode, errorCode: res.ErrorCode));
 

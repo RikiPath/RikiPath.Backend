@@ -30,8 +30,14 @@ public sealed class CohortSessionLearningMaterialsService(
             .Select(value => int.TryParse(value, out var id) ? id : 0).Where(id => id > 0).ToArray();
         if (ids.Length is < 1 or > MaxLessons || ids.Distinct().Count() != ids.Length) return false;
         var cohort = await uow.StudyCohorts.Query().AsNoTracking().Where(c => c.Id == cohortId)
-            .Select(c => new { c.Level, c.MentorId }).FirstOrDefaultAsync(ct);
-        if (cohort is null || cohort.MentorId != plan.ActorId) return false;
+            .Select(c => new
+            {
+                c.Level,
+                c.MentorId,
+                SessionMentorId = c.Sessions.Where(s => s.Id == sessionId)
+                    .Select(s => (int?)s.Availability.MentorId).FirstOrDefault()
+            }).FirstOrDefaultAsync(ct);
+        if (cohort is null || (cohort.MentorId != plan.ActorId && cohort.SessionMentorId != plan.ActorId)) return false;
         var levels = await uow.CertificateLevels.GetLearnerVisibleJlptLevelsAsync(ct);
         var level = levels.FirstOrDefault(x => string.Equals(x.Code, cohort.Level, StringComparison.OrdinalIgnoreCase));
         if (level is null) return false;
@@ -69,7 +75,7 @@ public sealed class CohortSessionLearningMaterialsService(
                 failure = ApiResponse<CohortSessionLearningMaterialsResponse>.NotFound("Không tìm thấy buổi học trong lớp.");
                 return;
             }
-            if (cohort.MentorId != actor.Id || cohort.Session.MentorId != actor.Id)
+            if (cohort.Session.MentorId != actor.Id)
             {
                 failure = ApiResponse<CohortSessionLearningMaterialsResponse>.Forbidden("Bạn không phụ trách buổi học này.");
                 return;
@@ -142,7 +148,7 @@ public sealed class CohortSessionLearningMaterialsService(
         if (cohort is null || cohort.Session is null)
             return ApiResponse<CohortSessionLearningMaterialsResponse>.NotFound("Không tìm thấy buổi học trong lớp.");
 
-        if (actor.Role == Role.Mentor && cohort.Session.MentorId != actor.Id)
+        if (actor.Role == Role.Mentor && cohort.MentorId != actor.Id && cohort.Session.MentorId != actor.Id)
             return ApiResponse<CohortSessionLearningMaterialsResponse>.Forbidden("Bạn không phải Giáo viên của lớp này.");
 
         if (actor.Role == Role.Learner)
@@ -204,12 +210,12 @@ public sealed class CohortSessionLearningMaterialsService(
                 selected.Add(ToMaterial(lesson));
             }
         }
-        var canEdit = actor.Role == Role.Mentor && cohort.MentorId == actor.Id
+        var canEdit = actor.Role == Role.Mentor && cohort.Session.MentorId == actor.Id
             && cohort.Session.ActualStartedAtUtc is null && cohort.Session.Status is not "Completed";
         return ApiResponse<CohortSessionLearningMaterialsResponse>.Success(new(
             cohort.Id, cohort.Name, cohort.Level, cohort.Session.Id, cohort.Session.Number,
             cohort.Session.Number, lessonCount, selected.FirstOrDefault(), suggested, selected,
-            reveal && plan?.ActorId == cohort.MentorId && selected.Count > 0 && selected.Count == selectedIds.Count, canEdit));
+            reveal && (plan?.ActorId == cohort.MentorId || plan?.ActorId == cohort.Session.MentorId) && selected.Count > 0 && selected.Count == selectedIds.Count, canEdit));
     }
 
     private static CohortLessonLearningMaterialResponse ToMaterial(Lesson lesson) => new(

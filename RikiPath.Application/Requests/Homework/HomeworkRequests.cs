@@ -34,7 +34,7 @@ public sealed record GradeHomeworkAssignmentRequest(
     IReadOnlyList<HomeworkQuestionReview>? QuestionReviews = null,
     IReadOnlyList<HomeworkCorrection>? Corrections = null);
 
-public sealed record PublishHomeworkGradeRequest(int SubmissionId, decimal Score, string Feedback,
+public sealed record PublishHomeworkGradeRequest(int SubmissionId, decimal? Score, string Feedback,
     IReadOnlyList<HomeworkCorrection>? Corrections = null,
     IReadOnlyList<HomeworkQuestionReview>? QuestionReviews = null,
     [Range(1, int.MaxValue)] int? ExpectedRevision = null);
@@ -64,4 +64,4 @@ public sealed record HomeworkContentRequest(
     string? JlptLevel = null,
     HomeworkQuestionRequest[]? Questions = null);
 
-public sealed record HomeworkAiBatchDraftRequest(int[] AssignmentIds, string? MentorPrompt = null, string? JlptLevel = null);
+public sealed record HomeworkAiBatchDraftRequest(int[] AssignmentIds, string? MentorPrompt = null, string? JlptLevel = null, bool IncludeScore = true);

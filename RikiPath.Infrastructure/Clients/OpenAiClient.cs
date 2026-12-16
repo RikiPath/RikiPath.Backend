@@ -5,14 +5,20 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RikiPath.Application.Exceptions;
+using AiRuntimeSettings = RikiPath.Domain.AiRuntimeSettings;
 using OpenAiSettings = RikiPath.Domain.OpenAiSettings;
 
 namespace RikiPath.Infrastructure.Clients;
 
 /// <summary>Shared OpenAI transport. Never falls back to another provider or another API key.</summary>
-public sealed class OpenAiClient(HttpClient http, IOptions<OpenAiSettings> options, ILogger<OpenAiClient>? logger = null)
+public sealed class OpenAiClient(
+    HttpClient http,
+    IOptions<OpenAiSettings> options,
+    ILogger<OpenAiClient>? logger = null,
+    IOptions<AiRuntimeSettings>? runtimeOptions = null)
 {
     public OpenAiSettings Settings => options.Value;
+    public AiRuntimeSettings RuntimeSettings => runtimeOptions?.Value ?? new AiRuntimeSettings();
 
     public HttpRequestMessage CreateRequest(string path, HttpContent content)
     {

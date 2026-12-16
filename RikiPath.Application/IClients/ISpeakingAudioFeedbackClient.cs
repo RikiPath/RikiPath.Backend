@@ -1,6 +1,11 @@
 namespace RikiPath.Application.IClients;
 
-public sealed record SpeakingAudioFeedback(string PronunciationAdvice, string IntonationAdvice);
+public sealed record SpeakingAudioCriterionScore(string Name, double Score, string Comment);
+
+public sealed record SpeakingAudioFeedback(
+    string PronunciationAdvice,
+    string IntonationAdvice,
+    IReadOnlyList<SpeakingAudioCriterionScore>? Criteria = null);
 
 public interface ISpeakingAudioFeedbackClient
 {

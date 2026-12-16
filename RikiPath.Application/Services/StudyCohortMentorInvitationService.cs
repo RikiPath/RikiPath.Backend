@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
+using RikiPath.Domain;
 using RikiPath.Domain.Entities;
 using RikiPath.Domain.Enums;
 using RikiPath.Domain.MentorScheduling;
@@ -93,12 +94,13 @@ public sealed partial class StudyCourseService
                     && MentorSlotPolicy.IsAllowedClassSessionMinutes((int)(diff.TotalSeconds / 60));
             }),
                 "COHORT_SESSION_DURATION_INVALID",
-                "Thời lượng mỗi buổi học phải là 90 phút hoặc 120 phút theo chính sách hiện hành.");
+                $"Thời lượng mỗi buổi học phải là số phút nguyên từ {MentorSlotPolicy.MinClassSessionMinutes} đến {MentorSlotPolicy.MaxClassSessionMinutes} phút.");
         }
         else
         {
-            Rule(ordered.All(s => (s.EndsAtUtc - s.StartsAtUtc).TotalMinutes is >= 30 and <= 360),
-                "COHORT_SESSION_TIME_INVALID", "Thời lượng mỗi buổi học phải từ 30 đến 360 phút.");
+            Rule(ordered.All(s => (s.EndsAtUtc - s.StartsAtUtc).TotalMinutes is >= MentorSlotPolicy.MinClassSessionMinutes and <= MentorSlotPolicy.MaxClassSessionMinutes),
+                "COHORT_SESSION_TIME_INVALID",
+                $"Thời lượng mỗi buổi học phải từ {MentorSlotPolicy.MinClassSessionMinutes} đến {MentorSlotPolicy.MaxClassSessionMinutes} phút.");
         }
         Rule(ordered.Zip(ordered.Skip(1)).All(pair => pair.First.EndsAtUtc <= pair.Second.StartsAtUtc),
             "COHORT_SESSION_OVERLAP", "Các buổi học không được trùng nhau.");
@@ -118,18 +120,61 @@ public sealed partial class StudyCourseService
         return (level, ordered, policy);
     }
 
+    internal static bool CanMentorTeachLevelGoverned(
+        IReadOnlyCollection<string> activeCodes,
+        IReadOnlyCollection<string> revokedCodes,
+        string? profileJlptLevel,
+        string targetLevel)
+    {
+        if (string.IsNullOrWhiteSpace(targetLevel)) return false;
+
+        // Quyền đã bị Admin thu hồi ở cấp độ này (và không có bản ghi active bù lại) -> từ chối tường minh.
+        var hasActiveDirect = activeCodes.Any(c => string.Equals(c, targetLevel, StringComparison.OrdinalIgnoreCase));
+        if (hasActiveDirect) return true;
+
+        var isExplicitlyRevoked = revokedCodes.Any(c => string.Equals(c, targetLevel, StringComparison.OrdinalIgnoreCase));
+        if (isExplicitlyRevoked) return false;
+
+        var hasAnyQualificationRecord = activeCodes.Count > 0 || revokedCodes.Count > 0;
+        if (hasAnyQualificationRecord)
+        {
+            // Khi GV đã được Admin quản lý qua MentorTeachingQualifications thì chỉ xét quyền đang active,
+            // không cho MentorProfile.JlptLevel ghi đè ngược lại quyết định thu hồi của Admin.
+            var highestActiveRank = activeCodes
+                .Select(MentorSlotPolicy.GetJlptRank)
+                .DefaultIfEmpty(0)
+                .Max();
+            return MentorSlotPolicy.CanMentorTeachLevel(highestActiveRank, targetLevel);
+        }
+
+        // Fallback cho hồ sơ GV cũ chưa có dòng nào trong MentorTeachingQualifications.
+        var fallbackRank = MentorSlotPolicy.GetJlptRank(profileJlptLevel);
+        return MentorSlotPolicy.CanMentorTeachLevel(fallbackRank, targetLevel);
+    }
+
     private async Task<bool> QualifiedForCohortAsync(int mentorId, string level, CancellationToken ct)
     {
         var mentor = await uow.UserAccounts.Query().AsNoTracking().Include(x => x.MentorProfile)
             .SingleOrDefaultAsync(x => x.Id == mentorId && x.Role == Role.Mentor && !x.IsDeleted, ct);
         if (mentor?.MentorProfile?.VerificationStatus != MentorVerificationStatus.Approved) return false;
-        var qualifiedCodes = await uow.MentorTeachingQualifications.Query().AsNoTracking()
-            .Where(x => x.MentorUserId == mentorId && x.IsActive && x.RevokedAtUtc == null)
-            .Select(x => x.CertificateLevel.Code).ToListAsync(ct);
-        var direct = qualifiedCodes.Any(x => string.Equals(x, level, StringComparison.OrdinalIgnoreCase));
-        var rank = qualifiedCodes.Append(mentor.MentorProfile.JlptLevel)
-            .Select(MentorSlotPolicy.GetJlptRank).DefaultIfEmpty(0).Max();
-        return direct || MentorSlotPolicy.CanMentorTeachLevel(rank, level);
+        var allQuals = uow.MentorTeachingQualifications is null
+            ? []
+            : await uow.MentorTeachingQualifications.Query().AsNoTracking()
+                .Where(x => x.MentorUserId == mentorId)
+                .Select(x => new { x.CertificateLevel.Code, x.IsActive, x.RevokedAtUtc })
+                .ToListAsync(ct);
+        var activeCodes = allQuals
+            .Where(x => x.IsActive && x.RevokedAtUtc == null)
+            .Select(x => x.Code)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var revokedCodes = allQuals
+            .Where(x => !x.IsActive || x.RevokedAtUtc != null)
+            .Select(x => x.Code)
+            .Where(c => !activeCodes.Contains(c, StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return CanMentorTeachLevelGoverned(activeCodes, revokedCodes, mentor.MentorProfile.JlptLevel, level);
     }
 
     private async Task EnsureEligibleMentorAsync(int mentorId, string level,
@@ -154,7 +199,7 @@ public sealed partial class StudyCourseService
                 .OrderBy(x => x.Id).ToListAsync(ct);
             var nowUtc = DateTime.UtcNow;
             var activeCohortCounts = await uow.StudyCohorts.Query().AsNoTracking()
-                .Where(g => g.Status == "Published"
+                .Where(g => (g.Status == StudyCohortStatuses.Published || g.Status == StudyCohortStatuses.Teaching)
                     && g.Sessions.Any(s => !s.Availability.IsDeleted && s.Availability.EndTime > nowUtc))
                 .GroupBy(g => g.MentorId)
                 .Select(g => new { MentorId = g.Key, Count = g.Count() })
@@ -347,7 +392,7 @@ public sealed partial class StudyCourseService
                     .Include(x => x.Sessions).ThenInclude(x => x.Availability)
                     .SingleOrDefaultAsync(x => x.Id == cohortId, token);
                 Rule(cohort is not null, "COHORT_NOT_FOUND", "Không tìm thấy lớp.", HttpStatusCode.NotFound);
-                Rule(cohort!.Status is "Draft" or "Published", "COHORT_NOT_ACTIVE", "Lớp không còn nhận phân công.", HttpStatusCode.Conflict);
+                Rule(StudyCohortStatuses.IsOpenForAssignment(cohort!.Status), "COHORT_NOT_ACTIVE", "Lớp không còn nhận phân công.", HttpStatusCode.Conflict);
                 Rule(cohort.Revision == r.ExpectedCohortRevision, "COHORT_STALE", "Lớp vừa thay đổi, hãy tải lại.", HttpStatusCode.Conflict);
                 Rule(cohort.Sessions.Count > 0, "COHORT_NO_SESSIONS", "Lớp chưa có lịch học.", HttpStatusCode.Conflict);
                 if (cohort.Status == "Draft")
@@ -363,7 +408,7 @@ public sealed partial class StudyCourseService
                         && x.MentorId == r.MentorId && x.Status == StudyCohortMentorInvitation.Declined, token),
                         "MENTOR_ALREADY_DECLINED", "Mentor này đã từ chối lớp.", HttpStatusCode.Conflict);
                 await uow.StudyCourses.LockScheduleAsync(r.MentorId, cohort.MentorId, token);
-                var evaluation = cohort.Status == "Published"
+                var evaluation = StudyCohortStatuses.IsActiveOperational(cohort.Status)
                     ? await EvaluateReplacementAsync(cohortId, r.MentorId, r.FromSessionNumber, token)
                     : null;
                 if (evaluation?.FirstFailure is { } failure)
@@ -425,7 +470,7 @@ public sealed partial class StudyCourseService
             await uow.StudyCourses.LockCohortAsync(cohortId, token);
             var cohort = await uow.StudyCohorts.Query().SingleOrDefaultAsync(x => x.Id == cohortId, token);
             Rule(cohort is not null, "COHORT_NOT_FOUND", "Không tìm thấy lớp.", HttpStatusCode.NotFound);
-            Rule(cohort!.MentorId == Actor.Id && cohort.Status == "Published", "MENTOR_CHANGE_FORBIDDEN",
+            Rule(cohort!.MentorId == Actor.Id && StudyCohortStatuses.IsActiveOperational(cohort.Status), "MENTOR_CHANGE_FORBIDDEN",
                 "Bạn không phụ trách lớp đang mở này.", HttpStatusCode.Forbidden);
             var invitation = await uow.StudyCohortMentorInvitations.Query()
                 .Where(x => x.CohortId == cohortId && x.MentorId == Actor.Id
@@ -530,7 +575,7 @@ public sealed partial class StudyCourseService
         if (invitation.Status != StudyCohortMentorInvitation.Pending)
             return ApiResponse<object>.Fail("Lời mời đã được xử lý.", HttpStatusCode.Conflict);
 
-        if (invitation.Cohort.Status == "Published")
+        if (StudyCohortStatuses.IsActiveOperational(invitation.Cohort.Status))
         {
             var response = await CommitAcceptedMentorReplacementAsync(invitation.Id, invitation.CohortId,
                 new ReplaceCohortMentorRequest(invitation.MentorId,

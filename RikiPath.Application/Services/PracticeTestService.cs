@@ -965,9 +965,24 @@ namespace RikiPath.Application.Services
                     }
 
                     SecureShuffle(candidates);
-                    selectedQuestions.AddRange(candidates
+                    var picked = candidates
                         .OrderBy(candidate => previousQuestionIds.Contains(candidate.Question.Id))
-                        .Take(required));
+                        .Take(required)
+                        .ToList();
+                    // Keep questions that share the same PassageId (e.g. Listening audio groups) consecutive
+                    // so the exam UI renders them together under one shared passage/audio block.
+                    var firstPassageIndex = new Dictionary<int, int>();
+                    for (var idx = 0; idx < picked.Count; idx++)
+                    {
+                        if (picked[idx].Question.PassageId is int pid)
+                            firstPassageIndex.TryAdd(pid, idx);
+                    }
+                    selectedQuestions.AddRange(picked
+                        .Select((item, idx) => (Item: item, GroupIndex: item.Question.PassageId is int pid ? firstPassageIndex[pid] : idx, OriginalIndex: idx))
+                        .OrderBy(x => x.GroupIndex)
+                        .ThenBy(x => x.Item.Question.PassageId.HasValue ? x.Item.Question.SortOrder : x.OriginalIndex)
+                        .ThenBy(x => x.OriginalIndex)
+                        .Select(x => x.Item));
                 }
             }
 
