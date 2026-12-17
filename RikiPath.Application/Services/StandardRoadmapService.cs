@@ -116,6 +116,9 @@ public sealed class StandardRoadmapService(
                     };
                 }).ToList();
 
+            var dailyMinutes = user.DailyStudyMinutesMin ?? user.DailyStudyMinutes;
+            if (dailyMinutes <= 0) dailyMinutes = 30;
+
             return ApiResponse<StandardRoadmapResponse>.Success(new StandardRoadmapResponse
             {
                 CurrentStudyLevelId = level.Id,
@@ -123,6 +126,7 @@ public sealed class StandardRoadmapService(
                 TargetJlptLevelId = user.TargetCertificateLevelId,
                 TargetJlptLevelName = user.TargetCertificateLevel?.Code,
                 LearningMode = user.LearningMode == LearningMode.AiPersonalized ? "AI_PERSONALIZED" : "STANDARD",
+                DailyStudyMinutes = dailyMinutes,
                 TotalLessons = rows.Count,
                 CompletedLessons = rows.Count(row => row.IsCompleted),
                 NextLessonId = rows.FirstOrDefault(row => !row.IsCompleted)?.LessonId,

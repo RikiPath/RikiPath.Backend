@@ -92,6 +92,8 @@ public interface IExamBuilderService
 
     Task<ApiResponse<ExamBlueprintValidationResponse>> ValidateExamAsync(int examId, CancellationToken ct);
 
+    Task<ApiResponse<ExamBlueprintValidationResponse>> ValidateDraftAsync(ExamBuilderDto request, CancellationToken ct);
+
     Task<ApiResponse<ExamBuilderDto>> SubmitExamAsync(int examId, int actorUserId, CancellationToken ct);
 
     Task<ApiResponse> DeleteDraftExamAsync(int examId, int actorUserId, bool isAdmin, CancellationToken ct);

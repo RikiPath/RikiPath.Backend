@@ -64,6 +64,13 @@ public sealed class ExamBuilderController(
         return StatusCode(res.StatusCode, res);
     }
 
+    [HttpPost("validate-draft")]
+    public async Task<IActionResult> ValidateDraft([FromBody] ExamBuilderDto request, CancellationToken ct)
+    {
+        var res = await examBuilderService.ValidateDraftAsync(request, ct);
+        return StatusCode(res.StatusCode, res);
+    }
+
     [HttpPost("{examId:int}/submit")]
     public async Task<IActionResult> Submit(int examId, CancellationToken ct)
     {
