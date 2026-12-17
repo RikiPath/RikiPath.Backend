@@ -32,7 +32,7 @@ using System.Text.Json.Serialization;
 
 internal class Program
 {
-    private static void Main(string[] args)
+    private static async Task Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", Microsoft.Extensions.Logging.LogLevel.Warning);
@@ -203,6 +203,11 @@ internal class Program
             builder.Services.AddHostedService<RikiPath.Infrastructure.Services.MockTestNotificationReconciliationWorker>();
             builder.Services.AddHostedService<RikiPath.Infrastructure.Services.StudyCohortLifecycleWorker>();
         }
+        builder.Services.Configure<ContentSeedSnapshotOptions>(
+            builder.Configuration.GetSection(ContentSeedSnapshotOptions.SectionName));
+        builder.Services.AddScoped<IContentSeedSnapshotService, ContentSeedSnapshotService>();
+        builder.Services.AddScoped<SpeakingWritingCurriculumSeeder>();
+        builder.Services.AddScoped<FullMockExamSeeder>();
         builder.Services.AddMemoryCache();
 
         // 3b. Firebase Admin SDK — dùng để verify idToken do React (Firebase Phone Auth) gửi lên.
@@ -568,7 +573,8 @@ internal class Program
                 policy.WithOrigins("http://localhost:5173", "https://riki-path-web.vercel.app") // Đổi AllowAnyOrigin() thành domain cụ thể của Frontend
                       .AllowAnyHeader()
                       .AllowAnyMethod()
-                      .AllowCredentials(); // Bắt buộc phải có để SignalR hoạt động
+                      .AllowCredentials() // Bắt buộc phải có để SignalR hoạt động
+                      .WithExposedHeaders("Content-Disposition", "X-Snapshot-Total-Tables", "X-Snapshot-Total-Rows");
             });
         });
         var app = builder.Build();
@@ -633,6 +639,79 @@ internal class Program
         app.MapHub<MentorMeetingHub>("/hubs/mentor-meeting");
         app.MapHub<NotificationHub>("/hubs/notification");
 
-        app.Run();
+        await ApplyContentSeedSnapshotOnStartupAsync(app);
+        await SeedSpeakingWritingCurriculumOnStartupAsync(app);
+        await SeedFullMockExamsOnStartupAsync(app);
+
+        await app.RunAsync();
+    }
+
+    private static async Task SeedSpeakingWritingCurriculumOnStartupAsync(WebApplication app)
+    {
+        if (!app.Environment.IsDevelopment())
+            return;
+
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var seeder = scope.ServiceProvider.GetRequiredService<SpeakingWritingCurriculumSeeder>();
+            await seeder.SeedAsync(app.Lifetime.ApplicationStopping);
+        }
+        catch (OperationCanceledException)
+        {
+            // Server đang dừng trong quá trình khởi động.
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogError(ex, "Không thể tự động seed dữ liệu bài học Speaking & Writing khi khởi động server.");
+        }
+    }
+
+    private static async Task SeedFullMockExamsOnStartupAsync(WebApplication app)
+    {
+        if (!app.Environment.IsDevelopment())
+            return;
+
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var seeder = scope.ServiceProvider.GetRequiredService<FullMockExamSeeder>();
+            await seeder.SeedAsync(app.Lifetime.ApplicationStopping);
+        }
+        catch (OperationCanceledException)
+        {
+            // Server đang dừng trong quá trình khởi động.
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogError(ex, "Không thể tự động seed dữ liệu đề thi thử JLPT (FullMockTest) khi khởi động server.");
+        }
+    }
+
+    private static async Task ApplyContentSeedSnapshotOnStartupAsync(WebApplication app)
+    {
+        if (!app.Environment.IsDevelopment())
+            return;
+
+        var snapshotOptions = app.Configuration
+            .GetSection(ContentSeedSnapshotOptions.SectionName)
+            .Get<ContentSeedSnapshotOptions>() ?? new ContentSeedSnapshotOptions();
+        if (!snapshotOptions.Enabled || !snapshotOptions.RunOnStartup)
+            return;
+
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<IContentSeedSnapshotService>();
+            await service.ApplySnapshotFileAsync(null, app.Lifetime.ApplicationStopping);
+        }
+        catch (OperationCanceledException)
+        {
+            // Server đang dừng trong quá trình khởi động.
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogError(ex, "Không thể tự động nạp file ContentSeedSnapshot khi khởi động server.");
+        }
     }
 }

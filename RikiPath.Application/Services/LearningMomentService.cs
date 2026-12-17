@@ -294,7 +294,9 @@ namespace RikiPath.Application.Services
                         if (r.Stages.Count > 0) data["stages"] = r.Stages.Count.ToString(CultureInfo.InvariantCulture);
                         var lessons = r.TotalLessons > 0 ? r.TotalLessons : r.Lessons.Count;
                         data["lessons"] = lessons.ToString(CultureInfo.InvariantCulture);
-                        if (r.DailyStudyMinutes > 0) data["dailyMinutes"] = r.DailyStudyMinutes.ToString(CultureInfo.InvariantCulture);
+                        var resolvedDailyMinutes = user.DailyStudyMinutesMin ?? user.DailyStudyMinutes;
+                        if (resolvedDailyMinutes <= 0) resolvedDailyMinutes = r.DailyStudyMinutes;
+                        if (resolvedDailyMinutes > 0) data["dailyMinutes"] = resolvedDailyMinutes.ToString(CultureInfo.InvariantCulture);
                         candidates.Add(new MomentCandidate(new LearningMomentResponse
                         {
                             OccurrenceKey = Key("standard-roadmap", userId, standardEvent.IdempotencyKey![standardPrefix.Length..]),

@@ -242,22 +242,7 @@ public sealed class ExamBuilderService(
                 .FirstOrDefaultAsync(item => item.Id == -examId && !item.IsDeleted, ct);
             var draft = TryDeserialize<ExamBuilderDto>(bank?.PayloadJson);
             if (draft is null) return ApiResponse<ExamBlueprintValidationResponse>.NotFound("Không tìm thấy bản nháp.");
-            var result = new ExamBlueprintValidationResponse
-            {
-                TotalQuestions = draft.Sections.Sum(section => section.Questions.Count),
-                CoveredSkills = draft.Sections.Select(section => section.SkillName ?? section.Title).Distinct().ToList()
-            };
-            if (draft.Sections.Count == 0) result.Issues.Add(new("sections", null, "Error", "NO_SECTIONS", "Đề chưa có section."));
-            foreach (var section in draft.Sections)
-            {
-                if (section.Questions.Count == 0)
-                    result.Issues.Add(new("sections", null, "Error", "EMPTY_SECTION", $"Phần '{section.Title}' chưa có câu hỏi."));
-                if (section.Questions.Any(question => question.InlineQuestion is null))
-                    result.Issues.Add(new("questions", null, "Error", "QUESTION_MISSING", "Có câu hỏi chưa soạn trực tiếp trong section."));
-            }
-            result.CanPublish = result.Issues.All(issue => issue.Severity != "Error") && result.TotalQuestions > 0;
-            result.IsValid = result.CanPublish;
-            return ApiResponse<ExamBlueprintValidationResponse>.Success(result);
+            return await ValidateDraftAsync(draft, ct);
         }
         var test = await unitOfWork.MockTests.Query().AsNoTracking()
             .Include(t => t.CertificateLevel)
@@ -270,6 +255,188 @@ public sealed class ExamBuilderService(
             .Select(l => l.Code.ToUpper()).ToListAsync(ct);
         return ApiResponse<ExamBlueprintValidationResponse>.Success(ValidateLoadedExam(test,
             allowed.Where(CanonicalQuestionValidator.SupportedJlptLevelCodes.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase)));
+    }
+
+    public async Task<ApiResponse<ExamBlueprintValidationResponse>> ValidateDraftAsync(ExamBuilderDto draft, CancellationToken ct)
+    {
+        if (draft is null)
+            return ApiResponse<ExamBlueprintValidationResponse>.Fail("Dữ liệu bản nháp đề thi không hợp lệ.");
+
+        var sections = draft.Sections ?? [];
+        var result = new ExamBlueprintValidationResponse
+        {
+            TotalQuestions = sections.Sum(section => section.Questions?.Count ?? 0),
+            CoveredSkills = sections
+                .Select(section => section.SkillName ?? section.Title)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
+        };
+
+        if (string.IsNullOrWhiteSpace(draft.Title))
+            result.Issues.Add(new("title", null, "Error", "TITLE_REQUIRED", "Vui lòng nhập tiêu đề đề thi."));
+        if (draft.TimeLimitMinutes <= 0)
+            result.Issues.Add(new("timeLimitMinutes", null, "Error", "TIME_LIMIT_INVALID", "Thời lượng làm bài cần lớn hơn 0 phút."));
+        if (sections.Count == 0)
+            result.Issues.Add(new("sections", null, "Error", "NO_SECTIONS", "Đề chưa có phần thi (section)."));
+
+        var level = await unitOfWork.CertificateLevels.Query().AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == draft.CertificateLevelId && !item.IsDeleted, ct);
+        if (level is null)
+        {
+            result.Issues.Add(new("certificateLevelId", null, "Error", "LEVEL_INVALID", "Cấp độ JLPT không hợp lệ."));
+        }
+        else
+        {
+            var skills = await unitOfWork.LanguageSkills.Query().AsNoTracking()
+                .Where(item => !item.IsDeleted)
+                .ToListAsync(ct);
+            var certificateSections = await unitOfWork.CertificateSections.Query().AsNoTracking()
+                .Where(item => !item.IsDeleted && item.CertificateLevelId == level.Id)
+                .ToListAsync(ct);
+
+            var payload = new RikiPath.Application.Responses.Content.MockTestImportPayloadResponse
+            {
+                Title = draft.Title,
+                Description = draft.Description,
+                TimeLimitMinutes = draft.TimeLimitMinutes,
+                CertificateLevelId = level.Id,
+                CertificateLevelCode = level.Code,
+                IsPlacementAssessment = draft.ExamKind == ExamKind.Placement
+            };
+
+            var order = 0;
+            var canBuildPayload = true;
+
+            foreach (var section in sections.OrderBy(item => item.SortOrder))
+            {
+                var sectionLabel = string.IsNullOrWhiteSpace(section.Title) ? $"Phần {section.SortOrder}" : section.Title.Trim();
+                var qList = section.Questions ?? [];
+                if (qList.Count == 0)
+                {
+                    result.Issues.Add(new("sections", null, "Error", "EMPTY_SECTION", $"Phần '{sectionLabel}' chưa có câu hỏi."));
+                    canBuildPayload = false;
+                }
+
+                var skill = skills.FirstOrDefault(item => item.Id == section.LanguageSkillId);
+                var certificateSection = certificateSections.FirstOrDefault(item => item.Id == section.CertificateSectionId);
+                if (skill is null || certificateSection is null)
+                {
+                    result.Issues.Add(new("sections", null, "Error", "SECTION_MAPPING_INVALID",
+                        $"Phần '{sectionLabel}' thiếu kỹ năng hoặc mục thi hợp lệ."));
+                    canBuildPayload = false;
+                    continue;
+                }
+
+                var mapped = new RikiPath.Application.Responses.Content.MockTestSectionPayloadResponse
+                {
+                    Title = section.Title,
+                    SortOrder = section.SortOrder,
+                    LanguageSkillId = skill.Id,
+                    LanguageSkillName = skill.Name,
+                    CertificateSectionCode = certificateSection.Code,
+                    DurationMinutes = section.DurationMinutes,
+                    Instructions = section.Instructions
+                };
+
+                var slotIndex = 0;
+                foreach (var slot in qList.OrderBy(item => item.SortOrder))
+                {
+                    slotIndex++;
+                    var question = slot.InlineQuestion;
+                    if (question is null || string.IsNullOrWhiteSpace(question.QuestionText))
+                    {
+                        result.Issues.Add(new("questions", null, "Error", "QUESTION_MISSING",
+                            $"Phần '{sectionLabel}' · Câu {slotIndex}: thiếu nội dung câu hỏi."));
+                        canBuildPayload = false;
+                        continue;
+                    }
+
+                    var passage = question.Passage;
+                    if (passage is null && question.PassageId is > 0)
+                    {
+                        var row = await unitOfWork.ContentPassages.Query().AsNoTracking()
+                            .FirstOrDefaultAsync(item => item.Id == question.PassageId.Value && !item.IsDeleted, ct);
+                        if (row is not null) passage = QuestionBankService.MapPassageToDto(row, true);
+                    }
+
+                    string? passageCode = null;
+                    if (passage is not null)
+                    {
+                        passageCode = string.IsNullOrWhiteSpace(passage.PassageCode)
+                            ? $"PASSAGE-{section.SortOrder}-{slot.SortOrder}"
+                            : passage.PassageCode;
+                        if (mapped.Passages.All(item => item.PassageCode != passageCode))
+                        {
+                            mapped.Passages.Add(new RikiPath.Application.Responses.Content.MockPassageImportPayloadResponse
+                            {
+                                PassageCode = passageCode,
+                                Title = passage.Title,
+                                PassageText = passage.PassageText,
+                                Instructions = passage.Instructions,
+                                ListeningSection = passage.ListeningSection,
+                                AudioUrl = passage.AudioUrl,
+                                AudioTranscript = passage.AudioTranscript,
+                                ImageUrl = passage.ImageUrl,
+                                SortOrder = mapped.Passages.Count + 1,
+                                SourceReference = passage.SourceReference
+                            });
+                        }
+                    }
+
+                    var resolvedAudio = question.AudioUrl ?? passage?.AudioUrl;
+                    if (JlptSkillAssessmentPolicy.Classify(skill.Name) == JlptStudySkill.Listening &&
+                        string.IsNullOrWhiteSpace(resolvedAudio))
+                    {
+                        result.MissingAudioCount++;
+                    }
+
+                    var interaction = QuestionBankService.BuildInteractionDataJson(question);
+                    var answer = QuestionBankService.BuildAnswerKeyJson(question);
+                    mapped.Questions.Add(new RikiPath.Application.Responses.Content.MockQuestionPayloadResponse
+                    {
+                        SortOrder = ++order,
+                        GroupSortOrder = question.GroupSortOrder,
+                        QuestionText = question.QuestionText,
+                        QuestionType = question.QuestionType,
+                        InteractionData = string.IsNullOrWhiteSpace(interaction) ? null : JsonSerializer.Deserialize<JsonElement>(interaction),
+                        AnswerKey = string.IsNullOrWhiteSpace(answer) ? null : JsonSerializer.Deserialize<JsonElement>(answer),
+                        AudioUrl = resolvedAudio,
+                        AudioTranscript = question.AudioTranscript ?? passage?.AudioTranscript,
+                        ImageUrl = question.ImageUrl,
+                        Explanation = question.Explanation,
+                        PassageCode = passageCode,
+                        Options = (question.Options ?? []).Select((option, index) => new RikiPath.Application.Responses.Content.ImportOptionPayloadResponse
+                        {
+                            SortOrder = option.SortOrder > 0 ? option.SortOrder : index + 1,
+                            OptionText = option.OptionText,
+                            ImageUrl = option.ImageUrl,
+                            IsCorrect = option.IsCorrect,
+                            Explanation = option.Explanation
+                        }).ToList()
+                    });
+                }
+
+                payload.Sections.Add(mapped);
+            }
+
+            if (canBuildPayload && payload.Sections.Count > 0)
+            {
+                var payloadJson = JsonSerializer.Serialize(payload, JsonOpts);
+                var requireFullCoverage = draft.ExamKind == ExamKind.FullMockTest || draft.ExamKind == ExamKind.Placement;
+                var validationError = ExcelContentImportService.ValidateMockTestPayload(
+                    payloadJson,
+                    skills.ToDictionary(item => item.Id, item => item.Name),
+                    new Dictionary<int, string> { [level.Id] = level.Code },
+                    requireFullCoverage: requireFullCoverage);
+                if (validationError is not null)
+                    result.Issues.Add(new("blueprint", null, "Error", "BLUEPRINT_INVALID", validationError));
+            }
+        }
+
+        result.CanPublish = result.Issues.All(issue => issue.Severity != "Error") && result.TotalQuestions > 0;
+        result.IsValid = result.CanPublish;
+        return ApiResponse<ExamBlueprintValidationResponse>.Success(result);
     }
 
     public Task<ApiResponse<ExamBuilderDto>> SubmitExamAsync(int examId, int actorUserId, CancellationToken ct) =>
@@ -288,7 +455,11 @@ public sealed class ExamBuilderService(
         if (draft is null) return ApiResponse<ExamBuilderDto>.Fail("Bản nháp không hợp lệ.");
         var validation = await ValidateExamAsync(examId, ct);
         if (!validation.IsSuccess || validation.Result?.CanPublish != true)
-            return ApiResponse<ExamBuilderDto>.Fail("Đề thi chưa đủ cấu trúc để gửi duyệt.");
+        {
+            var firstError = validation.Result?.Issues
+                .FirstOrDefault(issue => string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase))?.Message;
+            return ApiResponse<ExamBuilderDto>.Fail(firstError ?? "Đề thi chưa đủ cấu trúc để gửi duyệt.");
+        }
         var level = await unitOfWork.CertificateLevels.Query().AsNoTracking()
             .FirstOrDefaultAsync(item => item.Id == draft.CertificateLevelId && !item.IsDeleted, ct);
         if (level is null) return ApiResponse<ExamBuilderDto>.Fail("Cấp độ JLPT không hợp lệ.");
