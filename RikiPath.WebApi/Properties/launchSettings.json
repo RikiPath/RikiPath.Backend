@@ -1,4 +1,4 @@
-﻿{
+{
   "$schema": "http://json.schemastore.org/launchsettings.json",
   "iisSettings": {
     "windowsAuthentication": false,
@@ -16,7 +16,9 @@
       "launchUrl": "swagger",
       "applicationUrl": "http://localhost:5265",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "QaPaymentSimulator__Enabled": "true",
+        "QaPaymentSimulator__AllowedDatabaseName": "rikipath"
       }
     },
     "https": {
@@ -26,7 +28,9 @@
       "launchUrl": "swagger",
       "applicationUrl": "https://localhost:7237;http://localhost:5265",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "QaPaymentSimulator__Enabled": "true",
+        "QaPaymentSimulator__AllowedDatabaseName": "rikipath"
       }
     },
     "IIS Express": {
@@ -36,6 +40,11 @@
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       }
+    },
+    "environmentVariables": {
+      "ASPNETCORE_ENVIRONMENT": "Development",
+      "AppSettings__QaPaymentSimulator__Enabled": "true",
+      "AppSettings__QaPaymentSimulator__AllowedDatabaseName": "rikipath"
     }
   }
 }

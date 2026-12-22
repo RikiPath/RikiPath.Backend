@@ -1,0 +1,65 @@
+diff --git a/src/features/learning-journey/components/WritingPracticeLaunchStep.jsx b/src/features/learning-journey/components/WritingPracticeLaunchStep.jsx
+--- a/src/features/learning-journey/components/WritingPracticeLaunchStep.jsx
++++ b/src/features/learning-journey/components/WritingPracticeLaunchStep.jsx
+@@ -3,1 +3,1 @@
+-import { ArrowLeft, ArrowRight, BookOpenText, ChevronDown, ListChecks, PenLine } from 'lucide-react';
++import { BookOpenText, ChevronDown, ListChecks, PenLine } from 'lucide-react';
+@@ -20,4 +20,0 @@
+-  previousLessonHref = null,
+-  nextLessonHref = null,
+-  nextLessonLocked = false,
+-  positionText = null,
+@@ -53,23 +49,0 @@
+-      {positionText && (previousLessonHref || nextLessonHref) && (
+-        <div className="flex flex-wrap items-center justify-between gap-2">
+-          <span className="text-xs font-semibold tabular-nums text-rp-text-muted">{positionText}</span>
+-          <div role="group" aria-label={tr('Điều hướng bài học')} className="flex flex-wrap items-center gap-2">
+-            {previousLessonHref && (
+-              <Button as={Link} to={previousLessonHref} variant="secondary" size="xs" icon={ArrowLeft}>
+-                {tr('Bài trước')}
+-              </Button>
+-            )}
+-            {nextLessonHref && !nextLessonLocked && (
+-              <Button as={Link} to={nextLessonHref} variant="secondary" size="xs" iconRight={ArrowRight}>
+-                {tr('Bài sau')}
+-              </Button>
+-            )}
+-            {nextLessonHref && nextLessonLocked && (
+-              <Button type="button" variant="secondary" size="xs" iconRight={ArrowRight} disabled>
+-                {tr('Bài sau')}
+-              </Button>
+-            )}
+-          </div>
+-        </div>
+-      )}
+-
+@@ -70,1 +43,1 @@
+-      <WritingSituationPrompt
++      <WritingSituationPrompt key={storageKey}
+diff --git a/src/pages/learner/LessonPlayer.jsx b/src/pages/learner/LessonPlayer.jsx
+--- a/src/pages/learner/LessonPlayer.jsx
++++ b/src/pages/learner/LessonPlayer.jsx
+@@ -762,1 +762,1 @@
+-  const positionActions = positionText && (previousLessonHref || nextLessonHref) ? (
++  const positionActions = skillKind === 'writing' && positionText && (previousLessonHref || nextLessonHref) ? (
+@@ -916,4 +916,0 @@
+-            previousLessonHref={previousLessonHref}
+-            nextLessonHref={nextLessonHref}
+-            nextLessonLocked={nextLessonLocked}
+-            positionText={positionText}
+diff --git a/src/pages/learner/LearnerEssayPage.jsx b/src/pages/learner/LearnerEssayPage.jsx
+--- a/src/pages/learner/LearnerEssayPage.jsx
++++ b/src/pages/learner/LearnerEssayPage.jsx
+@@ -145,6 +145,8 @@
+   useEffect(() => {
+     if (!hasTopicBrief || !lessonStorageKey || selected) return;
++    const saved = readLessonWritingState(lessonStorageKey);
++    if (lessonStatus === 'submitted' && saved.draftText === text) return;
+     const status = text.trim() ? 'draft' : 'not_started';
+     writeLessonWritingState(lessonStorageKey, { status, draftText: text });
+     setLessonStatus(status);
+-  }, [text, hasTopicBrief, lessonStorageKey, selected]);
++  }, [text, hasTopicBrief, lessonStorageKey, selected, lessonStatus]);
+@@ -505,1 +507,1 @@
+-      <WritingSituationPrompt
++      <WritingSituationPrompt key={lessonStorageKey}

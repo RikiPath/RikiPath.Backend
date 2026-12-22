@@ -75,6 +75,38 @@ namespace RikiPath.WebApi.Controllers
             return Ok(result);
         }
 
+        /// <summary>Ghi nhận kết quả luyện phát âm Kanji vào ReviewCard theo kỹ năng phát âm.</summary>
+        [RequireFeature(FeatureCodes.JapaneseLibrary)]
+        [HttpPost("pronunciation")]
+        public async Task<IActionResult> SubmitPronunciation(
+            [FromBody] SubmitKanjiPronunciationRequest request, CancellationToken cancellationToken)
+        {
+            var result = await kanjiWritingPracticeService.SubmitPronunciationAsync(request, cancellationToken);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>Tạo bộ câu hỏi luyện đọc từ ghép Kanji (熟語) từ dữ liệu thật trong DB.</summary>
+        [RequireFeature(FeatureCodes.JapaneseLibrary)]
+        [HttpGet("compound-reading-quiz")]
+        public async Task<IActionResult> GetCompoundReadingQuiz(
+            [FromQuery] string? levelCode = null,
+            [FromQuery] int count = 5,
+            CancellationToken cancellationToken = default)
+        {
+            var result = await kanjiWritingPracticeService.GetCompoundReadingQuizAsync(levelCode, count, cancellationToken);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>Chấm và lưu kết quả luyện đọc từ ghép Kanji (熟語).</summary>
+        [RequireFeature(FeatureCodes.JapaneseLibrary)]
+        [HttpPost("compound-reading-assessment")]
+        public async Task<IActionResult> SubmitCompoundReadingAssessment(
+            [FromBody] SubmitKanjiCompoundAssessmentRequest request, CancellationToken cancellationToken)
+        {
+            var result = await kanjiWritingPracticeService.SubmitCompoundReadingAssessmentAsync(request, cancellationToken);
+            return StatusCode(result.StatusCode, result);
+        }
+
         [HttpGet("scores")]
         public async Task<IActionResult> GetScores(CancellationToken cancellationToken)
         {

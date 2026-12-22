@@ -235,6 +235,7 @@ namespace RikiPath.Application.Services
                             current.QuestionsPerPassage = normalized.QuestionsPerPassage;
                             current.IsOptional = normalized.IsOptional;
                             current.MinimumQuestionsRequired = normalized.MinimumQuestionsRequired;
+                            current.MinimumScorePercent = normalized.MinimumScorePercent;
                             current.AssessmentOrder = normalized.AssessmentOrder;
                             current.ShowOnResultChart = normalized.ShowOnResultChart;
                             current.ShowAsZeroWhenMissing = normalized.ShowAsZeroWhenMissing;
@@ -253,6 +254,7 @@ namespace RikiPath.Application.Services
                                 QuestionsPerPassage = normalized.QuestionsPerPassage,
                                 IsOptional = normalized.IsOptional,
                                 MinimumQuestionsRequired = normalized.MinimumQuestionsRequired,
+                                MinimumScorePercent = normalized.MinimumScorePercent,
                                 AssessmentOrder = normalized.AssessmentOrder,
                                 ShowOnResultChart = normalized.ShowOnResultChart,
                                 ShowAsZeroWhenMissing = normalized.ShowAsZeroWhenMissing,
@@ -383,6 +385,7 @@ namespace RikiPath.Application.Services
                         QuestionsPerPassage = s.QuestionsPerPassage,
                         IsOptional = s.IsOptional,
                         MinimumQuestionsRequired = s.MinimumQuestionsRequired,
+                        MinimumScorePercent = s.MinimumScorePercent,
                         AssessmentOrder = s.AssessmentOrder,
                         ShowOnResultChart = s.ShowOnResultChart,
                         ShowAsZeroWhenMissing = s.ShowAsZeroWhenMissing,
@@ -507,6 +510,9 @@ namespace RikiPath.Application.Services
                 if (item.AssessmentOrder < 1 || item.ChartDisplayOrder < 1)
                     return ($"Thứ tự hiển thị của kỹ năng '{masterSkill.Name}' phải lớn hơn hoặc bằng 1.", HttpStatusCode.BadRequest, "PLACEMENT_SKILL_ORDER_INVALID");
 
+                if (!double.IsFinite(item.MinimumScorePercent) || item.MinimumScorePercent is < 0 or > 100)
+                    return ($"Điểm tối thiểu của kỹ năng '{masterSkill.Name}' phải từ 0 đến 100%.", HttpStatusCode.BadRequest, "PLACEMENT_MIN_SCORE_INVALID");
+
                 if (item.ShowOnResultChart)
                     chartCount++;
 
@@ -569,6 +575,7 @@ namespace RikiPath.Application.Services
                     QuestionsPerPassage = normalized.QuestionsPerPassage,
                     IsOptional = normalized.IsOptional,
                     MinimumQuestionsRequired = normalized.MinimumQuestionsRequired,
+                    MinimumScorePercent = normalized.MinimumScorePercent,
                     AssessmentOrder = normalized.AssessmentOrder,
                     ShowOnResultChart = normalized.ShowOnResultChart,
                     ShowAsZeroWhenMissing = normalized.ShowAsZeroWhenMissing,
@@ -594,6 +601,7 @@ namespace RikiPath.Application.Services
                     QuestionsPerPassage = null,
                     IsOptional = item.IsOptional,
                     MinimumQuestionsRequired = Math.Max(0, item.MinimumQuestionsRequired),
+                    MinimumScorePercent = item.MinimumScorePercent,
                     AssessmentOrder = item.AssessmentOrder,
                     ShowOnResultChart = item.ShowOnResultChart,
                     ShowAsZeroWhenMissing = item.ShowOnResultChart && item.ShowAsZeroWhenMissing,
@@ -617,6 +625,7 @@ namespace RikiPath.Application.Services
                 QuestionsPerPassage = questionsPerPassage,
                 IsOptional = item.IsOptional,
                 MinimumQuestionsRequired = item.MinimumQuestionsRequired,
+                MinimumScorePercent = item.MinimumScorePercent,
                 AssessmentOrder = item.AssessmentOrder,
                 ShowOnResultChart = item.ShowOnResultChart,
                 ShowAsZeroWhenMissing = item.ShowOnResultChart && item.ShowAsZeroWhenMissing,
@@ -664,6 +673,7 @@ namespace RikiPath.Application.Services
                     s.QuestionsPerPassage,
                     s.IsOptional,
                     s.MinimumQuestionsRequired,
+                    s.MinimumScorePercent,
                     s.AssessmentOrder,
                     s.ShowOnResultChart,
                     s.ShowAsZeroWhenMissing,
@@ -693,6 +703,7 @@ namespace RikiPath.Application.Services
                     QuestionsPerPassage = s.QuestionsPerPassage,
                     IsOptional = s.IsOptional,
                     MinimumQuestionsRequired = s.MinimumQuestionsRequired,
+                    MinimumScorePercent = s.MinimumScorePercent,
                     AssessmentOrder = s.AssessmentOrder,
                     ShowOnResultChart = s.ShowOnResultChart,
                     ShowAsZeroWhenMissing = s.ShowAsZeroWhenMissing,

@@ -186,6 +186,7 @@ namespace RikiPath.Application.Responses.PlacementTests
         public int CorrectCount { get; set; }
         public int TotalCount { get; set; }
         public double ScorePercent { get; set; }
+    public bool? MeetsMinimumSkillThresholds { get; set; }
     }
 
     public class PlacementTestResultResponse

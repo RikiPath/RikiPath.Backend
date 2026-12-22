@@ -18,7 +18,8 @@ namespace RikiPath.Application.Services
     public class MockTestService(
         IUnitOfWork unitOfWork,
         IClaimService claimService,
-        SubscriptionAccessService? subscriptionAccess = null) : IMockTestService
+        SubscriptionAccessService? subscriptionAccess = null,
+        IPlacementAssessmentConfigService? placementConfigService = null) : IMockTestService
     {
         private const string StatusInProgress = "in_progress";
         private const string StatusCompleted = "completed";
@@ -2979,7 +2980,6 @@ namespace RikiPath.Application.Services
 
         private const string PlacementAttemptType = "placement";
         private const int DefaultPlacementMinutes = 60;      // dùng khi các đề placement không khai báo TimeLimitMinutes
-        private const double PlacementPassPercent = 60d;     // ngưỡng đạt của từng level để xác định trình độ hiện tại
 
         private sealed record LevelInfo(int Id, int CertificateTypeId, string Name, int SortOrder);
         private sealed record PlacementAnswerInput(int QuestionId, int? SelectedOptionId);
@@ -3881,7 +3881,7 @@ namespace RikiPath.Application.Services
         }
 
         /// <summary>
-        /// Dựng kết quả placement từ các answer đã chấm. Trình độ hiện tại = level khó nhất đạt >= PlacementPassPercent
+        /// Dựng kết quả placement từ các answer đã chấm. Trình độ hiện tại = level khó nhất đạt ngưỡng từng kỹ năng trong cấu hình Admin
         /// (không level nào đạt thì lấy level dễ nhất); mục tiêu đề xuất = level liền trên đó.
         /// Giả định LevelInfo.SortOrder tăng dần theo độ khó (N5 -> N2).
         /// </summary>
@@ -3908,7 +3908,17 @@ namespace RikiPath.Application.Services
                 .OrderBy(b => levels.GetValueOrDefault(b.JlptLevelId)?.SortOrder ?? int.MaxValue)
                 .ToList();
 
-            var assessedIndex = breakdowns.FindLastIndex(b => b.ScorePercent >= PlacementPassPercent);
+            if (placementConfigService is not null)
+            {
+                foreach (var breakdown in breakdowns)
+                {
+                    var config = await placementConfigService.ResolveEffectiveConfigAsync(breakdown.JlptLevelId, ct);
+                    var levelAnswers = answers.Where(answer => LevelIdOf(answer) == breakdown.JlptLevelId).ToList();
+                    breakdown.MeetsMinimumSkillThresholds = MeetsMinimumSkillThresholds(levelAnswers, config.Skills);
+                }
+            }
+
+            var assessedIndex = breakdowns.FindLastIndex(b => b.MeetsMinimumSkillThresholds == true);
             if (assessedIndex < 0) assessedIndex = 0;
             var assessed = breakdowns[assessedIndex];
             var recommended = breakdowns[Math.Min(assessedIndex + 1, breakdowns.Count - 1)];
@@ -3937,6 +3947,38 @@ namespace RikiPath.Application.Services
                 LevelBreakdowns = breakdowns,
                 Sections = sections.Responses,
             };
+        }
+
+        private static bool? MeetsMinimumSkillThresholds(
+            IReadOnlyList<MockTestAnswer> answers,
+            IReadOnlyList<EffectivePlacementSkillRule> configuredSkills)
+        {
+            var scoresBySkill = answers
+                .Where(answer => answer.MockQuestion?.MockTestSection?.LanguageSkill is not null)
+                .GroupBy(answer => NormalizePlacementSkillCode(
+                    answer.MockQuestion!.MockTestSection!.LanguageSkill.Code,
+                    answer.MockQuestion.MockTestSection.LanguageSkill.Name), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => (Correct: group.Count(answer => answer.IsCorrect), Total: group.Count()),
+                    StringComparer.OrdinalIgnoreCase);
+
+            var rulesToCheck = configuredSkills
+                .Where(skill => skill.IncludeInAssessment && (!skill.IsOptional || scoresBySkill.ContainsKey(skill.NormalizedSkillCode)))
+                .ToList();
+            if (rulesToCheck.Count == 0) return null;
+
+            return rulesToCheck.All(skill =>
+                scoresBySkill.TryGetValue(skill.NormalizedSkillCode, out var score)
+                && score.Total >= Math.Max(1, skill.MinimumQuestionsRequired)
+                && score.Correct * 100d / score.Total >= skill.MinimumScorePercent);
+        }
+
+        private static string NormalizePlacementSkillCode(string? code, string? name)
+        {
+            var classified = JlptSkillAssessmentPolicy.Classify(name, code);
+            return classified?.ToString().ToLowerInvariant()
+                ?? (!string.IsNullOrWhiteSpace(code) ? code.Trim().ToLowerInvariant() : (name ?? string.Empty).Trim().ToLowerInvariant());
         }
 
         private static (List<MockTestSectionResult> Entities, List<SectionResultItem> Responses, double OverallScore)

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RikiPath.WebApi.Infrastructure;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Requests.StudyCourses;
 using RikiPath.Application.Responses;
@@ -32,11 +33,15 @@ public sealed class StudyCoursesController(
 
     [ClassRecordWrite(ClassRecordSource.Cohort, "cohortId")]
     [HttpPost("cohorts/{cohortId:int}/sessions/{sessionId:int}/end"), Authorize(Roles = "Mentor")]
-    public async Task<IActionResult> EndSession(int cohortId, int sessionId, CancellationToken ct)
+    public async Task<IActionResult> EndSession(
+        int cohortId,
+        int sessionId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] EndClassSessionRequest? request,
+        CancellationToken ct)
     {
         // One lifecycle source for Workspace and Meeting Room. After the Backend has committed the completion
         // (attendance locked, room access revoked, next session opened), tell every connected member to close the room.
-        var result = await classLifecycle.EndAsync(cohortId, sessionId, ct);
+        var result = await classLifecycle.EndAsync(cohortId, sessionId, ct, request?.MissingRecordingReason);
         if (result.IsSuccess && result.Result is ClassSessionEndResult ended && ended.RoomId != Guid.Empty)
         {
             try

@@ -151,16 +151,26 @@ namespace RikiPath.Application.Services
                     certificateLevelId,
                     userId,
                     cancellationToken);
-                if (lessons.Count == 0)
-                    return ApiResponse<List<PracticeExerciseSummaryResponse>>.Success(new());
-
                 var lessonIds = lessons.Select(lesson => lesson.Id).ToList();
-                var exercises = await unitOfWork.PracticeExercises.FindAsync(
+                var exercises = new List<PracticeExercise>();
+                if (lessonIds.Count > 0)
+                {
+                    exercises.AddRange(await unitOfWork.PracticeExercises.FindAsync(
+                        exercise => !exercise.IsDeleted
+                                    && exercise.LanguageSkillId == languageSkillId
+                                    && exercise.LessonId.HasValue
+                                    && lessonIds.Contains(exercise.LessonId.Value),
+                        cancellationToken));
+                }
+
+                exercises.AddRange(await unitOfWork.PracticeExercises.FindAsync(
                     exercise => !exercise.IsDeleted
                                 && exercise.LanguageSkillId == languageSkillId
-                                && exercise.LessonId.HasValue
-                                && lessonIds.Contains(exercise.LessonId.Value),
-                    cancellationToken);
+                                && exercise.Scope == PracticeExerciseScopes.SelfPractice
+                                && !exercise.LessonId.HasValue
+                                && (!exercise.CertificateLevelId.HasValue
+                                    || exercise.CertificateLevelId == certificateLevelId),
+                    cancellationToken));
                 if (exercises.Count == 0)
                     return ApiResponse<List<PracticeExerciseSummaryResponse>>.Success(new());
 
@@ -215,7 +225,9 @@ namespace RikiPath.Application.Services
                             LessonId = lessonId,
                             LessonTitle = lesson?.Title ?? string.Empty,
                             LessonStudied = lessonStudied,
-                            CertificateLevelId = lesson?.CertificateLevelId,
+                            CertificateLevelId = lesson is null
+                                ? exercise.CertificateLevelId
+                                : lesson.CertificateLevelId,
                             Scope = exercise.Scope,
                             Title = exercise.Title,
                             ImageUrl = exercise.ImageUrl,

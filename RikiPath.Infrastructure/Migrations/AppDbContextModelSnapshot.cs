@@ -9148,6 +9148,11 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(3);
 
+                    b.Property<double>("MinimumScorePercent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("double precision")
+                        .HasDefaultValue(60d);
+
                     b.Property<Guid?>("ModifiedBy")
                         .HasColumnType("uuid");
 
@@ -9191,6 +9196,8 @@ namespace RikiPath.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_MinimumQuestionsRequired", "\"MinimumQuestionsRequired\" >= 0");
 
+                            t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_MinimumScorePercent", "\"MinimumScorePercent\" >= 0 AND \"MinimumScorePercent\" <= 100");
+
                             t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_PassageCount", "\"PassageCount\" IS NULL OR \"PassageCount\" >= 1");
 
                             t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_QuestionCount", "\"QuestionCount\" >= 0");
@@ -9210,6 +9217,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = false,
                             LanguageSkillId = 1,
                             MinimumQuestionsRequired = 3,
+                            MinimumScorePercent = 60d,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 10,
                             ShowAsZeroWhenMissing = false,
@@ -9226,6 +9234,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = true,
                             LanguageSkillId = 2,
                             MinimumQuestionsRequired = 3,
+                            MinimumScorePercent = 60d,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 6,
                             ShowAsZeroWhenMissing = true,
@@ -9242,6 +9251,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = false,
                             LanguageSkillId = 3,
                             MinimumQuestionsRequired = 3,
+                            MinimumScorePercent = 60d,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 10,
                             ShowAsZeroWhenMissing = false,
@@ -9258,6 +9268,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = false,
                             LanguageSkillId = 5,
                             MinimumQuestionsRequired = 3,
+                            MinimumScorePercent = 60d,
                             PassageCount = 2,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 6,
@@ -9276,6 +9287,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = false,
                             LanguageSkillId = 4,
                             MinimumQuestionsRequired = 3,
+                            MinimumScorePercent = 60d,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 6,
                             ShowAsZeroWhenMissing = false,
@@ -10635,8 +10647,28 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int>("CohortId")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("HasRecording")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("MissingRecordingReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<int>("Number")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("RecordedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("RecordingDurationSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RecordingKey")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
 
                     b.Property<string>("Status")
                         .IsConcurrencyToken()
@@ -10651,7 +10683,10 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("CohortId", "Number")
                         .IsUnique();
 
-                    b.ToTable("StudyCohortSessions", (string)null);
+                    b.ToTable("StudyCohortSessions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_StudyCohortSession_RecordingMetadata", "(\"RecordingKey\" IS NULL AND \"RecordingDurationSeconds\" IS NULL AND \"RecordedAtUtc\" IS NULL AND \"HasRecording\" = FALSE) OR (\"RecordingKey\" IS NOT NULL AND \"RecordingDurationSeconds\" > 0 AND \"RecordedAtUtc\" IS NOT NULL AND \"HasRecording\" = TRUE)");
+                        });
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.StudyCourse", b =>

@@ -48,6 +48,7 @@ namespace RikiPath.Application.IServices
         public int? QuestionsPerPassage { get; init; }
         public bool IsOptional { get; init; }
         public int MinimumQuestionsRequired { get; init; } = 3;
+        public double MinimumScorePercent { get; init; } = 60d;
         public int AssessmentOrder { get; init; } = 1;
         public bool ShowOnResultChart { get; init; }
         public bool ShowAsZeroWhenMissing { get; init; }

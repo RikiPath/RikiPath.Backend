@@ -19,7 +19,8 @@ public sealed class StandardRoadmapService(
     IClaimService claimService,
     ILogger<StandardRoadmapService>? logger = null,
     AdaptiveSkillProfileService? skillProfileService = null,
-    ILearnerSetupStateService? setupStateService = null)
+    ILearnerSetupStateService? setupStateService = null,
+    IPlacementAssessmentConfigService? placementConfigService = null)
     : IStandardRoadmapService
 {
     private async Task<ApiResponse<StandardRoadmapResponse>?> ValidateStandardEligibilityAsync(
@@ -163,7 +164,7 @@ public sealed class StandardRoadmapService(
                     HttpStatusCode.BadRequest, "STUDY_LEVEL_REQUIRED");
 
             var targetCode = target.Code.Trim().ToUpperInvariant();
-            var profileSvc = skillProfileService ?? new AdaptiveSkillProfileService(unitOfWork);
+            var profileSvc = skillProfileService ?? new AdaptiveSkillProfileService(unitOfWork, placementConfigService);
             var profileResult = await profileSvc.BuildProfileAsync(
                 userId, target.Id, targetCode, user.LastStudyDate, cancellationToken);
 

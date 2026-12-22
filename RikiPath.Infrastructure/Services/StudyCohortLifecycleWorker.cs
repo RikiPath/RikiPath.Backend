@@ -42,21 +42,49 @@ public sealed class StudyCohortLifecycleWorker(
     {
         try
         {
-            using var scope = scopes.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var nowUtc = DateTime.UtcNow;
 
-            await ReconcileActiveSeatHoldsAsync(scope.ServiceProvider, db, nowUtc, ct);
-            await ExpireStaleSeatHoldsAsync(scope.ServiceProvider, db, nowUtc, ct);
-            await ProcessEnrollmentDeadlinesAsync(scope.ServiceProvider, ct);
+            await RunLifecycleStepAsync("active seat hold reconciliation", async token =>
+            {
+                using var scope = scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                await ReconcileActiveSeatHoldsAsync(scope.ServiceProvider, db, nowUtc, token);
+            }, ct);
+
+            await RunLifecycleStepAsync("expired seat hold cleanup", async token =>
+            {
+                using var scope = scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                await ExpireStaleSeatHoldsAsync(scope.ServiceProvider, db, nowUtc, token);
+            }, ct);
+
+            await RunLifecycleStepAsync("cohort enrollment deadlines", async token =>
+            {
+                using var scope = scopes.CreateScope();
+                await ProcessEnrollmentDeadlinesAsync(scope.ServiceProvider, token);
+            }, ct);
         }
         catch (OperationCanceledException)
         {
             // Normal shutdown
         }
+    }
+
+    private async Task RunLifecycleStepAsync(string stepName, Func<CancellationToken, Task> executeAsync, CancellationToken ct)
+    {
+        try
+        {
+            await executeAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "StudyCohortLifecycleWorker pass encountered an unexpected error.");
+            logger.LogWarning(ex,
+                "StudyCohortLifecycleWorker step {StepName} failed; continuing with the remaining steps.",
+                stepName);
         }
     }
 

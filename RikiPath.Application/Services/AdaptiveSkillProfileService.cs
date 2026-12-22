@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using RikiPath.Application.IServices;
 using RikiPath.Application.Responses.LearningPaths;
 using RikiPath.Application.Responses.PlacementTests;
 using RikiPath.Domain.Entities;
@@ -11,7 +12,9 @@ namespace RikiPath.Application.Services;
 /// Practice Exercises (Quick Check / Group Quiz / Stage Assessment), and Scheduled SRS recall.
 /// Never promotes unassessed skills to fake percentages or treats flashcard count alone as JLPT mastery.
 /// </summary>
-public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
+public sealed class AdaptiveSkillProfileService(
+    IUnitOfWork unitOfWork,
+    IPlacementAssessmentConfigService? placementConfigService = null)
 {
     private const double MinimumWeightedSample = 3.0;
     private static readonly string[] CanonicalSkills = ["vocabulary", "kanji", "grammar", "reading", "listening"];
@@ -49,6 +52,17 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
         var buckets = CanonicalSkills.ToDictionary(code => code, _ => new SkillAccumulator());
         var failedLessonIds = new HashSet<int>();
         var weakTopicIds = new HashSet<int>();
+        var assessmentConfig = placementConfigService is null
+            ? null
+            : await placementConfigService.ResolveEffectiveConfigAsync(targetLevelId, cancellationToken);
+        var minimumSamplesBySkill = assessmentConfig?.Skills
+            .Where(skill => skill.IncludeInAssessment && skill.MinimumQuestionsRequired > 0)
+            .GroupBy(skill => skill.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().MinimumQuestionsRequired, StringComparer.OrdinalIgnoreCase);
+        var minimumScorePercentBySkill = assessmentConfig?.Skills
+            .Where(skill => skill.IncludeInAssessment)
+            .GroupBy(skill => skill.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().MinimumScorePercent, StringComparer.OrdinalIgnoreCase);
 
         // 1. Placement Evidence (strictly compatible with target level)
         var placementAttempts = await unitOfWork.MockTestAttempts.GetPlacementByUserAsync(userId, cancellationToken);
@@ -61,7 +75,12 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
         if (fallbackAttempt is not null && fallbackResult is not null)
         {
             var audioEvidence = PracticeTestService.TryGetSkillEvidenceFromSnapshot(fallbackAttempt.QuestionSnapshotJson);
-            placementAssessments = JlptSkillAssessmentPolicy.Assess(fallbackResult, targetLevelCode, audioEvidence);
+            placementAssessments = JlptSkillAssessmentPolicy.Assess(
+                fallbackResult,
+                targetLevelCode,
+                audioEvidence,
+                minimumSamplesBySkill,
+                minimumScorePercentBySkill: minimumScorePercentBySkill);
 
             var assessedAt = BusinessDateHelper.EnsureUtc(fallbackAttempt.SubmittedAt ?? fallbackAttempt.StartedAt);
             var decay = DecayFactor(utcNow, assessedAt, 90d);
@@ -212,13 +231,15 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
             }
         }
 
-        // 4. Direct Kanji practice evidence: reading self-assessments and guided writing scores (capped & scoped to targetLevelId).
+        // 4. Direct Kanji practice evidence: reading, compound-word reading, pronunciation, and guided writing scores.
         var kanjiPracticeCards = await unitOfWork.ReviewCards.Query()
             .AsNoTracking()
             .Where(card => !card.IsDeleted && card.UserId == userId && card.KanjiId.HasValue
                 && card.Kanji != null && !card.Kanji.IsDeleted && card.Kanji.Status == ContentStatus.Published
                 && (targetLevelId <= 0 || card.Kanji.ContentLevelMappings!.Any(m => !m.IsDeleted && m.CertificateLevelId == targetLevelId))
                 && (card.SourceType == "KanjiReadingAssessment"
+                    || card.SourceType == "KanjiCompoundAssessment"
+                    || card.SourceType == "KanjiPronunciationPractice"
                     || (card.Mode == ReviewMode.Writing && card.WritingScore.HasValue)))
             .Select(card => new
             {
@@ -256,19 +277,19 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
                 kanjiRawWeightedSum += score * w;
                 kanjiRawWeight += w;
                 kanjiEvidenceCount += isWriting ? 1 : totalAnswers;
-                acc.Sources.Add(isWriting ? "KanjiWritingPractice" : "KanjiReadingAssessment");
+                acc.Sources.Add(isWriting ? "KanjiWritingPractice" : (card.SourceType ?? "KanjiReadingAssessment"));
                 UpdateLatest(acc, assessedAt);
             }
 
             if (kanjiRawWeight > 0d)
             {
-                // Trần trọng số tự luyện Kanji ở mức 2.5 (tương đương SRS) và không cộng PrimaryWeightedQuestions
-                // để tín hiệu tự đánh giá hỗ trợ tinh chỉnh điểm Kanji nhưng không thay thế bằng chứng thi chính thức.
                 var avgKanjiPracticeScore = kanjiRawWeightedSum / kanjiRawWeight;
-                var cappedWeight = Math.Min(2.5, kanjiRawWeight);
+                var cappedWeight = Math.Min(3.5, kanjiRawWeight);
                 acc.WeightedScoreSum += avgKanjiPracticeScore * cappedWeight;
                 acc.TotalWeight += cappedWeight;
                 acc.EvidenceCount += kanjiEvidenceCount;
+                if (kanjiEvidenceCount >= 3)
+                    acc.PrimaryWeightedQuestions += Math.Min(3.0, kanjiRawWeight);
             }
         }
 
@@ -351,12 +372,15 @@ public sealed class AdaptiveSkillProfileService(IUnitOfWork unitOfWork)
             double? pct = hasSufficient
                 ? Math.Round(Math.Clamp(acc.WeightedScoreSum / acc.TotalWeight, 0d, 100d), 1)
                 : null;
+            var minimumScorePercent = minimumScorePercentBySkill is not null && minimumScorePercentBySkill.TryGetValue(code, out var configuredThreshold)
+                ? configuredThreshold
+                : 80d;
 
             var status = !hasSufficient
                 ? "NOT_YET_ASSESSED"
-                : pct >= 80d
+                : pct >= Math.Max(80d, minimumScorePercent)
                     ? "STRONG"
-                    : pct >= 60d
+                    : pct >= minimumScorePercent
                         ? "DEVELOPING"
                         : "NEEDS_REVIEW";
 

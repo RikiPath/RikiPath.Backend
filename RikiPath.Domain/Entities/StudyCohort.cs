@@ -43,6 +43,11 @@ public sealed class StudyCohortSession
     public string? Status { get; set; } = "Scheduled";
     public DateTime? ActualStartedAtUtc { get; set; }
     public DateTime? ActualEndedAtUtc { get; set; }
+    public string? RecordingKey { get; set; }
+    public int? RecordingDurationSeconds { get; set; }
+    public DateTime? RecordedAtUtc { get; set; }
+    public bool HasRecording { get; set; }
+    public string? MissingRecordingReason { get; set; }
     public int Id { get; set; }
     public int CohortId { get; set; }
     public StudyCohort Cohort { get; set; } = null!;

@@ -38,7 +38,12 @@ internal static class QuickCheckReviewSuggestions
             .Where(v => v is not null && !v.IsDeleted && v.Status == ContentStatus.Published && !string.IsNullOrWhiteSpace(v.Word))
             .DistinctBy(v => v.Id)
             .ToList();
-        if (vocabularies.Count == 0 || questions.Count == 0) return [];
+        var kanjis = (lesson.LessonKanjis ?? [])
+            .Select(link => link.Kanji)
+            .Where(k => k is not null && !k.IsDeleted && k.Status == ContentStatus.Published && !string.IsNullOrWhiteSpace(k.Character))
+            .DistinctBy(k => k.Id)
+            .ToList();
+        if ((vocabularies.Count == 0 && kanjis.Count == 0) || questions.Count == 0) return [];
 
         var questionIds = questions.Select(q => q.Id).ToArray();
         var earlierMistakes = await unit.LearnerPracticeAnswers.Query().AsNoTracking()
@@ -67,6 +72,7 @@ internal static class QuickCheckReviewSuggestions
         if (weights.Count == 0) return [];
 
         var scoreByVocabulary = new Dictionary<int, int>();
+        var scoreByKanji = new Dictionary<int, int>();
         foreach (var question in questions.Where(q => weights.ContainsKey(q.Id)))
         {
             var correctText = (question.Options ?? [])
@@ -78,23 +84,38 @@ internal static class QuickCheckReviewSuggestions
                 if (!Matches(vocabulary, normalizedQuestion, normalizedCorrect)) continue;
                 scoreByVocabulary[vocabulary.Id] = scoreByVocabulary.GetValueOrDefault(vocabulary.Id) + weights[question.Id];
             }
+            foreach (var kanji in kanjis)
+            {
+                if (!MatchesKanji(kanji, normalizedQuestion, normalizedCorrect)) continue;
+                scoreByKanji[kanji.Id] = scoreByKanji.GetValueOrDefault(kanji.Id) + weights[question.Id];
+            }
         }
-        if (scoreByVocabulary.Count == 0) return [];
+        if (scoreByVocabulary.Count == 0 && scoreByKanji.Count == 0) return [];
 
-        var matchedIds = scoreByVocabulary.Keys.ToArray();
-        var existing = (await unit.ReviewCards.Query().AsNoTracking()
-            .Where(card => card.UserId == userId && !card.IsDeleted
-                && card.VocabularyId.HasValue && matchedIds.Contains(card.VocabularyId.Value))
-            .Select(card => card.VocabularyId!.Value)
-            .ToListAsync(cancellationToken)).ToHashSet();
+        var matchedVocabIds = scoreByVocabulary.Keys.ToArray();
+        var existingVocabs = matchedVocabIds.Length == 0
+            ? []
+            : (await unit.ReviewCards.Query().AsNoTracking()
+                .Where(card => card.UserId == userId && !card.IsDeleted
+                    && card.VocabularyId.HasValue && matchedVocabIds.Contains(card.VocabularyId.Value))
+                .Select(card => card.VocabularyId!.Value)
+                .ToListAsync(cancellationToken)).ToHashSet();
+
+        var matchedKanjiIds = scoreByKanji.Keys.ToArray();
+        var existingKanjis = matchedKanjiIds.Length == 0
+            ? []
+            : (await unit.ReviewCards.Query().AsNoTracking()
+                .Where(card => card.UserId == userId && !card.IsDeleted
+                    && card.KanjiId.HasValue && matchedKanjiIds.Contains(card.KanjiId.Value))
+                .Select(card => card.KanjiId!.Value)
+                .ToListAsync(cancellationToken)).ToHashSet();
 
         var levelCode = SrsSchedulingHelper.NormalizeSupportedJlptLevel(lesson.CertificateLevel?.Code);
-        return vocabularies
-            .Where(v => scoreByVocabulary.ContainsKey(v.Id) && !existing.Contains(v.Id))
-            .OrderByDescending(v => scoreByVocabulary[v.Id])
-            .ThenBy(v => v.Id)
-            .Take(MaxSuggestions)
-            .Select(v => new SrsSuggestedCardResponse
+        var suggestions = new List<(int Score, int SortId, SrsSuggestedCardResponse Card)>();
+
+        foreach (var v in vocabularies.Where(v => scoreByVocabulary.ContainsKey(v.Id) && !existingVocabs.Contains(v.Id)))
+        {
+            suggestions.Add((scoreByVocabulary[v.Id], v.Id, new SrsSuggestedCardResponse
             {
                 SuggestedKey = $"vocabulary:{v.Id}",
                 CardType = "Vocabulary",
@@ -112,8 +133,52 @@ internal static class QuickCheckReviewSuggestions
                 AudioUrl = v.AudioUrl,
                 SourceLabel = lesson.Title,
                 AlreadyEnrolled = false,
-            })
+            }));
+        }
+
+        foreach (var k in kanjis.Where(k => scoreByKanji.ContainsKey(k.Id) && !existingKanjis.Contains(k.Id)))
+        {
+            var reading = string.Join(" / ", new[] { k.OnYomi, k.KunYomi }.Where(r => !string.IsNullOrWhiteSpace(r)));
+            suggestions.Add((scoreByKanji[k.Id], k.Id, new SrsSuggestedCardResponse
+            {
+                SuggestedKey = $"kanji:{k.Id}",
+                CardType = "Kanji",
+                SourceType = "Lesson",
+                SourceId = lesson.Id,
+                LessonId = lesson.Id,
+                KanjiId = k.Id,
+                JlptLevel = levelCode,
+                FrontText = k.Character,
+                BackText = k.Meaning,
+                Reading = reading,
+                Meaning = k.Meaning,
+                AudioUrl = k.AudioUrl,
+                SourceLabel = lesson.Title,
+                AlreadyEnrolled = false,
+            }));
+        }
+
+        return suggestions
+            .OrderByDescending(item => item.Score)
+            .ThenBy(item => item.SortId)
+            .Take(MaxSuggestions)
+            .Select(item => item.Card)
             .ToList();
+    }
+
+    private static bool MatchesKanji(Kanji kanji, string question, string correct)
+    {
+        var ch = Normalize(kanji.Character);
+        if (ch.Length == 0) return false;
+        if (question.Contains(ch, StringComparison.Ordinal) || correct.Contains(ch, StringComparison.Ordinal))
+            return true;
+        var meaning = Normalize(kanji.Meaning);
+        if (meaning.Length > 0 && correct == meaning)
+            return true;
+        var sino = Normalize(kanji.SinoVietnamese);
+        if (sino.Length > 0 && correct == sino)
+            return true;
+        return false;
     }
 
     /// <summary>

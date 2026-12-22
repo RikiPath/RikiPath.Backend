@@ -29,7 +29,8 @@ namespace RikiPath.Application.Services
         LearningPathGenerationTracker? generationTracker = null,
         ILearningPathCriteriaProvider? learningPathCriteriaProvider = null,
         AdaptiveSkillProfileService? adaptiveSkillProfileService = null,
-        Microsoft.Extensions.Options.IOptions<AiRuntimeSettings>? aiRuntimeOptions = null) : ILearningPathService
+        Microsoft.Extensions.Options.IOptions<AiRuntimeSettings>? aiRuntimeOptions = null,
+        IPlacementAssessmentConfigService? placementConfigService = null) : ILearningPathService
     {
         // ===== Constants =====
         private const int MaxPlanDays = 730;          // Giới hạn vận hành cho khoảng ôn trước ngày thi.
@@ -338,12 +339,26 @@ namespace RikiPath.Application.Services
             generationTracker?.ReportStage(userId, LearningPathGenerationStages.Analyzing);
             var targetRank = JlptCurriculum.Rank(target.Code);
             var planningPassThreshold = aiRuntimeOptions?.Value?.EvaluationGuardrails?.PlanningSkillPassThresholdPercent ?? 80d;
+            var assessmentConfig = placementConfigService is null
+                ? null
+                : await placementConfigService.ResolveEffectiveConfigAsync(target.Id, cancellationToken);
+            var minimumSamplesBySkill = assessmentConfig?.Skills
+                .Where(skill => skill.IncludeInAssessment && skill.MinimumQuestionsRequired > 0)
+                .GroupBy(skill => skill.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().MinimumQuestionsRequired, StringComparer.OrdinalIgnoreCase);
+            var minimumScorePercentBySkill = assessmentConfig?.Skills
+                .Where(skill => skill.IncludeInAssessment)
+                .GroupBy(skill => skill.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().MinimumScorePercent, StringComparer.OrdinalIgnoreCase);
             var sectionAssessments = JlptSkillAssessmentPolicy.Assess(
-                placementForPlan, target.Code, planningPassThresholdPercent: planningPassThreshold);
+                placementForPlan, target.Code,
+                minimumSamplesBySkill: minimumSamplesBySkill,
+                planningPassThresholdPercent: planningPassThreshold,
+                minimumScorePercentBySkill: minimumScorePercentBySkill);
             AdaptiveSkillProfileService.Result? adaptiveProfile = null;
             try
             {
-                adaptiveProfile = await (adaptiveSkillProfileService ?? new AdaptiveSkillProfileService(unitOfWork))
+                adaptiveProfile = await (adaptiveSkillProfileService ?? new AdaptiveSkillProfileService(unitOfWork, placementConfigService))
                     .BuildProfileAsync(userId, target.Id, target.Code, user.LastStudyDate, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -507,7 +522,12 @@ namespace RikiPath.Application.Services
                     "Kỹ năng yếu cần nhiều bài hơn kỹ năng đã đạt mục tiêu; kỹ năng thiếu bằng chứng cần được giữ phần luyện nền tảng, không coi thiếu dữ liệu là 0%. " +
                     "Số bài mỗi ngày của một kỹ năng không được vượt số Lesson duy nhất khả dụng của kỹ năng đó; có thể ôn lại bài ở các ngày khác.";
                 if (learningPathCriteria is not null)
-                    promptText += BuildAdminCriteriaPrompt(learningPathCriteria, placementForPlan.Sections);
+                {
+                    var passThreshold = Math.Clamp(
+                        (int)Math.Round(aiRuntimeOptions?.Value?.EvaluationGuardrails?.PlanningSkillPassThresholdPercent ?? 80d),
+                        40, 100);
+                    promptText += BuildAdminCriteriaPrompt(learningPathCriteria, placementForPlan.Sections, passThreshold);
+                }
                 promptText += $"\nNgày thi người học yêu cầu: {normalizedExamDate:dd/MM/yyyy}. Ngày thi dùng cho lịch này: {planningExamDate:dd/MM/yyyy}. " +
                     (isExamDateRealistic == false ? "Đây là lịch thay thế; cần nói rõ rủi ro của ngày thi gốc và khuyên bổ sung thời gian ôn." : "");
                 promptText += " Không thể cam kết chắc chắn đỗ hoặc trượt JLPT chỉ từ bài Placement.";
@@ -1476,7 +1496,8 @@ namespace RikiPath.Application.Services
 
         private static string BuildAdminCriteriaPrompt(
             LearningPathCriteriaSet criteria,
-            IReadOnlyList<SectionResultItem> placementSections)
+            IReadOnlyList<SectionResultItem> placementSections,
+            int skillPassThresholdPercent = 80)
         {
             var sb = new StringBuilder();
             sb.AppendLine("\n[TIÊU CHÍ ADMIN CHO CẶP CẤP ĐỘ VÀ MỤC TIÊU NÀY]");
@@ -1517,7 +1538,7 @@ namespace RikiPath.Application.Services
             }, StoredPathJsonOptions));
             if (string.Equals(criteria.StartingLevelCode, "PRE_N5", StringComparison.OrdinalIgnoreCase))
             {
-                sb.AppendLine("PRE_N5 là trạng thái học nền tảng nội bộ, không phải chứng chỉ hoặc cấp JLPT. Chỉ dùng trạng thái này khi người học có đủ mẫu câu Placement ở N5 nhưng dưới ngưỡng đạt 80%. Ưu tiên số bài cho kỹ năng nền tảng trước N5; backend sẽ chọn Lesson N5 cơ bản nhất trong danh mục. Không coi người học đã đạt N5.");
+                sb.AppendLine($"PRE_N5 là trạng thái học nền tảng nội bộ, không phải chứng chỉ hoặc cấp JLPT. Chỉ dùng trạng thái này khi người học có đủ mẫu câu Placement ở N5 nhưng dưới ngưỡng đạt {skillPassThresholdPercent}%. Ưu tiên số bài cho kỹ năng nền tảng trước N5; backend sẽ chọn Lesson N5 cơ bản nhất trong danh mục. Không coi người học đã đạt N5.");
             }
             sb.AppendLine("Chủ đề ưu tiên và hướng dẫn bổ sung là tiêu chí mềm. Nếu một kỹ năng không có bài khả dụng, phân bổ cho kỹ năng đó là 0; backend sẽ hiển thị cảnh báo thiếu bài. Không bỏ qua điểm yếu/thiếu bằng chứng và không ghi đè giới hạn số lượng đã nêu.");
             return sb.ToString();
