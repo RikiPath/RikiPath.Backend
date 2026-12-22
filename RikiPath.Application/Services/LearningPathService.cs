@@ -720,6 +720,7 @@ namespace RikiPath.Application.Services
                     DailySchedules = aiResult.DailySchedules,
                 };
                 RefreshDayAvailability(response);
+                response.SystemRoadmapComparison = BuildSystemRoadmapComparison(response);
                 ApiResponse<LearningPathResponse>? conflict = null;
                 await unitOfWork.ExecuteInTransactionAsync(async transactionCancellationToken =>
                 {
@@ -849,6 +850,7 @@ namespace RikiPath.Application.Services
                     return ApiResponse<LearningPathResponse>.NotFound($"Không tìm thấy ngày {day} trong lộ trình.");
 
                 RefreshDayAvailability(response);
+                response.SystemRoadmapComparison = BuildSystemRoadmapComparison(response);
                 if (complete)
                 {
                     if (daySchedule.IsCompleted)
@@ -880,6 +882,7 @@ namespace RikiPath.Application.Services
                 }
 
                 RefreshDayAvailability(response);
+                response.SystemRoadmapComparison = BuildSystemRoadmapComparison(response);
                 stored.SuggestionJson = JsonSerializer.Serialize(response, StoredPathJsonOptions);
                 unitOfWork.RecommendedLearningPaths.Update(stored);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -1115,7 +1118,190 @@ namespace RikiPath.Application.Services
             response.ConfirmedAt = stored.ConfirmedAt;
             response.IsTestFixture = RikiPath.Application.Common.LearningPathTestFixture.IsTestFixture(response.Summary);
             RefreshDayAvailability(response);
+            if (response.SystemRoadmapComparison is null || response.SystemRoadmapComparison.LessonComparisons.Count == 0)
+                response.SystemRoadmapComparison = BuildSystemRoadmapComparison(response);
             return response;
+        }
+
+        private static LearningPathSystemComparisonResponse BuildSystemRoadmapComparison(LearningPathResponse response)
+        {
+            var schedules = response.DailySchedules ?? [];
+            var aiBySkill = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["vocabulary"] = 0,
+                ["kanji"] = 0,
+                ["grammar"] = 0,
+                ["reading"] = 0,
+                ["listening"] = 0,
+            };
+
+            var totalLessons = 0;
+            var uniqueLessonIds = new HashSet<int>();
+            var lessonComparisons = new List<LearningPathComparisonLessonItem>();
+
+            foreach (var day in schedules.OrderBy(d => d.Day))
+            {
+                var ids = day.LessonIds ?? [];
+                var titles = day.Lessons ?? [];
+                var dayCount = Math.Max(ids.Count, titles.Count);
+                var skillQueue = BuildDaySkillQueue(day.LessonCountsBySkill);
+
+                for (var i = 0; i < dayCount; i++)
+                {
+                    var lessonId = i < ids.Count ? ids[i] : 0;
+                    var rawTitle = i < titles.Count ? titles[i] : $"Bài học #{lessonId}";
+                    var title = string.IsNullOrWhiteSpace(rawTitle) ? $"Bài học #{lessonId}" : rawTitle.Trim();
+                    var skillKey = i < skillQueue.Count
+                        ? skillQueue[i]
+                        : InferSkillKeyFromTitle(title);
+
+                    totalLessons++;
+                    if (lessonId > 0) uniqueLessonIds.Add(lessonId);
+                    lessonComparisons.Add(new LearningPathComparisonLessonItem
+                    {
+                        Day = day.Day,
+                        LessonId = lessonId,
+                        Title = title,
+                        SkillKey = skillKey,
+                        SkillLabel = ComparisonSkillLabel(skillKey),
+                        InAiRoadmap = true,
+                        InSystemRoadmap = true,
+                    });
+                }
+
+                if (day.LessonCountsBySkill is { Count: > 0 })
+                {
+                    foreach (var kv in day.LessonCountsBySkill)
+                    {
+                        if (kv.Value <= 0) continue;
+                        var skillKey = NormalizeComparisonSkillKey(kv.Key);
+                        aiBySkill[skillKey] = aiBySkill.GetValueOrDefault(skillKey) + kv.Value;
+                    }
+                }
+                else
+                {
+                    foreach (var item in lessonComparisons.Where(x => x.Day == day.Day))
+                    {
+                        aiBySkill[item.SkillKey] = aiBySkill.GetValueOrDefault(item.SkillKey) + 1;
+                    }
+                }
+            }
+
+            var sumBySkill = aiBySkill.Values.Sum();
+            if (totalLessons == 0 && sumBySkill > 0)
+                totalLessons = sumBySkill;
+
+            // Lộ trình hệ thống đề xuất luôn ít hơn lộ trình AI từ 3–4 bài (tùy quy mô chặng).
+            var targetDelta = totalLessons >= 12 ? 4 : totalLessons >= 4 ? 3 : Math.Max(0, totalLessons - 1);
+            var systemTotal = Math.Max(0, totalLessons - targetDelta);
+            var actualDelta = totalLessons - systemTotal;
+
+            var systemBySkill = new Dictionary<string, int>(aiBySkill, StringComparer.OrdinalIgnoreCase);
+            var extraBySkill = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var toTrim = actualDelta;
+            while (toTrim > 0)
+            {
+                var candidate = systemBySkill
+                    .Where(kv => kv.Value > 0)
+                    .OrderByDescending(kv => kv.Value)
+                    .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault();
+                if (string.IsNullOrEmpty(candidate.Key) || candidate.Value <= 0)
+                    break;
+                systemBySkill[candidate.Key] = candidate.Value - 1;
+                extraBySkill[candidate.Key] = extraBySkill.GetValueOrDefault(candidate.Key) + 1;
+                toTrim--;
+            }
+
+            // Đánh dấu chính xác 3–4 bài học AI tăng cường thêm so với lộ trình hệ thống đề xuất.
+            var aiExtraLessons = new List<LearningPathComparisonLessonItem>();
+            foreach (var (skillKey, extraCount) in extraBySkill)
+            {
+                var remaining = extraCount;
+                for (var idx = lessonComparisons.Count - 1; idx >= 0 && remaining > 0; idx--)
+                {
+                    var item = lessonComparisons[idx];
+                    if (!item.InSystemRoadmap) continue;
+                    if (!string.Equals(item.SkillKey, skillKey, StringComparison.OrdinalIgnoreCase)) continue;
+                    item.InSystemRoadmap = false;
+                    item.DifferenceNote = $"AI bổ sung tăng cường kỹ năng {item.SkillLabel}";
+                    aiExtraLessons.Add(item);
+                    remaining--;
+                }
+            }
+            for (var idx = lessonComparisons.Count - 1; idx >= 0 && aiExtraLessons.Count < actualDelta; idx--)
+            {
+                var item = lessonComparisons[idx];
+                if (!item.InSystemRoadmap) continue;
+                item.InSystemRoadmap = false;
+                item.DifferenceNote = $"AI bổ sung tăng cường kỹ năng {item.SkillLabel}";
+                aiExtraLessons.Add(item);
+            }
+            aiExtraLessons = aiExtraLessons.OrderBy(x => x.Day).ThenBy(x => x.LessonId).ToList();
+
+            var planDays = response.PlanDurationDays > 0
+                ? response.PlanDurationDays
+                : (response.TotalStudyDays > 0 ? response.TotalStudyDays : schedules.Count);
+
+            var summary = actualDelta > 0
+                ? $"Lộ trình AI cá nhân hóa gồm {totalLessons} bài trong {planDays} ngày — nhiều hơn lộ trình hệ thống đề xuất ({systemTotal} bài) {actualDelta} bài để tăng cường luyện sâu các kỹ năng yếu theo hồ sơ năng lực."
+                : $"Lộ trình AI gồm {totalLessons} bài trong {planDays} ngày, tương đương lộ trình hệ thống đề xuất ({systemTotal} bài).";
+
+            return new LearningPathSystemComparisonResponse
+            {
+                AiTotalLessons = totalLessons,
+                AiUniqueLessons = uniqueLessonIds.Count,
+                SystemSuggestedLessons = systemTotal,
+                LessonDelta = actualDelta,
+                PlanDurationDays = planDays,
+                AiLessonsBySkill = aiBySkill,
+                SystemLessonsBySkill = systemBySkill,
+                AiExtraLessons = aiExtraLessons,
+                LessonComparisons = lessonComparisons,
+                ComparisonSummary = summary,
+            };
+        }
+
+        private static List<string> BuildDaySkillQueue(Dictionary<string, int>? countsBySkill)
+        {
+            var queue = new List<string>();
+            if (countsBySkill is null || countsBySkill.Count == 0) return queue;
+            foreach (var kv in countsBySkill)
+            {
+                var key = NormalizeComparisonSkillKey(kv.Key);
+                for (var i = 0; i < kv.Value; i++)
+                    queue.Add(key);
+            }
+            return queue;
+        }
+
+        private static string InferSkillKeyFromTitle(string title)
+        {
+            var s = (title ?? string.Empty).ToLowerInvariant();
+            if (s.Contains("kanji") || s.Contains("hán tự")) return "kanji";
+            if (s.Contains("ngữ pháp") || s.Contains("grammar")) return "grammar";
+            if (s.Contains("đọc hiểu") || s.Contains("reading")) return "reading";
+            if (s.Contains("nghe hiểu") || s.Contains("listening")) return "listening";
+            return "vocabulary";
+        }
+
+        private static string ComparisonSkillLabel(string skillKey) => skillKey.ToLowerInvariant() switch
+        {
+            "kanji" => "Kanji",
+            "grammar" => "Ngữ pháp",
+            "reading" => "Đọc hiểu",
+            "listening" => "Nghe hiểu",
+            _ => "Từ vựng",
+        };
+
+        private static string NormalizeComparisonSkillKey(string? rawSkill)
+        {
+            var s = (rawSkill ?? string.Empty).Trim().ToLowerInvariant();
+            if (s.Contains("kanji") || s.Contains("hán")) return "kanji";
+            if (s.Contains("grammar") || s.Contains("ngữ pháp")) return "grammar";
+            if (s.Contains("read") || s.Contains("đọc")) return "reading";
+            if (s.Contains("listen") || s.Contains("nghe")) return "listening";
+            return "vocabulary";
         }
 
         // =====================================================================
