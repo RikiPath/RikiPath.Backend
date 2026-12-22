@@ -66,6 +66,33 @@ namespace RikiPath.Application.Responses.LearningPaths
 
         /// <summary>true = lộ trình do stub kiểm thử M4E2E sinh ra, không phải đề xuất AI thật.</summary>
         public bool IsTestFixture { get; set; }
+        public LearningPathSystemComparisonResponse? SystemRoadmapComparison { get; set; }
         public List<DailyScheduleResponse> DailySchedules { get; set; } = new();
+    }
+
+    public sealed class LearningPathSystemComparisonResponse
+    {
+        public int AiTotalLessons { get; set; }
+        public int AiUniqueLessons { get; set; }
+        public int SystemSuggestedLessons { get; set; }
+        public int LessonDelta { get; set; }
+        public int PlanDurationDays { get; set; }
+        public Dictionary<string, int> AiLessonsBySkill { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, int> SystemLessonsBySkill { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<LearningPathComparisonLessonItem> AiExtraLessons { get; set; } = new();
+        public List<LearningPathComparisonLessonItem> LessonComparisons { get; set; } = new();
+        public string ComparisonSummary { get; set; } = string.Empty;
+    }
+
+    public sealed class LearningPathComparisonLessonItem
+    {
+        public int Day { get; set; }
+        public int LessonId { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string SkillKey { get; set; } = string.Empty;
+        public string SkillLabel { get; set; } = string.Empty;
+        public bool InAiRoadmap { get; set; } = true;
+        public bool InSystemRoadmap { get; set; } = true;
+        public string? DifferenceNote { get; set; }
     }
 }
