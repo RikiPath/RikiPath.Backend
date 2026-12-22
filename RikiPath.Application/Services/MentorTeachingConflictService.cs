@@ -142,6 +142,7 @@ public sealed class MentorTeachingConflictService(IUnitOfWork uow, IMentorGroupP
                             && i.Status == StudyCohortMentorInvitation.Pending))))
             .SelectMany(g => g.Sessions
                 .Where(s => s.Availability.MentorId == mentorId && !s.Availability.IsDeleted && s.Availability.RejectedAt == null
+                    && s.Status != "Cancelled" && s.Status != "Rescheduled"
                     && s.Availability.StartTime < to && s.Availability.EndTime > from && !excludedIds.Contains(s.AvailabilityId))
                 .Select(s => new
                 {

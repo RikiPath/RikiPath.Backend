@@ -14,7 +14,16 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
     ICohortSessionLearningMaterialsService learningMaterials,
     ISidebarCounterNotifier? counters = null) : IClassSessionLifecycleService
 {
-    private sealed class LifecycleConflict(string message) : Exception(message);
+    private sealed class LifecycleConflict(
+        string message,
+        HttpStatusCode statusCode = HttpStatusCode.Conflict,
+        string? errorCode = null) : Exception(message)
+    {
+        public HttpStatusCode StatusCode { get; } = statusCode;
+        public string? ErrorCode { get; } = errorCode;
+    }
+
+    private const int MaxMissingRecordingReasonLength = 500;
     private static bool Paid(StudyCourse c) => c.PaymentStatus is "Paid" or "PartiallyRefunded"
         && c.Status is "Ready" or "Active" or "Completed";
 
@@ -43,11 +52,22 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
     public Task<ApiResponse<object>> StartFromMeetingAsync(int cohortId, int sessionId, int mentorUserId, CancellationToken ct)
         => TransitionAsync(cohortId, sessionId, start: true, actorId: mentorUserId, ct: ct);
 
-    public Task<ApiResponse<object>> EndAsync(int cohortId, int sessionId, CancellationToken ct)
+    public Task<ApiResponse<object>> EndAsync(
+        int cohortId, int sessionId, CancellationToken ct, string? missingRecordingReason = null)
     {
         var actor = claims.GetUserClaim();
         if (actor.Role != Role.Mentor) throw new UnauthorizedAccessException();
-        return TransitionAsync(cohortId, sessionId, start: false, actorId: actor.Id, ct: ct);
+        var normalizedReason = missingRecordingReason?.Trim();
+        if (string.IsNullOrWhiteSpace(normalizedReason)) normalizedReason = null;
+        if (missingRecordingReason?.Any(char.IsControl) == true
+            || normalizedReason is { Length: > MaxMissingRecordingReasonLength })
+            return Task.FromResult(ApiResponse<object>.Fail(
+                "Lý do chưa ghi hình phải tối đa 500 ký tự và không chứa ký tự điều khiển.",
+                HttpStatusCode.BadRequest,
+                "MISSING_RECORDING_REASON_INVALID"));
+
+        return TransitionAsync(cohortId, sessionId, start: false, actorId: actor.Id, ct: ct,
+            missingRecordingReason: normalizedReason);
     }
 
     // Kết quả đã ghi nhận (kể cả trạng thái cũ Vắng có phép / dữ liệu lịch sử "Completed") — không đánh đồng "Scheduled" với Vắng mặt.
@@ -176,7 +196,13 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
             cohort.Status == "Completed", required.Count(s => s.Status == "Completed"), required.Count, alreadyCompleted);
     }
 
-    private async Task<ApiResponse<object>> TransitionAsync(int cohortId, int sessionId, bool start, int actorId, CancellationToken ct)
+    private async Task<ApiResponse<object>> TransitionAsync(
+        int cohortId,
+        int sessionId,
+        bool start,
+        int actorId,
+        CancellationToken ct,
+        string? missingRecordingReason = null)
     {
         object? result = null;
         List<int> recipients = [];
@@ -244,6 +270,11 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                     }
                     if (session.Status != "InProgress")
                         throw new LifecycleConflict("Buổi học chưa được mở.");
+                    if (!session.HasRecording && missingRecordingReason is null)
+                        throw new LifecycleConflict(
+                            "Cần ghi rõ lý do kết thúc buổi học khi chưa có bản ghi.",
+                            HttpStatusCode.BadRequest,
+                            "MISSING_RECORDING_REASON_REQUIRED");
                     // Buổi cuối cùng sẽ khóa vĩnh viễn hồ sơ lớp (Completed) -> bắt buộc chốt đủ điểm danh
                     // toàn bộ các buổi hợp lệ trước khi kết thúc buổi cuối để không khóa điểm danh bổ sung & quyền xét ôn lại JLPT.
                     var required = ClassSessionOpening.RequiredInOrder(cohort);
@@ -272,6 +303,7 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
                     pendingAttendance = roster.Count(c =>
                         c.Sessions.Any(cs => cs.AvailabilityId == session.AvailabilityId)
                         && !HasMarkedResult(c, session.AvailabilityId));
+                    session.MissingRecordingReason = session.HasRecording ? null : missingRecordingReason;
                     session.Status = "Completed";
                     session.ActualEndedAtUtc = DateTime.UtcNow;
                     if (required.Count > 0 && required.All(s => s.Status == "Completed"))
@@ -340,6 +372,6 @@ public sealed class ClassSessionLifecycleService(IUnitOfWork uow, IClaimService 
             }
             return ApiResponse<object>.Success(result!);
         }
-        catch (LifecycleConflict ex) { return ApiResponse<object>.Fail(ex.Message, HttpStatusCode.Conflict); }
+        catch (LifecycleConflict ex) { return ApiResponse<object>.Fail(ex.Message, ex.StatusCode, ex.ErrorCode); }
     }
 }

@@ -286,6 +286,22 @@ public sealed class MentorMeetingHub(
         await Clients.OthersInGroup(Group(roomId)).SendAsync("ReceiveMediaState", Context.ConnectionId, state);
     }
 
+    public async Task SetRecordingState(Guid roomId, bool isRecording)
+    {
+        var me = GetJoined(roomId);
+        if (!me.IsMentor)
+            throw new HubException("Chỉ Mentor phụ trách buổi học mới được thay đổi trạng thái ghi hình.");
+
+        var meeting = await meetingAccessService.GetMeetingAsync(roomId, Context.ConnectionAborted);
+        if (meeting is null || meeting.Mentor.UserId != me.UserId || meeting.SessionId is not int sessionId)
+            throw new HubException("Bạn không được phân công phụ trách buổi học này.");
+
+        await Clients.Group(Group(roomId)).SendAsync(
+            "RecordingStateChanged",
+            new { sessionId, isRecording },
+            Context.ConnectionAborted);
+    }
+
     // ===================== CHIA SẺ MÀN HÌNH =====================
 
     public async Task StartPresenting(Guid roomId)

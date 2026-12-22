@@ -61,6 +61,7 @@ namespace RikiPath.Application.Responses.AdminConfig
         public int? QuestionsPerPassage { get; set; }
         public bool IsOptional { get; set; }
         public int MinimumQuestionsRequired { get; set; }
+        public double MinimumScorePercent { get; set; }
         public int AssessmentOrder { get; set; }
         public bool ShowOnResultChart { get; set; }
         public bool ShowAsZeroWhenMissing { get; set; }

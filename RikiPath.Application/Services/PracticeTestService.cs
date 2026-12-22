@@ -1004,6 +1004,19 @@ namespace RikiPath.Application.Services
                 SchemaVersion = 2,
                 AppliedConfigId = effectiveAssessmentConfig.ConfigId,
                 ChartConfig = chartConfigSnapshot,
+                SkillThresholds = selectedQuestions
+                    .Select(question => question.LevelId)
+                    .Distinct()
+                    .SelectMany(levelId => includedSkillRules.Select(rule => new PlacementSkillThresholdSnapshot
+                    {
+                        JlptLevelId = levelId,
+                        SkillCode = rule.NormalizedSkillCode,
+                        SkillName = rule.LanguageSkillName,
+                        MinimumScorePercent = rule.MinimumScorePercent,
+                        MinimumQuestionsRequired = rule.MinimumQuestionsRequired,
+                        IsOptional = rule.IsOptional,
+                    }))
+                    .ToList(),
                 AssessmentTargetLevelId = scopeLevelId,
                 IsComprehensiveAssessment = isComprehensive || !scopeLevelId.HasValue,
                 IsShortenedAssessment = false,
@@ -1011,7 +1024,6 @@ namespace RikiPath.Application.Services
                 StartedAt = startedAt,
                 ExpiresAt = expiresAt,
                 CatalogLevels = supportedCatalogLevels.Values
-                    .Where(level => !scopeLevelId.HasValue || selectedQuestions.Any(question => question.LevelId == level.LevelId))
                     .OrderBy(l => l.Rank)
                     .Select(l => new PlacementSnapshotLevelCatalogItem
                     {
@@ -1384,7 +1396,7 @@ namespace RikiPath.Application.Services
             var evaluation = EvaluateLevelsFromSnapshot(
                 snapshotDoc.Questions,
                 snapshotDoc.CatalogLevels,
-                sectionResults.OverallScore);
+                snapshotDoc.SkillThresholds);
 
             var isTargetAssessment = snapshotDoc.AssessmentTargetLevelId.HasValue &&
                 !snapshotDoc.ParentAssessmentAttemptId.HasValue && !snapshotDoc.IsComprehensiveAssessment;
@@ -2068,7 +2080,7 @@ namespace RikiPath.Application.Services
             List<PlacementLevelBreakdownItem> LevelBreakdowns) EvaluateLevelsFromSnapshot(
             List<PlacementSnapshotQuestionItem> questions,
             List<PlacementSnapshotLevelCatalogItem> catalogLevels,
-            double overallScore)
+            IReadOnlyList<PlacementSkillThresholdSnapshot>? skillThresholds = null)
         {
             var breakdowns = questions
                 .Where(q => IsSupportedLevel(q.JlptLevelName))
@@ -2080,9 +2092,13 @@ namespace RikiPath.Application.Services
                 .ThenBy(group => group.Key.LevelId)
                 .Select(group =>
                 {
-                    var total = group.Count();
-                    var correct = group.Count(q => q.IsCorrect);
+                    var levelQuestions = group.ToList();
+                    var total = levelQuestions.Count;
+                    var correct = levelQuestions.Count(q => q.IsCorrect);
                     var score = total == 0 ? 0d : Math.Round(correct * 100d / total, 2);
+                    var levelThresholds = (skillThresholds ?? [])
+                        .Where(rule => rule.JlptLevelId == group.Key.LevelId)
+                        .ToList();
                     return new PlacementLevelBreakdownItem
                     {
                         JlptLevelId = group.Key.LevelId,
@@ -2090,11 +2106,97 @@ namespace RikiPath.Application.Services
                         CorrectCount = correct,
                         TotalCount = total,
                         ScorePercent = score,
+                        MeetsMinimumSkillThresholds = MeetsMinimumSkillThresholds(levelQuestions, levelThresholds),
                     };
                 })
                 .ToList();
 
-            return EvaluateLevelOutcomeFromBreakdowns(breakdowns, catalogLevels, overallScore);
+            return EvaluateLevelOutcomeFromBreakdowns(breakdowns, catalogLevels);
+        }
+
+        private static bool? MeetsMinimumSkillThresholds(
+            IReadOnlyList<PlacementSnapshotQuestionItem> questions,
+            IReadOnlyList<PlacementSkillThresholdSnapshot> thresholds)
+        {
+            var scoresBySkill = questions
+                .GroupBy(question => NormalizePlacementSkillCode(question.LanguageSkillCode, question.LanguageSkillName), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => (Correct: group.Count(question => question.IsCorrect), Total: group.Count()),
+                    StringComparer.OrdinalIgnoreCase);
+            return MeetsMinimumSkillThresholds(scoresBySkill, thresholds);
+        }
+
+        private static bool? MeetsMinimumSkillThresholds(
+            IReadOnlyDictionary<string, (int Correct, int Total)> scoresBySkill,
+            IReadOnlyList<PlacementSkillThresholdSnapshot> thresholds)
+        {
+            if (thresholds.Count == 0) return null;
+            var rulesToCheck = thresholds
+                .Where(rule => !rule.IsOptional || scoresBySkill.ContainsKey(rule.SkillCode))
+                .ToList();
+            if (rulesToCheck.Count == 0) return null;
+
+            return rulesToCheck.All(rule =>
+            {
+                if (!scoresBySkill.TryGetValue(rule.SkillCode, out var score) ||
+                    score.Total < Math.Max(1, rule.MinimumQuestionsRequired))
+                {
+                    return false;
+                }
+
+                return score.Correct * 100d / score.Total >= rule.MinimumScorePercent;
+            });
+        }
+
+        private static void ApplyMinimumSkillThresholdsFromSections(
+            List<PlacementLevelBreakdownItem> breakdowns,
+            IReadOnlyList<SectionResultItem> sections,
+            IReadOnlyList<PlacementSkillThresholdSnapshot> thresholds)
+        {
+            foreach (var breakdown in breakdowns)
+            {
+                var scoresBySkill = sections
+                    .Where(section => section.JlptLevelId == breakdown.JlptLevelId)
+                    .GroupBy(section => NormalizePlacementSkillCode(section.LanguageSkillCode, section.LanguageSkillName), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(
+                        group => group.Key,
+                        group => (Correct: group.Sum(section => section.CorrectCount), Total: group.Sum(section => section.TotalCount)),
+                        StringComparer.OrdinalIgnoreCase);
+                var levelThresholds = thresholds.Where(rule => rule.JlptLevelId == breakdown.JlptLevelId).ToList();
+                breakdown.MeetsMinimumSkillThresholds = MeetsMinimumSkillThresholds(scoresBySkill, levelThresholds);
+            }
+        }
+
+        private async Task<List<PlacementSkillThresholdSnapshot>> ResolveSkillThresholdsAsync(
+            IEnumerable<int> levelIds,
+            CancellationToken cancellationToken)
+        {
+            var thresholds = new List<PlacementSkillThresholdSnapshot>();
+            foreach (var levelId in levelIds.Where(id => id > 0).Distinct())
+            {
+                var config = await ResolvePlacementConfigAsync(levelId, cancellationToken);
+                thresholds.AddRange(config.Skills
+                    .Where(skill => skill.IncludeInAssessment)
+                    .Select(skill => new PlacementSkillThresholdSnapshot
+                    {
+                        JlptLevelId = levelId,
+                        SkillCode = skill.NormalizedSkillCode,
+                        SkillName = skill.LanguageSkillName,
+                        MinimumScorePercent = skill.MinimumScorePercent,
+                        MinimumQuestionsRequired = skill.MinimumQuestionsRequired,
+                        IsOptional = skill.IsOptional,
+                    }));
+            }
+
+            return thresholds;
+        }
+
+        private static string NormalizePlacementSkillCode(string? code, string? name)
+        {
+            var classified = JlptSkillAssessmentPolicy.Classify(name, code);
+            return classified?.ToString().ToLowerInvariant()
+                ?? (!string.IsNullOrWhiteSpace(code) ? code.Trim().ToLowerInvariant() : (name ?? string.Empty).Trim().ToLowerInvariant());
         }
 
         private static (
@@ -2104,8 +2206,7 @@ namespace RikiPath.Application.Services
             string RecommendedTargetLevelName,
             List<PlacementLevelBreakdownItem> LevelBreakdowns) EvaluateLevelOutcomeFromBreakdowns(
             List<PlacementLevelBreakdownItem> breakdowns,
-            List<PlacementSnapshotLevelCatalogItem>? catalogLevels,
-            double overallScore)
+            List<PlacementSnapshotLevelCatalogItem>? catalogLevels)
         {
             var knownLevels = (catalogLevels ?? [])
                 .Select(l => (LevelId: l.JlptLevelId, LevelCode: NormalizeLevelCode(l.JlptLevelName), Rank: GetLevelRank(l.JlptLevelName)))
@@ -2122,10 +2223,11 @@ namespace RikiPath.Application.Services
             }
 
             (int LevelId, string LevelCode, int Rank) assessed;
-            if (breakdowns.Count > 1)
+            var hasSkillThresholds = breakdowns.Any(b => b.MeetsMinimumSkillThresholds.HasValue);
+            if (hasSkillThresholds)
             {
                 var passedLevels = breakdowns
-                    .Where(b => b.ScorePercent >= 60.0)
+                    .Where(b => b.MeetsMinimumSkillThresholds == true)
                     .OrderBy(b => GetLevelRank(b.JlptLevelName))
                     .ToList();
                 if (passedLevels.Count > 0)
@@ -2136,45 +2238,40 @@ namespace RikiPath.Application.Services
                         highestPassed.JlptLevelName,
                         GetLevelRank(highestPassed.JlptLevelName));
                 }
+                else if (breakdowns.Count == 1)
+                {
+                    var tested = breakdowns[0];
+                    var lowerLevel = knownLevels
+                        .Where(level => level.Rank < GetLevelRank(tested.JlptLevelName))
+                        .OrderBy(level => level.Rank)
+                        .LastOrDefault();
+                    assessed = lowerLevel.LevelCode is not null
+                        ? lowerLevel
+                        : (tested.JlptLevelId, tested.JlptLevelName, GetLevelRank(tested.JlptLevelName));
+                }
                 else
                 {
-                    var lowest = breakdowns[0];
+                    var lowest = breakdowns.OrderBy(b => GetLevelRank(b.JlptLevelName)).First();
                     assessed = (
                         lowest.JlptLevelId,
                         lowest.JlptLevelName,
                         GetLevelRank(lowest.JlptLevelName));
                 }
             }
+            else if (breakdowns.Count > 0)
+            {
+                var lowest = breakdowns.OrderBy(b => GetLevelRank(b.JlptLevelName)).First();
+                assessed = (lowest.JlptLevelId, lowest.JlptLevelName, GetLevelRank(lowest.JlptLevelName));
+            }
             else
             {
-                var targetCode = overallScore >= 80.0
-                    ? "N3"
-                    : overallScore >= 50.0
-                        ? "N4"
-                        : "N5";
-                var matched = knownLevels.FirstOrDefault(l => l.LevelCode == targetCode);
-                if (matched.LevelCode is not null)
-                {
-                    assessed = matched;
-                }
-                else if (breakdowns.Count == 1)
-                {
-                    assessed = (
-                        breakdowns[0].JlptLevelId,
-                        breakdowns[0].JlptLevelName,
-                        GetLevelRank(breakdowns[0].JlptLevelName));
-                }
-                else
-                {
-                    assessed = knownLevels[0];
-                }
+                assessed = knownLevels[0];
             }
 
             var assessedBreakdown = breakdowns.FirstOrDefault(b => b.JlptLevelName == assessed.LevelCode);
-            var assessedScore = assessedBreakdown?.ScorePercent ?? overallScore;
 
             (int LevelId, string LevelCode, int Rank) recommended = assessed;
-            if (assessedScore >= 75.0)
+            if (assessedBreakdown?.MeetsMinimumSkillThresholds == true)
             {
                 var nextLevel = knownLevels
                     .Where(l => l.Rank > assessed.Rank && l.Rank <= 4)
@@ -2233,10 +2330,17 @@ namespace RikiPath.Application.Services
 
                 var sectionResults = BuildSectionResultsFromSnapshot(attempt.Id, snapshotDoc.Questions);
                 var effectiveScore = attempt.TotalScore ?? sectionResults.OverallScore;
+                if (snapshotDoc.SkillThresholds is null || snapshotDoc.SkillThresholds.Count == 0)
+                {
+                    snapshotDoc.SkillThresholds = await ResolveSkillThresholdsAsync(
+                        snapshotDoc.Questions.Select(question => question.JlptLevelId),
+                        cancellationToken);
+                }
+
                 var evaluation = EvaluateLevelsFromSnapshot(
                     snapshotDoc.Questions,
                     snapshotDoc.CatalogLevels,
-                    effectiveScore);
+                    snapshotDoc.SkillThresholds);
                 var targetBreakdown = evaluation.LevelBreakdowns
                     .FirstOrDefault(level => level.JlptLevelId == snapshotDoc.AssessmentTargetLevelId);
 
@@ -2403,7 +2507,11 @@ namespace RikiPath.Application.Services
             var computedScore = totalQuestions > 0 ? Math.Round(correctCount * 100d / totalQuestions, 2) : 0d;
             var overallScore = attempt.TotalScore ?? computedScore;
 
-            var outcome = EvaluateLevelOutcomeFromBreakdowns(breakdowns, catalogLevels, overallScore);
+            var skillThresholds = await ResolveSkillThresholdsAsync(
+                breakdowns.Select(breakdown => breakdown.JlptLevelId), cancellationToken);
+            ApplyMinimumSkillThresholdsFromSections(breakdowns, sections, skillThresholds);
+
+            var outcome = EvaluateLevelOutcomeFromBreakdowns(breakdowns, catalogLevels);
             var singleLevelTargetId = breakdowns.Count == 1 && breakdowns[0].JlptLevelId > 0
                 ? breakdowns[0].JlptLevelId
                 : (int?)null;
@@ -2695,6 +2803,10 @@ namespace RikiPath.Application.Services
                 .Where(s => s.IncludeInAssessment && s.MinimumQuestionsRequired > 0)
                 .GroupBy(s => s.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().MinimumQuestionsRequired, StringComparer.OrdinalIgnoreCase);
+            var minimumScorePercentBySkill = effectiveConfig.Skills
+                .Where(s => s.IncludeInAssessment)
+                .GroupBy(s => s.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().MinimumScorePercent, StringComparer.OrdinalIgnoreCase);
 
             var assessmentReferenceCode = NormalizeLevelCode(resultTargetCode ?? targetCode ?? result.AssessedJlptLevelName);
             if (!string.IsNullOrWhiteSpace(assessmentReferenceCode))
@@ -2703,7 +2815,8 @@ namespace RikiPath.Application.Services
                     assessmentReferenceCode,
                     TryGetSkillEvidenceFromSnapshot(snapshotJson)
                         ?? (result.Sections is { Count: > 0 } ? result.Sections : null),
-                    minSamplesBySkill);
+                    minSamplesBySkill,
+                    minimumScorePercentBySkill: minimumScorePercentBySkill);
             }
 
             if (result.IsMiniAssessment)
@@ -3194,6 +3307,7 @@ namespace RikiPath.Application.Services
             public int SchemaVersion { get; set; } = 2;
             public int? AppliedConfigId { get; set; }
             public PlacementResultChartConfigResponse? ChartConfig { get; set; }
+            public List<PlacementSkillThresholdSnapshot> SkillThresholds { get; set; } = [];
             public bool IsComprehensiveAssessment { get; set; }
             public bool IsShortenedAssessment { get; set; }
             public int? AssessmentTargetLevelId { get; set; }
@@ -3222,6 +3336,16 @@ namespace RikiPath.Application.Services
             public int JlptLevelId { get; set; }
             public string JlptLevelName { get; set; } = string.Empty;
             public int Rank { get; set; }
+        }
+
+        internal sealed class PlacementSkillThresholdSnapshot
+        {
+            public int JlptLevelId { get; set; }
+            public string SkillCode { get; set; } = string.Empty;
+            public string SkillName { get; set; } = string.Empty;
+            public double MinimumScorePercent { get; set; }
+            public int MinimumQuestionsRequired { get; set; }
+            public bool IsOptional { get; set; }
         }
 
         internal sealed class PlacementSnapshotQuestionItem

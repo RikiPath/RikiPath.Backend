@@ -12,6 +12,7 @@ namespace RikiPath.Infrastructure.Configuration
             {
                 t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_QuestionCount", "\"QuestionCount\" >= 0");
                 t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_MinimumQuestionsRequired", "\"MinimumQuestionsRequired\" >= 0");
+                t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_MinimumScorePercent", "\"MinimumScorePercent\" >= 0 AND \"MinimumScorePercent\" <= 100");
                 t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_PassageCount", "\"PassageCount\" IS NULL OR \"PassageCount\" >= 1");
                 t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_QuestionsPerPassage", "\"QuestionsPerPassage\" IS NULL OR \"QuestionsPerPassage\" >= 1");
                 t.HasCheckConstraint("CK_PlacementAssessmentSkillConfigs_AssessmentOrder", "\"AssessmentOrder\" >= 1");
@@ -21,6 +22,7 @@ namespace RikiPath.Infrastructure.Configuration
             builder.HasKey(x => x.Id);
             builder.Property(x => x.IncludeInAssessment).HasDefaultValue(true);
             builder.Property(x => x.MinimumQuestionsRequired).HasDefaultValue(3);
+            builder.Property(x => x.MinimumScorePercent).HasDefaultValue(60d);
             builder.Property(x => x.AssessmentOrder).HasDefaultValue(1);
             builder.Property(x => x.ShowOnResultChart).HasDefaultValue(true);
             builder.Property(x => x.ChartDisplayOrder).HasDefaultValue(1);
@@ -53,6 +55,7 @@ namespace RikiPath.Infrastructure.Configuration
                     QuestionsPerPassage = null,
                     IsOptional = false,
                     MinimumQuestionsRequired = 3,
+                    MinimumScorePercent = 60d,
                     AssessmentOrder = 1,
                     ShowOnResultChart = true,
                     ShowAsZeroWhenMissing = false,
@@ -71,6 +74,7 @@ namespace RikiPath.Infrastructure.Configuration
                     QuestionsPerPassage = null,
                     IsOptional = true,
                     MinimumQuestionsRequired = 3,
+                    MinimumScorePercent = 60d,
                     AssessmentOrder = 2,
                     ShowOnResultChart = true,
                     ShowAsZeroWhenMissing = true,
@@ -89,6 +93,7 @@ namespace RikiPath.Infrastructure.Configuration
                     QuestionsPerPassage = null,
                     IsOptional = false,
                     MinimumQuestionsRequired = 3,
+                    MinimumScorePercent = 60d,
                     AssessmentOrder = 3,
                     ShowOnResultChart = true,
                     ShowAsZeroWhenMissing = false,
@@ -107,6 +112,7 @@ namespace RikiPath.Infrastructure.Configuration
                     QuestionsPerPassage = 3,
                     IsOptional = false,
                     MinimumQuestionsRequired = 3,
+                    MinimumScorePercent = 60d,
                     AssessmentOrder = 4,
                     ShowOnResultChart = true,
                     ShowAsZeroWhenMissing = false,
@@ -125,6 +131,7 @@ namespace RikiPath.Infrastructure.Configuration
                     QuestionsPerPassage = null,
                     IsOptional = false,
                     MinimumQuestionsRequired = 3,
+                    MinimumScorePercent = 60d,
                     AssessmentOrder = 5,
                     ShowOnResultChart = true,
                     ShowAsZeroWhenMissing = false,

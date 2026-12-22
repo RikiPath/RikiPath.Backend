@@ -188,10 +188,18 @@ public sealed class StudyCohortSessionConfig : IEntityTypeConfiguration<StudyCoh
 {
     public void Configure(EntityTypeBuilder<StudyCohortSession> b)
     {
-        b.ToTable("StudyCohortSessions"); b.HasKey(x => x.Id);
+        b.ToTable("StudyCohortSessions", t => t.HasCheckConstraint(
+            "CK_StudyCohortSession_RecordingMetadata",
+            "(\"RecordingKey\" IS NULL AND \"RecordingDurationSeconds\" IS NULL AND \"RecordedAtUtc\" IS NULL AND \"HasRecording\" = FALSE) OR " +
+            "(\"RecordingKey\" IS NOT NULL AND \"RecordingDurationSeconds\" > 0 AND \"RecordedAtUtc\" IS NOT NULL AND \"HasRecording\" = TRUE)"));
+        b.HasKey(x => x.Id);
         b.Property(x => x.Status).HasMaxLength(20).IsConcurrencyToken();
         b.Property(x => x.ActualStartedAtUtc).HasColumnType("timestamp with time zone");
         b.Property(x => x.ActualEndedAtUtc).HasColumnType("timestamp with time zone");
+        b.Property(x => x.RecordingKey).HasMaxLength(512).IsConcurrencyToken();
+        b.Property(x => x.RecordedAtUtc).HasColumnType("timestamp with time zone");
+        b.Property(x => x.HasRecording).HasDefaultValue(false);
+        b.Property(x => x.MissingRecordingReason).HasMaxLength(500);
         b.HasIndex(x => x.AvailabilityId).IsUnique();
         b.HasIndex(x => new { x.CohortId, x.Number }).IsUnique();
         b.HasOne(x => x.Availability).WithMany().HasForeignKey(x => x.AvailabilityId).OnDelete(DeleteBehavior.Restrict);

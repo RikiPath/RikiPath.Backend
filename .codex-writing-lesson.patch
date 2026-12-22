@@ -1,0 +1,599 @@
+diff --git a/src/features/writing/utils/lessonWritingState.js b/src/features/writing/utils/lessonWritingState.js
+new file mode 100644
+index 0000000..197d1ba
+--- /dev/null
++++ b/src/features/writing/utils/lessonWritingState.js
+@@ -0,0 +1,53 @@
++const EMPTY_STATE = Object.freeze({
++  status: 'not_started',
++  draftText: '',
++  submittedText: '',
++  checklist: [],
++  updatedAt: null,
++});
++
++export function createLessonWritingStorageKey(userId, lessonId) {
++  const safeLessonId = Number(lessonId);
++  if (userId == null || !Number.isInteger(safeLessonId) || safeLessonId <= 0) return null;
++  return 'rikipath:lesson-writing:' + encodeURIComponent(String(userId)) + ':' + safeLessonId;
++}
++
++export function readLessonWritingState(storageKey) {
++  if (!storageKey || typeof window === 'undefined') return { ...EMPTY_STATE };
++  try {
++    const parsed = JSON.parse(window.localStorage.getItem(storageKey) || 'null');
++    if (!parsed || typeof parsed !== 'object') return { ...EMPTY_STATE };
++    const submittedText = typeof parsed.submittedText === 'string' ? parsed.submittedText : '';
++    const draftText = typeof parsed.draftText === 'string' ? parsed.draftText : submittedText;
++    const status = ['not_started', 'draft', 'submitted'].includes(parsed.status)
++      ? parsed.status
++      : (draftText.trim() ? 'draft' : 'not_started');
++    return {
++      status,
++      draftText,
++      submittedText,
++      checklist: Array.isArray(parsed.checklist) ? parsed.checklist.map(Boolean) : [],
++      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null,
++    };
++  } catch {
++    return { ...EMPTY_STATE };
++  }
++}
++
++export function writeLessonWritingState(storageKey, patch = {}) {
++  if (!storageKey || typeof window === 'undefined') return null;
++  const current = readLessonWritingState(storageKey);
++  const next = {
++    ...current,
++    ...patch,
++    checklist: Array.isArray(patch.checklist) ? patch.checklist.map(Boolean) : current.checklist,
++    updatedAt: new Date().toISOString(),
++  };
++  try {
++    window.localStorage.setItem(storageKey, JSON.stringify(next));
++    return next;
++  } catch {
++    return null;
++  }
++}
++
+diff --git a/src/features/writing/components/WritingSituationPrompt.jsx b/src/features/writing/components/WritingSituationPrompt.jsx
+index 1f40d65..a8f1e32 100644
+--- a/src/features/writing/components/WritingSituationPrompt.jsx
++++ b/src/features/writing/components/WritingSituationPrompt.jsx
+@@ -1,4 +1,5 @@
+ import { useId, useState } from 'react';
+ import { Check, ChevronDown, Circle, Lightbulb, ListOrdered, Sparkles } from 'lucide-react';
+ import { Badge, Button, Card, Checkbox, Collapsible, cx } from '@/components/ui';
++import { readLessonWritingState, writeLessonWritingState } from '@/features/writing/utils/lessonWritingState.js';
+ import { useLocale } from '@/locales/locale.js';
+@@ -13,9 +14,15 @@ export default function WritingSituationPrompt({
+   footer = null,
+   className,
+   density = 'default',
++  checklistStorageKey = null,
++  draftText = '',
++  sampleMinChars = 0,
+ }) {
+   const { tr, trf } = useLocale();
+   const [sampleOpen, setSampleOpen] = useState(false);
+-  const [checked, setChecked] = useState(() => (topicPractice?.checklist || []).map(() => false));
++  const [checked, setChecked] = useState(() => {
++    const savedChecks = readLessonWritingState(checklistStorageKey).checklist;
++    return (topicPractice?.checklist || []).map((_, index) => Boolean(savedChecks[index]));
++  });
+   const samplePanelId = useId();
+   const panel = density === 'panel';
+@@ -42,7 +49,12 @@ export default function WritingSituationPrompt({
+   } = topicPractice;
+ 
+   const toggleCheck = (index) => {
+-    setChecked((prev) => prev.map((value, i) => (i === index ? !value : value)));
++    const next = checked.map((value, i) => (i === index ? !value : value));
++    setChecked(next);
++    if (checklistStorageKey) writeLessonWritingState(checklistStorageKey, { checklist: next });
+   };
++  const minimumSampleChars = Math.max(0, Math.trunc(Number(sampleMinChars) || 0));
++  const draftCharCount = Array.from(String(draftText || '').replace(/\s/gu, '')).length;
++  const sampleUnlocked = minimumSampleChars === 0 || draftCharCount >= minimumSampleChars;
+ 
+   return (
+@@ -103,5 +115,8 @@ export default function WritingSituationPrompt({
+               </li>
+             ))}
+           </ul>
++          <p className="mt-2 text-xs text-rp-text-muted">
++            {tr('Checklist chỉ để tự rà soát; bạn vẫn có thể nộp bài khi chưa tích đủ.')}
++          </p>
+         </section>
+       )}
+@@ -115,5 +130,5 @@ export default function WritingSituationPrompt({
+         <section aria-label={tr('Gợi ý từ vựng')} className="space-y-2">
+           <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rp-text-muted">
+             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+-            {tr('Gợi ý từ vựng — chạm để chèn')}
++            {onInsertText ? tr('Gợi ý từ vựng — chạm để chèn') : tr('Gợi ý từ vựng tham khảo')}
+           </div>
+@@ -188,6 +203,10 @@ export default function WritingSituationPrompt({
+           <button
+             type="button"
+-            className="rp-focus flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
++            className={cx(
++              'rp-focus flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60',
++              !sampleUnlocked && 'cursor-not-allowed',
++            )}
+             aria-expanded={sampleOpen}
+             aria-controls={samplePanelId}
++            disabled={!sampleUnlocked}
+             onClick={() => setSampleOpen((open) => !open)}
+@@ -219,5 +238,10 @@ export default function WritingSituationPrompt({
+               {tr('Chỉ dùng để tham khảo cấu trúc — hãy tự viết bằng lời của bạn.')}
+             </p>
+           </Collapsible>
++          {!sampleUnlocked && (
++            <p className="px-3.5 pb-3 text-xs text-rp-text-muted">
++              {trf('Hãy viết ít nhất {0} ký tự trước khi xem bài mẫu. Hiện có {1}/{0}.', { 0: minimumSampleChars, 1: draftCharCount })}
++            </p>
++          )}
+         </div>
+       )}
+diff --git a/src/features/learning-journey/components/WritingPracticeLaunchStep.jsx b/src/features/learning-journey/components/WritingPracticeLaunchStep.jsx
+index 71c3f4c..0903a51 100644
+--- a/src/features/learning-journey/components/WritingPracticeLaunchStep.jsx
++++ b/src/features/learning-journey/components/WritingPracticeLaunchStep.jsx
+@@ -1,6 +1,7 @@
+ import { useId, useState } from 'react';
+ import { Link } from 'react-router-dom';
+-import { BookOpenText, ChevronDown, ListChecks, PenLine } from 'lucide-react';
++import { ArrowLeft, ArrowRight, BookOpenText, ChevronDown, ListChecks, PenLine } from 'lucide-react';
+ import { Badge, Button, Card, Collapsible, cx } from '@/components/ui';
++import { createLessonWritingStorageKey, readLessonWritingState } from '@/features/writing/utils/lessonWritingState.js';
+ import { useLocale } from '@/locales/locale.js';
+ import LessonStudyMaterial from '@/features/practice/components/LessonStudyMaterial.jsx';
+@@ -14,9 +15,17 @@ export default function WritingPracticeLaunchStep({
+   hasQuiz = false,
+   quizLoading = false,
+   onStartQuickCheck,
++  userId,
++  previousLessonHref = null,
++  nextLessonHref = null,
++  nextLessonLocked = false,
++  positionText = null,
+ }) {
+   const { tr } = useLocale();
+   const [theoryOpen, setTheoryOpen] = useState(false);
+   const theoryPanelId = useId();
+-  const topicPractice = buildWritingTopicPractice(detail);
++  const baseTopicPractice = buildWritingTopicPractice(detail);
++  const topicPractice = baseTopicPractice ? { ...baseTopicPractice, practiceFirst: true } : null;
++  const storageKey = createLessonWritingStorageKey(userId, topicPractice?.lessonId ?? detail?.lessonId);
++  const writingState = readLessonWritingState(storageKey);
+   const showTheory = hasWritingStudyAids(detail);
+@@ -40,36 +49,71 @@ export default function WritingPracticeLaunchStep({
+         </div>
+       </div>
+ 
++      {positionText && (previousLessonHref || nextLessonHref) && (
++        <div className="flex flex-wrap items-center justify-between gap-2">
++          <span className="text-xs font-semibold tabular-nums text-rp-text-muted">{positionText}</span>
++          <div role="group" aria-label={tr('Điều hướng bài học')} className="flex flex-wrap items-center gap-2">
++            {previousLessonHref && (
++              <Button as={Link} to={previousLessonHref} variant="secondary" size="xs" icon={ArrowLeft}>
++                {tr('Bài trước')}
++              </Button>
++            )}
++            {nextLessonHref && !nextLessonLocked && (
++              <Button as={Link} to={nextLessonHref} variant="secondary" size="xs" iconRight={ArrowRight}>
++                {tr('Bài sau')}
++              </Button>
++            )}
++            {nextLessonHref && nextLessonLocked && (
++              <Button type="button" variant="secondary" size="xs" iconRight={ArrowRight} disabled>
++                {tr('Bài sau')}
++              </Button>
++            )}
++          </div>
++        </div>
++      )}
++
+       <WritingSituationPrompt
+         topicPractice={topicPractice}
++        checklistStorageKey={storageKey}
++        draftText={writingState.draftText}
++        sampleMinChars={40}
+         footer={(
+-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+-            <Button
+-              as={Link}
+-              to="/riki/essay/"
+-              state={{ topicPractice }}
+-              variant="primary"
+-              size="md"
+-              icon={PenLine}
+-              className="w-full sm:w-auto"
+-            >
+-              {tr('Viết bài theo đề')}
+-            </Button>
+-
+-            {hasQuiz && (
+-              <Button
+-                type="button"
+-                variant="secondary"
+-                size="md"
+-                icon={ListChecks}
+-                loading={quizLoading}
+-                disabled={quizLoading}
+-                onClick={onStartQuickCheck}
+-                className="w-full sm:w-auto"
+-              >
+-                {tr('Làm kiểm tra nhanh')}
+-              </Button>
+-            )}
++          <div className="space-y-2">
++            <p className="text-xs text-rp-text-muted">
++              {tr('Kiểm tra nhanh có thể làm trước hoặc sau khi nộp bài viết.')}
++            </p>
++            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
++              <Button
++                as={Link}
++                to={topicPractice.lessonId != null
++                  ? '/riki/essay/?category=writing&lessonId=' + encodeURIComponent(String(topicPractice.lessonId))
++                  : '/riki/essay/'}
++                state={{ topicPractice }}
++                variant="primary"
++                size="md"
++                icon={PenLine}
++                className="w-full sm:w-auto"
++              >
++                {tr(writingState.status === 'submitted'
++                  ? 'Xem lại bài đã nộp'
++                  : writingState.draftText.trim() ? 'Tiếp tục viết' : 'Viết bài theo đề')}
++              </Button>
++
++              {hasQuiz && (
++                <Button
++                  type="button"
++                  variant="secondary"
++                  size="md"
++                  icon={ListChecks}
++                  loading={quizLoading}
++                  disabled={quizLoading}
++                  onClick={onStartQuickCheck}
++                  className="w-full sm:w-auto"
++                >
++                  {tr('Làm kiểm tra nhanh')}
++                </Button>
++              )}
++            </div>
+           </div>
+         )}
+       />
+diff --git a/src/features/learning-journey/components/LessonPlayerShell.jsx b/src/features/learning-journey/components/LessonPlayerShell.jsx
+index 82a667c..3488f41 100644
+--- a/src/features/learning-journey/components/LessonPlayerShell.jsx
++++ b/src/features/learning-journey/components/LessonPlayerShell.jsx
+@@ -42,4 +42,5 @@ export default function LessonPlayerShell({
+   backLabel = 'Quay lại lộ trình',
+   onBack,
+   positionText = null,
++  positionActions = null,
+   metaLabel = null,
+@@ -300,8 +301,11 @@ export default function LessonPlayerShell({
+           <div className="flex flex-wrap items-center justify-between gap-2">
+             {metaLabel ? (
+               <p className="text-xs font-semibold text-rp-brand-strong">{metaLabel}</p>
+             ) : <span />}
+-            {positionText && (
+-              <span className="text-xs font-semibold tabular-nums text-rp-text-muted">{positionText}</span>
++            {(positionText || positionActions) && (
++              <div className="flex flex-wrap items-center justify-end gap-2">
++                {positionText && <span className="text-xs font-semibold tabular-nums text-rp-text-muted">{positionText}</span>}
++                {positionActions}
++              </div>
+             )}
+           </div>
+diff --git a/src/pages/learner/LessonPlayer.jsx b/src/pages/learner/LessonPlayer.jsx
+index 3e57691..c67b851 100644
+--- a/src/pages/learner/LessonPlayer.jsx
++++ b/src/pages/learner/LessonPlayer.jsx
+@@ -78,4 +78,8 @@ import {
+   isLessonSoundMuted,
+   setLessonSoundMuted,
+ } from '@/features/learning-journey/utils/soundEffects.js';
++import {
++  createLessonWritingStorageKey,
++  readLessonWritingState,
++} from '@/features/writing/utils/lessonWritingState.js';
+ import { claimLearningMoment, learningMomentsKey } from '@/features/learning-moments/learningMomentsApi.js';
+@@ -174,4 +178,5 @@ function LessonPlayerSession({
+   stage,
+   positionList,
+   positionIndex,
++  previousLessonHref,
+   nextLesson,
+@@ -194,6 +199,9 @@ }) {
+   const isDesktop = useDesktopLg();
+ 
+   const skillName = detail?.languageSkillName || roadmapLesson?.languageSkillName || catalogLesson?.languageSkillName;
+   const skillKind = resolveLessonSkillKind(skillName, detail, context);
++  const writingStorageKey = createLessonWritingStorageKey(userId, lessonId);
++  const writingState = readLessonWritingState(writingStorageKey);
++  const writingProgress = writingState.status === 'submitted' ? 1 : writingState.draftText.trim() ? 0.5 : 0;
+ 
+   const exercisesQuery = useQuery({
+@@ -515,17 +523,25 @@ function LessonPlayerSession({
+   const { totalWeight, completedWeight } = (() => {
+-    if (summaryActive) return { totalWeight: 1, completedWeight: 1 };
+     if (steps.length === 0) return { totalWeight: 1, completedWeight: 0 };
+     const total = steps.reduce((sum, s) => sum + (s.progressWeight || 1), 0);
+     let done = 0;
+-    for (let i = 0; i < safeStepIndex; i += 1) {
+-      done += steps[i].progressWeight || 1;
++    const completedStepCount = summaryActive ? steps.length : safeStepIndex;
++    const stepCredit = (step) => (step.type === STEP_TYPES.WRITING_PRACTICE
++      ? (step.progressWeight || 1) * writingProgress
++      : (step.progressWeight || 1));
++    for (let i = 0; i < completedStepCount; i += 1) {
++      done += stepCredit(steps[i]);
+     }
+-    if (currentStep?.type === STEP_TYPES.INTERACTIVE_QUIZ) {
++    if (!summaryActive && currentStep?.type === STEP_TYPES.WRITING_PRACTICE) {
++      done += stepCredit(currentStep);
++    } else if (!summaryActive && currentStep?.type === STEP_TYPES.INTERACTIVE_QUIZ) {
+       done += Math.min(quizSubProgress, currentStep.progressWeight || 1);
+     }
+     return { totalWeight: Math.max(1, total), completedWeight: Math.min(total, done) };
+   })();
+ 
+-  const progressPercent = summaryActive
+-    ? 100
+-    : Math.max(8, Math.round((completedWeight / totalWeight) * 100));
++  const hasWritingStep = steps.some((step) => step.type === STEP_TYPES.WRITING_PRACTICE);
++  const progressPercent = hasWritingStep
++    ? Math.min(100, 8 + Math.round((completedWeight / totalWeight) * 92))
++    : summaryActive
++      ? 100
++      : Math.max(8, Math.round((completedWeight / totalWeight) * 100));
+@@ -746,4 +762,23 @@ function LessonPlayerSession({
+   const positionText = positionIndex >= 0 && positionList.length > 0
+     ? trf('Bài {0} / {1}', { 0: positionIndex + 1, 1: positionList.length })
+     : null;
++  const positionActions = positionText && (previousLessonHref || nextLessonHref) ? (
++    <div role="group" aria-label={tr('Điều hướng bài học')} className="flex flex-wrap items-center gap-1.5">
++      {previousLessonHref && (
++        <Button as={Link} to={previousLessonHref} variant="secondary" size="xs" icon={ArrowLeft}>
++          {tr('Bài trước')}
++        </Button>
++      )}
++      {nextLessonHref && !nextLessonLocked && (
++        <Button as={Link} to={nextLessonHref} variant="secondary" size="xs" iconRight={ArrowRight}>
++          {tr('Bài sau')}
++        </Button>
++      )}
++      {nextLessonHref && nextLessonLocked && (
++        <Button type="button" variant="secondary" size="xs" iconRight={ArrowRight} disabled>
++          {tr('Bài sau')}
++        </Button>
++      )}
++    </div>
++  ) : null;
+   const lessonPathHref = lessonPlayerPath(lessonId, context);
+@@ -802,3 +837,4 @@ function LessonPlayerSession({
+         onBack={() => requestLeave(back.to)}
+         positionText={positionText}
++        positionActions={positionActions}
+         metaLabel={metaLabel}
+@@ -807,4 +843,4 @@ function LessonPlayerSession({
+         lessonCleared={lessonCleared || Boolean(lastResult)}
+         needsReview={needsReview}
+         progressPercent={progressPercent}
+-        progressCounterText={summaryActive ? tr('100%') : `${progressPercent}%`}
++        progressCounterText={progressPercent + '%'}
+@@ -880,6 +916,11 @@ function LessonPlayerSession({
+         ) : currentStep.type === STEP_TYPES.WRITING_PRACTICE ? (
+           <WritingPracticeLaunchStep
+             detail={detail}
++            userId={userId}
++            previousLessonHref={previousLessonHref}
++            nextLessonHref={nextLessonHref}
++            nextLessonLocked={nextLessonLocked}
++            positionText={positionText}
+             hasQuiz={Boolean(currentStep.hasQuiz)}
+             quizLoading={Boolean(currentStep.practiceLoading)}
+             onStartQuickCheck={advanceStep}
+@@ -1129,4 +1170,12 @@ export default function LessonPlayer() {
+   const positionList = mode === 'roadmap' ? stageLessons : mode === 'catalog' ? catalogLessons : aiDayLessons;
+   const positionIndex = positionList.findIndex((item) => Number(item.lessonId) === lessonId);
+ 
++  const previousPositionLesson = positionIndex > 0 ? positionList[positionIndex - 1] : null;
++  const previousLessonHref = previousPositionLesson
++    ? lessonPlayerPath(previousPositionLesson.lessonId, {
++      ...context,
++      step: null,
++      stageId: mode === 'roadmap' && stage ? stageKey(stage) : context.stageId,
++    })
++    : null;
+   const nextRoadmapLesson = mode === 'roadmap' ? findNextLessonInStage(stage, lessonId) : null;
+@@ -1214,4 +1263,5 @@ export default function LessonPlayer() {
+         stage={stage}
+         positionList={positionList}
+         positionIndex={positionIndex}
++        previousLessonHref={previousLessonHref}
+         nextLesson={nextLesson}
+diff --git a/src/pages/learner/LearnerEssayPage.jsx b/src/pages/learner/LearnerEssayPage.jsx
+index 9f32b8a..c4dca20 100644
+--- a/src/pages/learner/LearnerEssayPage.jsx
++++ b/src/pages/learner/LearnerEssayPage.jsx
+@@ -1,7 +1,8 @@
+ import { useCallback, useEffect, useRef, useState } from 'react';
+-import { Link, useLocation, useNavigate } from 'react-router-dom';
+-import { useQueryClient } from '@tanstack/react-query';
++import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
++import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { BookOpenText, Check, Image as ImageIcon, Maximize2, PanelLeftOpen, PenLine, Plus, ScanText, Ticket } from 'lucide-react';
+ 
+ import { api } from '@/api/client.js';
++import { useAuth } from '@/app/auth/authContext.js';
+ import { errorMessage as formatApiError } from '@/api/apiErrors.js';
+@@ -39,5 +40,12 @@ import {
+   scanLearnerEssay,
+ } from '@/features/writing/api/learnerEssayApi.js';
+ import RomajiJapaneseInput from '@/features/writing/components/RomajiJapaneseInput.jsx';
+ import WritingSituationPrompt from '@/features/writing/components/WritingSituationPrompt.jsx';
++import { getLessonDetail } from '@/features/lessons/api/lessonApi.js';
++import { buildWritingTopicPractice } from '@/features/learning-journey/utils/writingLessonPrompt.js';
++import {
++  createLessonWritingStorageKey,
++  readLessonWritingState,
++  writeLessonWritingState,
++} from '@/features/writing/utils/lessonWritingState.js';
+ import { useDesktopLg } from '@/hooks/useDesktopLg.js';
+@@ -70,11 +78,26 @@ export default function LearnerEssayPage() {
+   const { trf, tr } = useLocale();
+   const { pathname, state: locationState } = useLocation();
++  const [searchParams] = useSearchParams();
+   const navigate = useNavigate();
++  const { user } = useAuth();
++  const userId = user?.userId;
+   const inputRef = useRef(null);
+   const queryClient = useQueryClient();
+   const isDesktop = useDesktopLg();
+-  const topicPractice = isDesktop && locationState?.topicPractice && typeof locationState.topicPractice === 'object'
+-    ? locationState.topicPractice
+-    : null;
++  const lessonId = Number(searchParams.get('lessonId')) || null;
++  const locationTopicPractice = locationState?.topicPractice && typeof locationState.topicPractice === 'object'
++    ? locationState.topicPractice
++    : null;
++  const topicLessonQuery = useQuery({
++    queryKey: ['writing-topic-lesson', lessonId],
++    queryFn: () => getLessonDetail(lessonId),
++    enabled: Boolean(lessonId && !locationTopicPractice),
++    retry: false,
++  });
++  const builtTopicPractice = topicLessonQuery.data ? buildWritingTopicPractice(topicLessonQuery.data) : null;
++  const topicPractice = locationTopicPractice
++    ? { ...locationTopicPractice, practiceFirst: true }
++    : builtTopicPractice ? { ...builtTopicPractice, practiceFirst: true } : null;
++  const lessonStorageKey = createLessonWritingStorageKey(userId, lessonId ?? topicPractice?.lessonId);
+   const hasTopicBrief = Boolean(topicPractice?.prompt);
+ 
+@@ -88,4 +111,5 @@ export default function LearnerEssayPage() {
+   const [file, setFile] = useState(null);
+   const [previewUrl, setPreviewUrl] = useState('');
+-  const [text, setText] = useState('');
++  const [text, setText] = useState(() => readLessonWritingState(lessonStorageKey).draftText);
++  const [lessonStatus, setLessonStatus] = useState(() => readLessonWritingState(lessonStorageKey).status);
+   const [originalOcrText, setOriginalOcrText] = useState('');
+@@ -115,5 +139,22 @@ export default function LearnerEssayPage() {
+   const changed = Boolean(
+     file || (selected ? text !== (selected.contentText || '') : text.trim()),
+   );
+ 
+-  useUnsavedGuard(changed);
++  const hydratedLessonKeyRef = useRef(lessonStorageKey);
++  useEffect(() => {
++    if (!lessonStorageKey || hydratedLessonKeyRef.current === lessonStorageKey) return;
++    const saved = readLessonWritingState(lessonStorageKey);
++    setText(saved.draftText);
++    setLessonStatus(saved.status);
++    setSelected(null);
++    hydratedLessonKeyRef.current = lessonStorageKey;
++  }, [lessonStorageKey]);
++
++  useEffect(() => {
++    if (!hasTopicBrief || !lessonStorageKey || selected) return;
++    const status = text.trim() ? 'draft' : 'not_started';
++    writeLessonWritingState(lessonStorageKey, { status, draftText: text });
++    setLessonStatus(status);
++  }, [text, hasTopicBrief, lessonStorageKey, selected]);
++
++  useUnsavedGuard(hasTopicBrief && !selected ? Boolean(file) : changed);
+@@ -166,4 +207,15 @@ export default function LearnerEssayPage() {
+     setGradeQuotaError(false);
+   }
+ 
++  function handleTextChange(value) {
++    const nextText = String(value ?? '');
++    setText(nextText);
++    setGrade(null);
++    if (hasTopicBrief && lessonStorageKey && !selected) {
++      const status = nextText.trim() ? 'draft' : 'not_started';
++      writeLessonWritingState(lessonStorageKey, { status, draftText: nextText });
++      setLessonStatus(status);
++    }
++  }
++
+   async function confirmDiscard() {
+@@ -185,3 +237,7 @@ export default function LearnerEssayPage() {
+   async function newEssay() {
+     if (busy || !(await confirmDiscard())) return;
++    if (hasTopicBrief && lessonStorageKey) {
++      writeLessonWritingState(lessonStorageKey, { status: 'not_started', draftText: '', submittedText: '' });
++      setLessonStatus('not_started');
++    }
+     setSelected(null);
+@@ -263,3 +319,3 @@ export default function LearnerEssayPage() {
+       const content = result.text ?? '';
+-      setText(content);
++      handleTextChange(content);
+       setOriginalOcrText(content);
+@@ -335,4 +391,8 @@ export default function LearnerEssayPage() {
+       });
+       if (result?.grading) {
+         setGrade(result.grading);
++        if (hasTopicBrief && lessonStorageKey && !selected) {
++          writeLessonWritingState(lessonStorageKey, { status: 'submitted', draftText: text, submittedText: text });
++          setLessonStatus('submitted');
++        }
+         notify.success(tr('Đã có kết quả chấm bài viết!'), '', { key: toastKey, replace: true });
+@@ -442,6 +502,9 @@ export default function LearnerEssayPage() {
+   const topicBrief = hasTopicBrief ? (
+     <WritingSituationPrompt
+       topicPractice={topicPractice}
+       density="panel"
+       onInsertText={insertTopicSnippet}
++      checklistStorageKey={lessonStorageKey}
++      draftText={text}
++      sampleMinChars={topicPractice.practiceFirst ? 40 : 0}
+       footer={topicPractice.lessonId != null ? (
+@@ -458,4 +521,12 @@ export default function LearnerEssayPage() {
+     />
+   ) : null;
+ 
++  if (lessonId && !locationTopicPractice && topicLessonQuery.isPending) {
++    return (
++      <LearnerShell pathname={pathname} breadcrumb={tr('Viết bài')}>
++        <PageContainer width="wide"><SakuraLoader variant="section" context="writing" label={tr('Đang khôi phục đề bài')} /></PageContainer>
++      </LearnerShell>
++    );
++  }
++
+   return (
+@@ -737,5 +808,5 @@ export default function LearnerEssayPage() {
+                   </h2>
+                   {changed && (
+-                    <Badge tone="warning" size="sm" icon={false}>
+-                      {tr('Chưa lưu')}
++                    <Badge tone={lessonStatus === 'submitted' ? 'success' : 'brand'} size="sm" icon={false}>
++                      {tr(lessonStatus === 'submitted' ? 'Đã nộp' : hasTopicBrief ? 'Đã tự lưu' : 'Chưa lưu')}
+                     </Badge>
+@@ -764,4 +835,4 @@ export default function LearnerEssayPage() {
+                   <RomajiJapaneseInput
+                     value={text}
+-                    onChange={setText}
++                    onChange={handleTextChange}
+                     disabled={Boolean(operation)}
+@@ -771,5 +842,11 @@ export default function LearnerEssayPage() {
+ 
+-                {!selected && text.trim() && (
++                {hasTopicBrief && !selected && text.trim() && (
++                  <p className="text-xs text-rp-brand-strong">
++                    {tr('Bản nháp được tự lưu trên trình duyệt này.')}
++                  </p>
++                )}
++
++                {!hasTopicBrief && !selected && text.trim() && (
+                   <p className="text-xs text-rp-brand-strong">
+                     {tr('Bản nháp chưa lưu. Bấm Lưu bài viết để lưu vào danh sách của bạn.')}
+                   </p>

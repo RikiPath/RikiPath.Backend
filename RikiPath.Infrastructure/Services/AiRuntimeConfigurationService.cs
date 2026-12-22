@@ -557,7 +557,6 @@ public sealed class AiRuntimeConfigurationService(
             "N4" => 2,
             "N3" => 3,
             "N2" => 4,
-            "N1" => 5,
             _ => 0,
         };
 
@@ -624,7 +623,7 @@ public sealed class AiRuntimeConfigurationService(
             if ((!isFoundationStart && startingRank == 0) || goalRank == 0
                 || (isFoundationStart && goal != "N5")
                 || (!isFoundationStart && startingRank > goalRank))
-                return "Cấp độ bắt đầu phải là PRE_N5 hoặc JLPT N5–N1; mục tiêu phải là JLPT N5–N1 và không thấp hơn cấp độ bắt đầu.";
+                return "Cấp độ bắt đầu phải là PRE_N5 hoặc JLPT N5–N2; mục tiêu phải là JLPT N5–N2 và không thấp hơn cấp độ bắt đầu.";
             if (!pairs.Add($"{starting}:{goal}"))
                 return $"Cặp {starting} → {goal} chỉ được cấu hình một bộ tiêu chí.";
 

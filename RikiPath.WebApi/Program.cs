@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using Npgsql;
 using RikiPath.WebApi.Infrastructure;
 using RikiPath.WebApi.Swagger;
 using RikiPath.Application;
@@ -171,7 +172,13 @@ internal class Program
                 connection = "Host=rikipath-design-only.invalid;Database=rikipath_design_only";
             }
 
-            options.UseNpgsql(connection, npgOptions =>
+            var npgsqlConnection = new NpgsqlConnectionStringBuilder(connection);
+            // Keep pooled PostgreSQL sessions active so managed databases do not close them
+            // while they are idle and hand a dead session back to the next request/worker.
+            if (npgsqlConnection.KeepAlive == 0)
+                npgsqlConnection.KeepAlive = 5;
+
+            options.UseNpgsql(npgsqlConnection.ConnectionString, npgOptions =>
             {
                 npgOptions.EnableRetryOnFailure();
             });

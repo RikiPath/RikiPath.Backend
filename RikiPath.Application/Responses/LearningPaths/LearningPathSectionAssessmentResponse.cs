@@ -30,6 +30,7 @@ public class LearningPathSkillLevelEvidence
     public int CorrectCount { get; set; }
     public int TotalCount { get; set; }
     public double ScorePercent { get; set; }
+    public double MinimumScorePercent { get; set; }
     public bool MeetsPlanningThreshold { get; set; }
 }
 

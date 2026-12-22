@@ -46,7 +46,8 @@ public static class JlptSkillAssessmentPolicy
     public static List<LearningPathSectionAssessmentResponse> Assess(PlacementTestResultResponse placement, string targetCode,
         IReadOnlyList<SectionResultItem>? skillEvidence = null,
         IReadOnlyDictionary<string, int>? minimumSamplesBySkill = null,
-        double planningPassThresholdPercent = 80d)
+        double planningPassThresholdPercent = 80d,
+        IReadOnlyDictionary<string, double>? minimumScorePercentBySkill = null)
     {
         const int defaultMinimumSample = PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel;
         var passThreshold = Math.Clamp(planningPassThresholdPercent, 40d, 100d);
@@ -56,6 +57,9 @@ public static class JlptSkillAssessmentPolicy
             var minimumSample = minimumSamplesBySkill is not null && minimumSamplesBySkill.TryGetValue(skillKey, out var configuredMin) && configuredMin > 0
                 ? configuredMin
                 : defaultMinimumSample;
+            var skillPassThreshold = minimumScorePercentBySkill is not null && minimumScorePercentBySkill.TryGetValue(skillKey, out var configuredThreshold)
+                ? Math.Clamp(configuredThreshold, 0d, 100d)
+                : passThreshold;
             var sections = (skillEvidence ?? placement.Sections).Where(section =>
                 Classify(string.IsNullOrWhiteSpace(section.LanguageSkillName) ? section.SectionTitle : section.LanguageSkillName,
                     section.LanguageSkillCode) == skill &&
@@ -78,8 +82,9 @@ public static class JlptSkillAssessmentPolicy
                     CorrectCount = group.Sum(x => x.Section.CorrectCount),
                     TotalCount = group.Sum(x => x.Section.TotalCount),
                     ScorePercent = Math.Round(group.Sum(x => x.Section.CorrectCount) * 100d / group.Sum(x => x.Section.TotalCount), 2),
+                    MinimumScorePercent = skillPassThreshold,
                     MeetsPlanningThreshold = group.Sum(x => x.Section.TotalCount) >= minimumSample &&
-                        group.Sum(x => x.Section.CorrectCount) * 100d / group.Sum(x => x.Section.TotalCount) >= passThreshold
+                        group.Sum(x => x.Section.CorrectCount) * 100d / group.Sum(x => x.Section.TotalCount) >= skillPassThreshold
                 }).OrderBy(x => EvidenceRank(x.LevelCode)).ToList();
             var targetEvidence = levels.FirstOrDefault(level => level.LevelCode == targetCode && level.TotalCount >= minimumSample);
             var total = levels.Sum(x => x.TotalCount);

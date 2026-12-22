@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Globalization;
 using Amazon.S3;
 using Amazon.S3.Model;
 using RikiPath.Application.IServices;
@@ -10,6 +11,7 @@ namespace RikiPath.Infrastructure.Services;
 
 public sealed class AwsAudioFileStorageService(AppSettings appSettings) : IAwsAudioFileStorageService
 {
+    private const string SessionRecordingPrefix = "recordings";
     private AwsAudioSettings Settings => appSettings.AwsAudio;
     private static readonly Regex FilePattern = new(@"^[a-f0-9]{32}\.(mp3|wav|m4a|mp4|webm|ogg|flac|amr)$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -54,6 +56,84 @@ public sealed class AwsAudioFileStorageService(AppSettings appSettings) : IAwsAu
             ContentType = detected, ServerSideEncryptionMethod = ServerSideEncryptionMethod.AES256
         }, ct);
         return new(reference, key, buffered.Length);
+    }
+
+    public async Task<string> UploadSessionRecordingAsync(
+        Stream recording, int sessionId, long contentLength, CancellationToken ct)
+    {
+        if (sessionId <= 0 || contentLength <= 0 || contentLength > SessionRecordingFilePolicy.MaxBytes
+            || !recording.CanRead || !recording.CanSeek
+            || recording.Length - recording.Position != contentLength)
+            throw new ArgumentException("Bản ghi buổi học không hợp lệ.");
+        if (!IsConfigured)
+            throw new InvalidOperationException("Chưa cấu hình AwsAudio để lưu bản ghi buổi học.");
+
+        var timestamp = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmssfffffff'Z'", CultureInfo.InvariantCulture);
+        var key = $"{SessionRecordingPrefix}/{sessionId}/{timestamp}.webm";
+        using var s3 = AwsAudioCredentials.S3(Settings);
+        await s3.PutObjectAsync(new PutObjectRequest
+        {
+            BucketName = Settings.Bucket,
+            Key = key,
+            InputStream = recording,
+            AutoCloseStream = false,
+            ContentType = "video/webm",
+            ServerSideEncryptionMethod = ServerSideEncryptionMethod.AES256
+        }, ct);
+        return key;
+    }
+
+    public async Task<string> CreateSignedSessionRecordingReadUrlAsync(
+        string objectKey, int sessionId, CancellationToken ct, bool download = false)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!TryValidateSessionRecordingKey(objectKey, sessionId))
+            throw new ArgumentException("Đường dẫn bản ghi buổi học không hợp lệ.");
+        if (!IsConfigured)
+            throw new InvalidOperationException("Chưa cấu hình AwsAudio để đọc bản ghi buổi học.");
+
+        using var s3 = AwsAudioCredentials.S3(Settings);
+        return await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest
+        {
+            BucketName = Settings.Bucket,
+            Key = objectKey,
+            Verb = HttpVerb.GET,
+            Expires = DateTime.UtcNow.AddHours(1),
+            Protocol = Protocol.HTTPS,
+            ResponseHeaderOverrides = download
+                ? new ResponseHeaderOverrides
+                {
+                    ContentDisposition = $"attachment; filename=\"rikipath-session-{sessionId}.webm\""
+                }
+                : null
+        });
+    }
+
+    public async Task DeleteSessionRecordingAsync(string objectKey, int sessionId, CancellationToken ct)
+    {
+        if (!TryValidateSessionRecordingKey(objectKey, sessionId))
+            throw new ArgumentException("Đường dẫn bản ghi buổi học không hợp lệ.");
+        if (!IsConfigured)
+            throw new InvalidOperationException("Chưa cấu hình AwsAudio để xóa bản ghi buổi học.");
+
+        using var s3 = AwsAudioCredentials.S3(Settings);
+        await s3.DeleteObjectAsync(new DeleteObjectRequest
+        {
+            BucketName = Settings.Bucket,
+            Key = objectKey
+        }, ct);
+    }
+
+    private static bool TryValidateSessionRecordingKey(string objectKey, int sessionId)
+    {
+        if (sessionId <= 0 || string.IsNullOrWhiteSpace(objectKey)) return false;
+        var prefix = $"{SessionRecordingPrefix}/{sessionId}/";
+        if (!objectKey.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var fileName = objectKey[prefix.Length..];
+        if (!fileName.EndsWith(".webm", StringComparison.Ordinal)) return false;
+        var timestamp = fileName[..^".webm".Length];
+        return DateTime.TryParseExact(timestamp, "yyyyMMdd'T'HHmmssfffffff'Z'",
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out _);
     }
 
     private static string DetectType(byte[] bytes, int count, string extension)

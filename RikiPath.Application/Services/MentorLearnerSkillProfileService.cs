@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using RikiPath.Application.Helpers;
 using RikiPath.Application.IServices;
 using RikiPath.Application.Responses;
+using RikiPath.Application.Responses.MockTests;
 using RikiPath.Application.Responses.MentorMeetings;
 using RikiPath.Application.Responses.PlacementTests;
 using RikiPath.Domain;
@@ -17,7 +18,8 @@ public sealed class MentorLearnerSkillProfileService(
     IUnitOfWork uow,
     IClaimService claims,
     IMentorGroupPolicyService? groupPolicies = null,
-    IPracticeTestService? assessmentEngine = null) : IMentorLearnerSkillProfileService
+    IPracticeTestService? assessmentEngine = null,
+    IPlacementAssessmentConfigService? placementConfigService = null) : IMentorLearnerSkillProfileService
 {
     private static readonly JsonSerializerOptions FeedbackJsonOptions = new(JsonSerializerDefaults.Web);
     private sealed record FeedbackEnvelope(string? Feedback);
@@ -81,6 +83,43 @@ public sealed class MentorLearnerSkillProfileService(
                 return single;
         }
         return null;
+    }
+
+    private async Task ApplyConfiguredPlacementThresholdsAsync(
+        PlacementTestResultResponse result,
+        IReadOnlyList<SectionResultItem> sections,
+        CancellationToken cancellationToken)
+    {
+        if (placementConfigService is null)
+            return;
+
+        foreach (var breakdown in result.LevelBreakdowns.Where(item => !item.MeetsMinimumSkillThresholds.HasValue))
+        {
+            var config = await placementConfigService.ResolveEffectiveConfigAsync(breakdown.JlptLevelId, cancellationToken);
+            var levelSections = sections.Where(section =>
+                    section.JlptLevelId == breakdown.JlptLevelId ||
+                    string.Equals(
+                        ExtractPlacementLevelCode(section.JlptLevelName, section.SectionTitle, result.LevelBreakdowns),
+                        breakdown.JlptLevelName,
+                        StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var scoresBySkill = levelSections
+                .GroupBy(section => NormalizeSkillKey(null, section.LanguageSkillCode, section.LanguageSkillName), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => (Correct: group.Sum(section => section.CorrectCount), Total: group.Sum(section => section.TotalCount)),
+                    StringComparer.OrdinalIgnoreCase);
+            var rulesToCheck = config.Skills
+                .Where(skill => skill.IncludeInAssessment && (!skill.IsOptional || scoresBySkill.ContainsKey(skill.NormalizedSkillCode)))
+                .ToList();
+            if (rulesToCheck.Count == 0)
+                continue;
+
+            breakdown.MeetsMinimumSkillThresholds = rulesToCheck.All(skill =>
+                scoresBySkill.TryGetValue(skill.NormalizedSkillCode, out var score)
+                && score.Total >= Math.Max(1, skill.MinimumQuestionsRequired)
+                && score.Correct * 100d / score.Total >= skill.MinimumScorePercent);
+        }
     }
 
     private static string? TryExtractMentorFeedbackText(string? explicitFeedback, string? gradingFeedbackJson)
@@ -360,7 +399,25 @@ public sealed class MentorLearnerSkillProfileService(
             var evalLevel = !string.IsNullOrWhiteSpace(targetLevelCode)
                 ? targetLevelCode
                 : (!string.IsNullOrWhiteSpace(chosenPlacementResult.AssessedJlptLevelName) ? chosenPlacementResult.AssessedJlptLevelName : "N5");
-            var assessed = JlptSkillAssessmentPolicy.Assess(chosenPlacementResult, evalLevel, audioEvidence);
+            var assessmentConfig = placementConfigService is null
+                ? null
+                : await placementConfigService.ResolveEffectiveConfigAsync(
+                    chosenPlacementResult.AssessmentTargetLevelId ?? targetLevelId, cancellationToken);
+            var minimumSamplesBySkill = assessmentConfig?.Skills
+                .Where(skill => skill.IncludeInAssessment && skill.MinimumQuestionsRequired > 0)
+                .GroupBy(skill => skill.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().MinimumQuestionsRequired, StringComparer.OrdinalIgnoreCase);
+            var minimumScorePercentBySkill = assessmentConfig?.Skills
+                .Where(skill => skill.IncludeInAssessment)
+                .GroupBy(skill => skill.NormalizedSkillCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().MinimumScorePercent, StringComparer.OrdinalIgnoreCase);
+            var assessed = JlptSkillAssessmentPolicy.Assess(
+                chosenPlacementResult,
+                evalLevel,
+                audioEvidence,
+                minimumSamplesBySkill,
+                minimumScorePercentBySkill: minimumScorePercentBySkill);
+            await ApplyConfiguredPlacementThresholdsAsync(chosenPlacementResult, rawEvidenceSections, cancellationToken);
 
             var structureStudySkills = chosenPlacementResult.Sections
                 .Select(sec => JlptSkillAssessmentPolicy.Classify(
@@ -511,6 +568,9 @@ public sealed class MentorLearnerSkillProfileService(
                             CorrectCount = c,
                             TotalCount = t,
                             ScorePercent = t > 0 ? Math.Round(c * 100d / t, 2) : 0d,
+                            MeetsMinimumSkillThresholds = chosenPlacementResult.LevelBreakdowns
+                                .FirstOrDefault(level => string.Equals(level.JlptLevelName, g.Key, StringComparison.OrdinalIgnoreCase))?
+                                .MeetsMinimumSkillThresholds,
                         };
                     })
                 : chosenPlacementResult.LevelBreakdowns
@@ -521,6 +581,7 @@ public sealed class MentorLearnerSkillProfileService(
                         b.CorrectCount,
                         b.TotalCount,
                         b.ScorePercent,
+                        b.MeetsMinimumSkillThresholds,
                     }))
                 .OrderBy(x => JlptCurriculum.Rank(x.LevelCode))
                 .ToList();
@@ -545,8 +606,7 @@ public sealed class MentorLearnerSkillProfileService(
             else
             {
                 var passedTestedLevels = validLevelBreakdowns
-                    .Where(b => b.TotalCount >= PlacementAssessmentModePolicy.MinimumQuestionsPerSkillAndLevel
-                        && b.ScorePercent >= 60.0)
+                    .Where(b => b.MeetsMinimumSkillThresholds == true)
                     .OrderBy(b => JlptCurriculum.Rank(b.LevelCode))
                     .ToList();
                 if (passedTestedLevels.Count > 0)

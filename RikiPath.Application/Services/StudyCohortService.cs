@@ -412,6 +412,8 @@ public sealed partial class StudyCourseService
                             CanJoinRoom = canJoinThisSession,
                             s.ActualStartedAtUtc,
                             s.ActualEndedAtUtc,
+                            s.HasRecording,
+                            MissingRecordingReason = Actor.Role == Role.Admin ? s.MissingRecordingReason : null,
                             // Kết thúc buổi không còn bị chặn bởi điểm danh thiếu: kết quả đã lưu được chốt,
                             // phần còn thiếu chuyển thành công việc "Điểm danh bổ sung".
                             CanEnd = isSlotMentor && isWorkspaceOpen && s.Status == "InProgress",

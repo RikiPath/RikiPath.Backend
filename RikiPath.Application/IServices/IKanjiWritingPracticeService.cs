@@ -16,6 +16,12 @@ namespace RikiPath.Application.IServices
             SubmitKanjiWritingResultRequest request, CancellationToken cancellationToken);
         Task<ApiResponse<SubmitKanjiReadingAssessmentResponse>> SubmitReadingAssessmentAsync(
             SubmitKanjiReadingAssessmentRequest request, CancellationToken cancellationToken);
+        Task<ApiResponse<SubmitKanjiPronunciationResponse>> SubmitPronunciationAsync(
+            SubmitKanjiPronunciationRequest request, CancellationToken cancellationToken);
+        Task<ApiResponse<List<KanjiCompoundQuizItemResponse>>> GetCompoundReadingQuizAsync(
+            string? levelCode, int count, CancellationToken cancellationToken);
+        Task<ApiResponse<SubmitKanjiCompoundAssessmentResponse>> SubmitCompoundReadingAssessmentAsync(
+            SubmitKanjiCompoundAssessmentRequest request, CancellationToken cancellationToken);
         Task<ApiResponse<List<KanjiWritingScoreResponse>>> GetScoresAsync(CancellationToken cancellationToken);
         Task<ApiResponse<KanjiAssessmentSummaryResponse>> GetAssessmentSummaryAsync(CancellationToken cancellationToken);
     }

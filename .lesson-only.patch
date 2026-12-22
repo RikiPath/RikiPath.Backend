@@ -1,0 +1,129 @@
+diff --git a/src/pages/learner/LessonPlayer.jsx b/src/pages/learner/LessonPlayer.jsx
+index 3e57691..c67b851 100644
+--- a/src/pages/learner/LessonPlayer.jsx
++++ b/src/pages/learner/LessonPlayer.jsx
+@@ -78,4 +78,8 @@ import {
+   isLessonSoundMuted,
+   setLessonSoundMuted,
+ } from '@/features/learning-journey/utils/soundEffects.js';
++import {
++  createLessonWritingStorageKey,
++  readLessonWritingState,
++} from '@/features/writing/utils/lessonWritingState.js';
+ import { claimLearningMoment, learningMomentsKey } from '@/features/learning-moments/learningMomentsApi.js';
+@@ -174,4 +178,5 @@ function LessonPlayerSession({
+   stage,
+   positionList,
+   positionIndex,
++  previousLessonHref,
+   nextLesson,
+@@ -194,6 +199,9 @@ }) {
+   const isDesktop = useDesktopLg();
+ 
+   const skillName = detail?.languageSkillName || roadmapLesson?.languageSkillName || catalogLesson?.languageSkillName;
+   const skillKind = resolveLessonSkillKind(skillName, detail, context);
++  const writingStorageKey = createLessonWritingStorageKey(userId, lessonId);
++  const writingState = readLessonWritingState(writingStorageKey);
++  const writingProgress = writingState.status === 'submitted' ? 1 : writingState.draftText.trim() ? 0.5 : 0;
+ 
+   const exercisesQuery = useQuery({
+@@ -515,17 +523,25 @@ function LessonPlayerSession({
+   const { totalWeight, completedWeight } = (() => {
+-    if (summaryActive) return { totalWeight: 1, completedWeight: 1 };
+     if (steps.length === 0) return { totalWeight: 1, completedWeight: 0 };
+     const total = steps.reduce((sum, s) => sum + (s.progressWeight || 1), 0);
+     let done = 0;
+-    for (let i = 0; i < safeStepIndex; i += 1) {
+-      done += steps[i].progressWeight || 1;
++    const completedStepCount = summaryActive ? steps.length : safeStepIndex;
++    const stepCredit = (step) => (step.type === STEP_TYPES.WRITING_PRACTICE
++      ? (step.progressWeight || 1) * writingProgress
++      : (step.progressWeight || 1));
++    for (let i = 0; i < completedStepCount; i += 1) {
++      done += stepCredit(steps[i]);
+     }
+-    if (currentStep?.type === STEP_TYPES.INTERACTIVE_QUIZ) {
++    if (!summaryActive && currentStep?.type === STEP_TYPES.WRITING_PRACTICE) {
++      done += stepCredit(currentStep);
++    } else if (!summaryActive && currentStep?.type === STEP_TYPES.INTERACTIVE_QUIZ) {
+       done += Math.min(quizSubProgress, currentStep.progressWeight || 1);
+     }
+     return { totalWeight: Math.max(1, total), completedWeight: Math.min(total, done) };
+   })();
+ 
+-  const progressPercent = summaryActive
+-    ? 100
+-    : Math.max(8, Math.round((completedWeight / totalWeight) * 100));
++  const hasWritingStep = steps.some((step) => step.type === STEP_TYPES.WRITING_PRACTICE);
++  const progressPercent = hasWritingStep
++    ? Math.min(100, 8 + Math.round((completedWeight / totalWeight) * 92))
++    : summaryActive
++      ? 100
++      : Math.max(8, Math.round((completedWeight / totalWeight) * 100));
+@@ -746,4 +762,23 @@ function LessonPlayerSession({
+   const positionText = positionIndex >= 0 && positionList.length > 0
+     ? trf('Bài {0} / {1}', { 0: positionIndex + 1, 1: positionList.length })
+     : null;
++  const positionActions = positionText && (previousLessonHref || nextLessonHref) ? (
++    <div role="group" aria-label={tr('Điều hướng bài học')} className="flex flex-wrap items-center gap-1.5">
++      {previousLessonHref && (
++        <Button as={Link} to={previousLessonHref} variant="secondary" size="xs" icon={ArrowLeft}>
++          {tr('Bài trước')}
++        </Button>
++      )}
++      {nextLessonHref && !nextLessonLocked && (
++        <Button as={Link} to={nextLessonHref} variant="secondary" size="xs" iconRight={ArrowRight}>
++          {tr('Bài sau')}
++        </Button>
++      )}
++      {nextLessonHref && nextLessonLocked && (
++        <Button type="button" variant="secondary" size="xs" iconRight={ArrowRight} disabled>
++          {tr('Bài sau')}
++        </Button>
++      )}
++    </div>
++  ) : null;
+   const lessonPathHref = lessonPlayerPath(lessonId, context);
+@@ -802,3 +837,4 @@ function LessonPlayerSession({
+         onBack={() => requestLeave(back.to)}
+         positionText={positionText}
++        positionActions={positionActions}
+         metaLabel={metaLabel}
+@@ -807,4 +843,4 @@ function LessonPlayerSession({
+         lessonCleared={lessonCleared || Boolean(lastResult)}
+         needsReview={needsReview}
+         progressPercent={progressPercent}
+-        progressCounterText={summaryActive ? tr('100%') : `${progressPercent}%`}
++        progressCounterText={progressPercent + '%'}
+@@ -880,6 +916,11 @@ function LessonPlayerSession({
+         ) : currentStep.type === STEP_TYPES.WRITING_PRACTICE ? (
+           <WritingPracticeLaunchStep
+             detail={detail}
++            userId={userId}
++            previousLessonHref={previousLessonHref}
++            nextLessonHref={nextLessonHref}
++            nextLessonLocked={nextLessonLocked}
++            positionText={positionText}
+             hasQuiz={Boolean(currentStep.hasQuiz)}
+             quizLoading={Boolean(currentStep.practiceLoading)}
+             onStartQuickCheck={advanceStep}
+@@ -1129,4 +1170,12 @@ export default function LessonPlayer() {
+   const positionList = mode === 'roadmap' ? stageLessons : mode === 'catalog' ? catalogLessons : aiDayLessons;
+   const positionIndex = positionList.findIndex((item) => Number(item.lessonId) === lessonId);
+ 
++  const previousPositionLesson = positionIndex > 0 ? positionList[positionIndex - 1] : null;
++  const previousLessonHref = previousPositionLesson
++    ? lessonPlayerPath(previousPositionLesson.lessonId, {
++      ...context,
++      step: null,
++      stageId: mode === 'roadmap' && stage ? stageKey(stage) : context.stageId,
++    })
++    : null;
+   const nextRoadmapLesson = mode === 'roadmap' ? findNextLessonInStage(stage, lessonId) : null;
+@@ -1214,4 +1263,5 @@ export default function LessonPlayer() {
+         stage={stage}
+         positionList={positionList}
+         positionIndex={positionIndex}
++        previousLessonHref={previousLessonHref}
+         nextLesson={nextLesson}
+*** End Patch
