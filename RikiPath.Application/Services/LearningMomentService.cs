@@ -321,21 +321,36 @@ namespace RikiPath.Application.Services
                 .FirstOrDefaultAsync(ct);
             if (mock is not null && utcNow - mock.SubmittedAt!.Value <= RecentWindow)
             {
+                var isPractice = false;
                 var scoreDisplay = $"{Math.Round(mock.TotalScore!.Value, 1).ToString(CultureInfo.InvariantCulture)}%";
                 if (!string.IsNullOrWhiteSpace(mock.QuestionSnapshotJson))
                 {
                     try
                     {
                         using var snapDoc = System.Text.Json.JsonDocument.Parse(mock.QuestionSnapshotJson);
-                        if (snapDoc.RootElement.TryGetProperty("scoring", out var sc) &&
-                            sc.ValueKind == System.Text.Json.JsonValueKind.Object &&
-                            sc.TryGetProperty("normalizedScore", out var normProp) &&
-                            sc.TryGetProperty("normalizedMaxScore", out var maxProp) &&
-                            normProp.TryGetDouble(out var normVal) &&
-                            maxProp.TryGetInt32(out var maxVal) &&
-                            maxVal > 0)
+                        if (snapDoc.RootElement.TryGetProperty("examKind", out var kindProp) &&
+                            kindProp.ValueKind == System.Text.Json.JsonValueKind.String &&
+                            ExamKindCompatibility.IsLegacyPractice(kindProp.GetString()))
                         {
-                            scoreDisplay = $"{MockTestScoringPolicy.FormatScore(normVal)}/{maxVal} điểm";
+                            isPractice = true;
+                        }
+                        if (snapDoc.RootElement.TryGetProperty("scoring", out var sc) &&
+                            sc.ValueKind == System.Text.Json.JsonValueKind.Object)
+                        {
+                            if (sc.TryGetProperty("scoreType", out var stProp) &&
+                                stProp.ValueKind == System.Text.Json.JsonValueKind.String &&
+                                string.Equals(stProp.GetString(), MockTestScoringPolicy.ScoreTypePractice10, StringComparison.OrdinalIgnoreCase))
+                            {
+                                isPractice = true;
+                            }
+                            if (sc.TryGetProperty("normalizedScore", out var normProp) &&
+                                sc.TryGetProperty("normalizedMaxScore", out var maxProp) &&
+                                normProp.TryGetDouble(out var normVal) &&
+                                maxProp.TryGetInt32(out var maxVal) &&
+                                maxVal > 0)
+                            {
+                                scoreDisplay = $"{MockTestScoringPolicy.FormatScore(normVal)}/{maxVal} điểm";
+                            }
                         }
                     }
                     catch (System.Text.Json.JsonException) { }
@@ -348,10 +363,13 @@ namespace RikiPath.Application.Services
                     Level = "milestone",
                     Priority = 50,
                     AchievedAtUtc = mock.SubmittedAt,
-                    CtaHref = "/exam-result/",
+                    CtaHref = isPractice
+                        ? $"/practice-sets/result/{mock.Id.ToString(CultureInfo.InvariantCulture)}/"
+                        : $"/mock-tests/result/{mock.Id.ToString(CultureInfo.InvariantCulture)}/",
                     Data = new Dictionary<string, string>
                     {
                         ["score"] = scoreDisplay,
+                        ["kind"] = isPractice ? "practice" : "mock",
                     },
                 }));
             }

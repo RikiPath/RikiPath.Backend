@@ -108,9 +108,10 @@ public sealed class ContentExportService(
             if (test.ExamKind != ExamKind.FullMockTest && !ExamKindCompatibility.IsLegacyPractice(test.ExamKind))
                 return ApiResponse<ExportFileResult>.Forbidden("Không được phép xuất đề đánh giá năng lực.");
 
-            if (test.ExamKind == ExamKind.FullMockTest)
+            var isPracticeExam = ExamKindCompatibility.IsLegacyPractice(test.ExamKind);
+            if (test.ExamKind == ExamKind.FullMockTest || isPracticeExam)
             {
-                var hasCompletedMock = await unitOfWork.MockTestAttempts.Query().AsNoTracking()
+                var hasCompletedAttempt = await unitOfWork.MockTestAttempts.Query().AsNoTracking()
                     .AnyAsync(a => a.UserId == actorUserId &&
                                    !a.IsDeleted &&
                                    a.AttemptKind == AttemptKind.MockTest &&
@@ -118,11 +119,13 @@ public sealed class ContentExportService(
                                    (a.SectionResults!.Any(sr => sr.MockTestSection.MockTestId == examId) ||
                                     a.Answers!.Any(ans => ans.MockQuestion.MockTestSection.MockTestId == examId)),
                         ct);
-                if (!hasCompletedMock)
+                if (!hasCompletedAttempt)
                     return ApiResponse<ExportFileResult>.Fail(
-                        "Không thể tải PDF đề thi thử trước khi hoàn thành ít nhất một lượt thi.",
+                        isPracticeExam
+                            ? "Chỉ có thể tải PDF bộ đề luyện tập sau khi hoàn thành ít nhất một lượt làm bài."
+                            : "Không thể tải PDF đề thi thử trước khi hoàn thành ít nhất một lượt thi.",
                         HttpStatusCode.Forbidden,
-                        errorCode: "MOCK_TEST_PDF_REQUIRES_ATTEMPT");
+                        errorCode: isPracticeExam ? "PRACTICE_SET_PDF_REQUIRES_ATTEMPT" : "MOCK_TEST_PDF_REQUIRES_ATTEMPT");
             }
         }
 
