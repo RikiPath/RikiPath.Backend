@@ -75,7 +75,7 @@ namespace RikiPath.Application.Services
             AttemptKind attemptKind = AttemptKind.MockTest,
             bool isPlacementAssessment = false)
         {
-            if (attemptKind == AttemptKind.Placement || isPlacementAssessment || testExamKind == ExamKind.Placement)
+            if (attemptKind == AttemptKind.Placement || isPlacementAssessment)
                 return nameof(ExamKind.Placement);
             if (testExamKind.HasValue && IsPracticeExamKind(testExamKind.Value))
                 return ExamKindCompatibility.ToName(testExamKind.Value);
@@ -2039,8 +2039,6 @@ namespace RikiPath.Application.Services
                 var sections = (test.Sections ?? []).Where(s => !s.IsDeleted)
                     .OrderBy(s => s.SortOrder).ThenBy(s => s.Id)
                     .ToList();
-                // Mỗi câu hỏi thuộc một section; không còn tham chiếu ngân hàng câu hỏi độc lập.
-                var qOrder = 0;
                 var previewSections = sections.Select(section =>
                 {
                     var orderedQs = (section.Questions ?? []).Where(q => !q.IsDeleted)
@@ -2054,54 +2052,8 @@ namespace RikiPath.Application.Services
                         DurationMinutes = section.DurationMinutes,
                         QuestionCount = orderedQs.Count,
                         RequiresAudio = orderedQs.Any(q => !string.IsNullOrWhiteSpace(q.AudioUrl ?? q.Passage?.AudioUrl)),
-                        Questions = orderedQs.Select(question =>
-                        {
-                            qOrder++;
-                            var isConfidential = false;
-                            if (isConfidential)
-                            {
-                                return new PracticeSetPreviewQuestionResponse
-                                {
-                                    QuestionId = question.Id,
-                                    Order = qOrder,
-                                    QuestionText = "Câu hỏi thuộc phạm vi dùng chung với ngân hàng Thi thử JLPT — nội dung chi tiết chỉ hiển thị khi làm bài.",
-                                    QuestionType = question.QuestionType,
-                                    SkillName = section.LanguageSkill?.Name ?? string.Empty,
-                                    QuestionGroupTitle = question.QuestionGroupTitle,
-                                    HasAudio = !string.IsNullOrWhiteSpace(question.AudioUrl ?? question.Passage?.AudioUrl),
-                                    HasImage = !string.IsNullOrWhiteSpace(question.ImageUrl ?? question.Passage?.ImageUrl),
-                                    IsConfidentialRedacted = true,
-                                    Options = [],
-                                };
-                            }
-
-                            var interactionData = ParseJsonElement(question.InteractionDataJson);
-                            return new PracticeSetPreviewQuestionResponse
-                            {
-                                QuestionId = question.Id,
-                                Order = qOrder,
-                                QuestionText = question.QuestionText,
-                                QuestionType = question.QuestionType,
-                                SkillName = section.LanguageSkill?.Name ?? string.Empty,
-                                QuestionGroupTitle = question.QuestionGroupTitle,
-                                PassageId = question.PassageId,
-                                PassageTitle = question.Passage?.Title,
-                                PassageText = ResolvePassageText(question.Passage?.PassageText, interactionData),
-                                PassageInstructions = question.Passage?.Instructions,
-                                HasAudio = !string.IsNullOrWhiteSpace(question.AudioUrl ?? question.Passage?.AudioUrl),
-                                HasImage = !string.IsNullOrWhiteSpace(question.ImageUrl ?? question.Passage?.ImageUrl),
-                                IsConfidentialRedacted = false,
-                                // NEVER return IsCorrect, AnswerKey, Explanation, or AudioTranscript!
-                                Options = (question.Options ?? []).Where(o => !o.IsDeleted)
-                                    .OrderBy(o => o.SortOrder).ThenBy(o => o.Id)
-                                    .Select((o, idx) => new PracticeSetPreviewOptionResponse
-                                    {
-                                        Order = idx + 1,
-                                        OptionText = PublicOptionText(o, question.InteractionDataJson, idx),
-                                        HasImage = !string.IsNullOrWhiteSpace(o.ImageUrl),
-                                    }).ToList(),
-                            };
-                        }).ToList(),
+                        // Không trả nội dung câu hỏi/đáp án trước khi học viên làm bài.
+                        Questions = [],
                     };
                 }).ToList();
 
@@ -2273,7 +2225,7 @@ namespace RikiPath.Application.Services
                     item.CanStart = true;
                 }
 
-                item.CanDownloadPdf = featureGate.Allowed && (isPractice || completed.Count > 0);
+                item.CanDownloadPdf = featureGate.Allowed && completed.Count > 0;
             }
         }
 
@@ -2425,8 +2377,7 @@ namespace RikiPath.Application.Services
             foreach (var attempt in attempts)
             {
                 var isPlacementRow = attempt.AttemptKind == AttemptKind.Placement
-                    || attempt.IsPlacementAssessment
-                    || attempt.Test?.ExamKind == ExamKind.Placement;
+                    || attempt.IsPlacementAssessment;
 
                 if (!isPlacementRow && attempt.Test is null) continue;
 
