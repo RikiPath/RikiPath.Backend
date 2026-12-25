@@ -15,6 +15,8 @@ namespace RikiPath.Application
         ICertificateTypeRepository CertificateTypes { get; }
         ICertificateLevelRepository CertificateLevels { get; }
         ICertificateSectionRepository CertificateSections { get; }
+        IGenericRepository<CertificateGradingRubric> CertificateGradingRubrics { get; }
+        IGenericRepository<CertificateGradingCriterion> CertificateGradingCriteria { get; }
         ILanguageSkillRepository LanguageSkills { get; }
         IGenericRepository<PlacementAssessmentConfig> PlacementAssessmentConfigs { get; }
         IGenericRepository<PlacementAssessmentSkillConfig> PlacementAssessmentSkillConfigs { get; }
@@ -103,6 +105,7 @@ namespace RikiPath.Application
         IGenericRepository<StudyCoursePlan> StudyCoursePlans { get; }
         IGenericRepository<StudyCohort> StudyCohorts { get; }
         IGenericRepository<StudyCohortPreparationMaterial> StudyCohortPreparationMaterials { get; }
+        IGenericRepository<PreparationMaterialPack> PreparationMaterialPacks { get; }
         IGenericRepository<ClassQuiz> ClassQuizzes { get; }
         IGenericRepository<ClassQuizAssignment> ClassQuizAssignments { get; }
         IGenericRepository<CohortEnrollmentEntitlement> CohortEnrollmentEntitlements { get; }

@@ -6,11 +6,23 @@ namespace RikiPath.Application.IServices;
 public interface ICohortPreparationZipService
 {
     Task<ApiResponse<IReadOnlyList<LevelPreparationZipStatusResponse>>> ListLevelsAsync(
-        CancellationToken ct = default);
+        string? skillFocus = null, CancellationToken ct = default);
     Task<ApiResponse<LevelPreparationZipStatusResponse>> UploadLevelAsync(string level, Stream content,
-        CancellationToken ct = default);
+        string? skillFocus = null, CancellationToken ct = default);
     Task<ApiResponse<LevelPreparationZipDownloadResponse>> GetLevelAsync(string level,
-        CancellationToken ct = default);
+        string? skillFocus = null, CancellationToken ct = default);
+    Task<ApiResponse<IReadOnlyList<PreparationMaterialPackResponse>>> ListPacksAsync(
+        string? level = null, string? skillFocus = null, string? search = null, CancellationToken ct = default);
+    Task<ApiResponse<PreparationMaterialPackResponse>> CreatePackAsync(
+        string title, string? description, string? level, string? skillFocus, bool isDefaultForTrack,
+        string fileName, Stream content, CancellationToken ct = default);
+    Task<ApiResponse<PreparationMaterialPackResponse>> UpdatePackAsync(
+        int packId, string title, string? description, string? level, string? skillFocus, bool isDefaultForTrack,
+        string? fileName, Stream? content, CancellationToken ct = default);
+    Task<ApiResponse<PreparationMaterialPackDownloadResponse>> DownloadPackAsync(
+        int packId, CancellationToken ct = default);
+    Task<ApiResponse<object>> DeletePackAsync(
+        int packId, CancellationToken ct = default);
     Task<ApiResponse<CohortPreparationZipResponse>> UploadAsync(int cohortId, Stream content,
         CancellationToken ct = default);
     Task<ApiResponse<CohortPreparationZipResponse>> UploadValidatedForNewCohortAsync(int cohortId, Stream content,

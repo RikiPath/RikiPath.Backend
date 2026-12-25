@@ -508,6 +508,7 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
         c.MentorId, MentorName = $"{c.Mentor?.FirstName} {c.Mentor?.LastName}".Trim(),
         MentorAvatarUrl = c.Mentor?.AvatarUrl,
         CohortStatus = cohortMeta?.CohortStatus ?? c.Cohort?.Status,
+        CohortSkillFocus = c.Cohort?.SkillFocus ?? CohortSkillFocuses.Jlpt,
         CohortCapacity = cohortMeta?.CohortCapacity ?? c.CapacitySnapshot ?? c.Cohort?.CapacitySnapshot ?? c.Cohort?.Capacity,
         CohortConfirmedEnrolledCount = cohortMeta?.CohortConfirmedEnrolledCount,
         CohortEnrollmentClosesAtUtc = cohortMeta?.CohortEnrollmentClosesAtUtc,

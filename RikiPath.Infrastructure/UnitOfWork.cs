@@ -14,6 +14,7 @@ namespace RikiPath.Infrastructure
         public IGenericRepository<StudyCoursePlan> StudyCoursePlans { get; }
         public IGenericRepository<StudyCohort> StudyCohorts { get; }
         public IGenericRepository<StudyCohortPreparationMaterial> StudyCohortPreparationMaterials { get; }
+        public IGenericRepository<PreparationMaterialPack> PreparationMaterialPacks { get; }
         public IGenericRepository<ClassQuiz> ClassQuizzes { get; }
         public IGenericRepository<ClassQuizAssignment> ClassQuizAssignments { get; }
         public IGenericRepository<CohortEnrollmentEntitlement> CohortEnrollmentEntitlements { get; }
@@ -38,6 +39,8 @@ namespace RikiPath.Infrastructure
         public ICertificateTypeRepository CertificateTypes { get; }
         public ICertificateLevelRepository CertificateLevels { get; }
         public ICertificateSectionRepository CertificateSections { get; }
+        public IGenericRepository<CertificateGradingRubric> CertificateGradingRubrics { get; }
+        public IGenericRepository<CertificateGradingCriterion> CertificateGradingCriteria { get; }
         public ILanguageSkillRepository LanguageSkills { get; }
         public IGenericRepository<PlacementAssessmentConfig> PlacementAssessmentConfigs { get; }
         public IGenericRepository<PlacementAssessmentSkillConfig> PlacementAssessmentSkillConfigs { get; }
@@ -128,6 +131,7 @@ namespace RikiPath.Infrastructure
             StudyCoursePlans = new GenericRepository<StudyCoursePlan>(_context);
             StudyCohorts = new GenericRepository<StudyCohort>(_context);
             StudyCohortPreparationMaterials = new GenericRepository<StudyCohortPreparationMaterial>(_context);
+            PreparationMaterialPacks = new GenericRepository<PreparationMaterialPack>(_context);
             ClassQuizzes = new GenericRepository<ClassQuiz>(_context);
             ClassQuizAssignments = new GenericRepository<ClassQuizAssignment>(_context);
             CohortEnrollmentEntitlements = new GenericRepository<CohortEnrollmentEntitlement>(_context);
@@ -151,6 +155,8 @@ namespace RikiPath.Infrastructure
             CertificateTypes = new CertificateTypeRepository(_context);
             CertificateLevels = new CertificateLevelRepository(_context);
             CertificateSections = new CertificateSectionRepository(_context);
+            CertificateGradingRubrics = new GenericRepository<CertificateGradingRubric>(_context);
+            CertificateGradingCriteria = new GenericRepository<CertificateGradingCriterion>(_context);
             LanguageSkills = new LanguageSkillRepository(_context);
             PlacementAssessmentConfigs = new GenericRepository<PlacementAssessmentConfig>(_context);
             PlacementAssessmentSkillConfigs = new GenericRepository<PlacementAssessmentSkillConfig>(_context);

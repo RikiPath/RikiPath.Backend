@@ -120,6 +120,39 @@ public sealed class AdminLanguageSkillService(
     public Task<ApiResponse<LanguageSkillAdminResponse>> RestoreAsync(int id, int adminId, CancellationToken ct)
         => ChangeArchiveStateAsync(id, adminId, archived: false, ct);
 
+    public async Task<ApiResponse<object>> DeletePermanentlyAsync(int id, int adminId, CancellationToken ct)
+    {
+        if (id <= 0) return ApiResponse<object>.Fail("Id LanguageSkill phải là số nguyên dương.", HttpStatusCode.BadRequest);
+        try
+        {
+            ApiResponse<object>? result = null;
+            await uow.ExecuteInTransactionAsync(async token =>
+            {
+                var entity = await uow.LanguageSkills.GetByIdAsync(id, token);
+                if (entity is null) { result = ApiResponse<object>.NotFound("Không tìm thấy LanguageSkill."); return; }
+                var before = AuditView(entity);
+                uow.LanguageSkills.Remove(entity);
+                await uow.SaveChangesAsync(token);
+                await AdminCertificateCatalogAudit.WriteAsync(uow, adminId, "LanguageSkill", id, "Deleted", before, null, token);
+                await uow.SaveChangesAsync(token);
+                result = ApiResponse<object>.Success(new { id, deleted = true });
+            }, ct);
+            return result ?? ApiResponse<object>.Fail("Không thể xóa LanguageSkill.", HttpStatusCode.InternalServerError);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (DbUpdateException)
+        {
+            return ApiResponse<object>.Fail(
+                "Không thể xóa kỹ năng vì đang được sử dụng bởi bài học, câu hỏi hoặc đề thi. Bạn có thể chọn Lưu trữ thay thế.",
+                HttpStatusCode.Conflict, "LANGUAGE_SKILL_IN_USE");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Không thể xóa LanguageSkill {Id}.", id);
+            return ApiResponse<object>.Fail("Không thể xóa LanguageSkill.", HttpStatusCode.InternalServerError);
+        }
+    }
+
     private async Task<ApiResponse<LanguageSkillAdminResponse>> ChangeArchiveStateAsync(int id, int adminId, bool archived, CancellationToken ct)
     {
         if (id <= 0) return Invalid("Id LanguageSkill phải là số nguyên dương.");

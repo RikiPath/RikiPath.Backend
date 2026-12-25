@@ -133,6 +133,39 @@ public sealed class AdminCertificateLevelService(
     public Task<ApiResponse<CertificateLevelAdminResponse>> RestoreAsync(int id, int expectedRevision, int adminId, CancellationToken ct)
         => ChangeArchiveStateAsync(id, expectedRevision, adminId, archived: false, ct);
 
+    public async Task<ApiResponse<object>> DeletePermanentlyAsync(int id, int adminId, CancellationToken ct)
+    {
+        if (id <= 0) return ApiResponse<object>.Fail("Id CertificateLevel phải là số nguyên dương.", HttpStatusCode.BadRequest);
+        try
+        {
+            ApiResponse<object>? result = null;
+            await uow.ExecuteInTransactionAsync(async token =>
+            {
+                var entity = await uow.CertificateLevels.GetByIdAsync(id, token);
+                if (entity is null) { result = ApiResponse<object>.NotFound("Không tìm thấy CertificateLevel."); return; }
+                var before = AuditView(entity);
+                uow.CertificateLevels.Remove(entity);
+                await uow.SaveChangesAsync(token);
+                await AdminCertificateCatalogAudit.WriteAsync(uow, adminId, "CertificateLevel", id, "Deleted", before, null, token);
+                await uow.SaveChangesAsync(token);
+                result = ApiResponse<object>.Success(new { id, deleted = true });
+            }, ct);
+            return result ?? ApiResponse<object>.Fail("Không thể xóa CertificateLevel.", HttpStatusCode.InternalServerError);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (DbUpdateException)
+        {
+            return ApiResponse<object>.Fail(
+                "Không thể xóa cấp độ vì đang được sử dụng bởi bài học, đề thi, phần thi hoặc lộ trình học. Bạn có thể chọn Lưu trữ thay thế.",
+                HttpStatusCode.Conflict, "CERTIFICATE_LEVEL_IN_USE");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Không thể xóa CertificateLevel {Id}.", id);
+            return ApiResponse<object>.Fail("Không thể xóa CertificateLevel.", HttpStatusCode.InternalServerError);
+        }
+    }
+
     private async Task<ApiResponse<CertificateLevelAdminResponse>> ChangeArchiveStateAsync(int id, int expectedRevision, int adminId, bool archived, CancellationToken ct)
     {
         if (id <= 0 || expectedRevision <= 0) return Invalid("Id và ExpectedRevision phải là số nguyên dương.");

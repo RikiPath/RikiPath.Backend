@@ -42,5 +42,10 @@ public sealed class AdminLanguageSkillsController(IAdminLanguageSkillService ser
     public async Task<IActionResult> Restore(int id, CancellationToken ct)
         => Respond(await service.RestoreAsync(id, claims.GetUserClaim().Id, ct));
 
+    [HttpDelete("{id:int}/permanent")]
+    [ProducesResponseType(typeof(ApiResponse<object>), 200)]
+    public async Task<IActionResult> DeletePermanently(int id, CancellationToken ct)
+        => Respond(await service.DeletePermanentlyAsync(id, claims.GetUserClaim().Id, ct));
+
     private ObjectResult Respond<T>(ApiResponse<T> response) => StatusCode(response.StatusCode, response);
 }

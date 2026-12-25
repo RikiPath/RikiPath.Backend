@@ -141,9 +141,12 @@ public sealed partial class StudyCourseService
             : level.Trim().ToUpperInvariant();
         if (normalizedLevel is not null)
         {
-            Rule(MentorSlotPolicy.IsSupportedClassLevel(normalizedLevel),
+            var levelExists = await uow.CertificateLevels.Query().AsNoTracking()
+                .AnyAsync(x => x.Code.ToUpper() == normalizedLevel && !x.IsDeleted
+                    && !x.CertificateType.IsDeleted && x.CertificateType.IsActive, ct);
+            Rule(levelExists,
                 "AVAILABILITY_OVERVIEW_LEVEL_INVALID",
-                "Cấp độ JLPT lọc phải thuộc N5–N2.");
+                "Cấp độ lọc không tồn tại hoặc chưa được kích hoạt.");
         }
 
         var policy = await CurrentPolicyAsync(ct);

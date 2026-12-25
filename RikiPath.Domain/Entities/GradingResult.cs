@@ -11,6 +11,8 @@ namespace RikiPath.Domain.Entities
         public PracticeSubmission? PracticeSubmission { get; set; }
         public int? HomeworkSubmissionId { get; set; }
         public HomeworkSubmission? HomeworkSubmission { get; set; }
+        public int? RubricId { get; set; }
+        public CertificateGradingRubric? Rubric { get; set; }
 
         public double? OverallScore { get; set; }
         public string FeedbackJson { get; set; }

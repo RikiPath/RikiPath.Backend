@@ -14,6 +14,7 @@ public static class MockTestScoringPolicy
 {
     public const string ScoreTypePractice10 = "PRACTICE_SCALE_10";
     public const string ScoreTypeMock180 = "JLPT_MOCK_180";
+    public const string ScoreTypeCertificateRubric = "CERTIFICATE_RUBRIC";
     public const string ScoreTypeLegacyPercent = "LEGACY_PERCENT";
 
     public const string RoundingPractice = "ROUND_HALF_UP_2DEC";
@@ -45,7 +46,9 @@ public static class MockTestScoringPolicy
         int CorrectCount,
         int TotalCount,
         double RawScore,
-        double MaxRawScore);
+        double MaxRawScore,
+        int? CertificateSectionId = null,
+        string? CertificateSectionCode = null);
 
     private static readonly IReadOnlyDictionary<string, JlptMockSpec> MockSpecs =
         new Dictionary<string, JlptMockSpec>(StringComparer.OrdinalIgnoreCase)
@@ -142,7 +145,8 @@ public static class MockTestScoringPolicy
             string? examKind,
             string? jlptLevelCode,
             IReadOnlyList<MockQuestion> questions,
-            IReadOnlyDictionary<int, bool> correctByQuestion)
+            IReadOnlyDictionary<int, bool> correctByQuestion,
+            CertificateGradingRubric? dbRubric = null)
     {
         var grouped = questions
             .Where(q => q.MockTestSection is not null)
@@ -216,7 +220,9 @@ public static class MockTestScoringPolicy
             g.Correct,
             g.Total,
             g.RawScore,
-            g.MaxRawScore)).ToList();
+            g.MaxRawScore,
+            g.Section.CertificateSectionId,
+            g.Section.CertificateSection?.Code)).ToList();
 
         var scoring = EvaluateFromSections(
             examKind,
@@ -224,7 +230,8 @@ public static class MockTestScoringPolicy
             inputs,
             totalCorrect: grouped.Sum(g => g.Correct),
             totalQuestions: grouped.Sum(g => g.Total),
-            fallbackAccuracyPercent: overallAccuracy);
+            fallbackAccuracyPercent: overallAccuracy,
+            dbRubric: dbRubric);
 
         return (entities, responses, overallAccuracy, totalRaw, totalMaxRaw, scoring);
     }
@@ -235,7 +242,8 @@ public static class MockTestScoringPolicy
         IEnumerable<MockTestSectionResult> sectionResults,
         int totalCorrect,
         int totalQuestions,
-        double? fallbackAccuracyPercent = null)
+        double? fallbackAccuracyPercent = null,
+        CertificateGradingRubric? dbRubric = null)
     {
         var inputs = sectionResults
             .Select(r =>
@@ -253,7 +261,9 @@ public static class MockTestScoringPolicy
                     r.CorrectCount,
                     total,
                     earned,
-                    total);
+                    total,
+                    r.MockTestSection?.CertificateSectionId,
+                    r.MockTestSection?.CertificateSection?.Code);
             })
             .ToList();
 
@@ -263,7 +273,8 @@ public static class MockTestScoringPolicy
             inputs,
             totalCorrect,
             totalQuestions,
-            fallbackAccuracyPercent);
+            fallbackAccuracyPercent,
+            dbRubric);
     }
 
     public static MockAttemptScoringSummary EvaluateFromSections(
@@ -272,7 +283,8 @@ public static class MockTestScoringPolicy
         IReadOnlyList<TestSectionScoreInput> sections,
         int totalCorrect,
         int totalQuestions,
-        double? fallbackAccuracyPercent = null)
+        double? fallbackAccuracyPercent = null,
+        CertificateGradingRubric? dbRubric = null)
     {
         var level = jlptLevelCode?.Trim().ToUpperInvariant() ?? string.Empty;
         var hasSections = sections.Count > 0 && sections.Sum(s => s.MaxRawScore) > 0d;
@@ -341,8 +353,15 @@ public static class MockTestScoringPolicy
             };
         }
 
-        // FullMockTest -> JLPT N5-N2 simulated 180-point scoring
-        var spec = TryGetMockSpec(level);
+        // FullMockTest -> ưu tiên dùng Rubric do Admin cấu hình trong DB (hỗ trợ cả JLPT, JSST, Kanken và chứng chỉ mới).
+        var isJlptLevel = TryGetMockSpec(level) is not null;
+        if (dbRubric is not null && !isJlptLevel)
+        {
+            return EvaluateWithCustomCertificateRubric(
+                dbRubric, level, sections, rawEarned, rawMax, accuracyPercent, hasSections);
+        }
+
+        var spec = ResolveJlptSpec(level, dbRubric);
         if (spec is null || !hasSections)
         {
             return new MockAttemptScoringSummary
@@ -580,4 +599,208 @@ public static class MockTestScoringPolicy
 
     public static string FormatScore(double value) =>
         Math.Round(value, 2, MidpointRounding.AwayFromZero).ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static JlptMockSpec? ResolveJlptSpec(string level, CertificateGradingRubric? dbRubric)
+    {
+        var fallback = TryGetMockSpec(level);
+        if (dbRubric is null || fallback is null) return fallback;
+
+        var criteria = (dbRubric.Criteria ?? [])
+            .Where(c => !c.IsDeleted)
+            .OrderBy(c => c.SortOrder)
+            .ToList();
+        if (criteria.Count == 0) return fallback;
+
+        var overriddenSections = fallback.Sections.Select(sec =>
+        {
+            var match = criteria.FirstOrDefault(c =>
+                string.Equals(c.Code, sec.Key, StringComparison.OrdinalIgnoreCase));
+            return match is null
+                ? sec
+                : new JlptScoringSectionSpec(
+                    sec.Key,
+                    string.IsNullOrWhiteSpace(match.Name) ? sec.Title : match.Name,
+                    Math.Max(1, (int)Math.Round(match.MaxScore)),
+                    Math.Max(0, (int)Math.Round(match.PassingScore ?? sec.PassScore)));
+        }).ToList();
+
+        return new JlptMockSpec(
+            fallback.LevelCode,
+            Math.Max(1, (int)Math.Round(dbRubric.MaxTotalScore)),
+            Math.Max(0, (int)Math.Round(dbRubric.PassingScore ?? fallback.OverallPassScore)),
+            overriddenSections);
+    }
+
+    private static MockAttemptScoringSummary EvaluateWithCustomCertificateRubric(
+        CertificateGradingRubric rubric,
+        string levelCode,
+        IReadOnlyList<TestSectionScoreInput> sections,
+        double rawEarned,
+        double rawMax,
+        double accuracyPercent,
+        bool hasSections)
+    {
+        var certLabel = !string.IsNullOrWhiteSpace(rubric.ReferenceStandard)
+            ? rubric.ReferenceStandard.Trim()
+            : rubric.Name.Trim();
+        var maxTotal = rubric.MaxTotalScore > 0 ? rubric.MaxTotalScore : 100d;
+        var passTotal = rubric.PassingScore;
+        var criteria = (rubric.Criteria ?? [])
+            .Where(c => !c.IsDeleted)
+            .OrderBy(c => c.SortOrder)
+            .ThenBy(c => c.Id)
+            .ToList();
+
+        if (!hasSections || criteria.Count == 0)
+        {
+            return new MockAttemptScoringSummary
+            {
+                ScoreType = ScoreTypeCertificateRubric,
+                JlptLevelCode = levelCode,
+                RawScore = rawEarned,
+                MaxRawScore = rawMax,
+                AccuracyPercent = accuracyPercent,
+                NormalizedScore = Math.Round((accuracyPercent / 100d) * maxTotal, 2, MidpointRounding.AwayFromZero),
+                NormalizedMaxScore = Math.Max(1, (int)Math.Round(maxTotal, MidpointRounding.AwayFromZero)),
+                PassingScore = passTotal.HasValue ? (int?)Math.Round(passTotal.Value, MidpointRounding.AwayFromZero) : null,
+                IsPassStatusApplicable = false,
+                SimulatedPassed = null,
+                PassStatusCode = "INCOMPLETE_STRUCTURE",
+                PassStatusLabel = $"Chưa đủ dữ liệu đánh giá theo chuẩn {certLabel}",
+                PerformanceTone = "warning",
+                IsScoringValid = false,
+                RoundingPolicy = RoundingMock,
+                Disclaimer = $"Kết quả thi thử được chấm tự động theo bộ tiêu chí {certLabel} do quản trị viên cấu hình.",
+            };
+        }
+
+        var buckets = criteria.ToDictionary(c => c.Id, _ => (Raw: 0d, Max: 0d, Correct: 0, Total: 0));
+        foreach (var sec in sections)
+        {
+            var matched = MatchCriterionForSection(criteria, sec);
+            if (matched is null) continue;
+            var cur = buckets[matched.Id];
+            buckets[matched.Id] = (
+                cur.Raw + sec.RawScore,
+                cur.Max + sec.MaxRawScore,
+                cur.Correct + sec.CorrectCount,
+                cur.Total + sec.TotalCount);
+        }
+
+        var scoringSections = new List<MockScoringSectionResponse>(criteria.Count);
+        var failedSections = new List<MockScoringSectionResponse>();
+        double totalScore = 0d;
+
+        foreach (var c in criteria)
+        {
+            var agg = buckets[c.Id];
+            var hasValidData = agg.Max > 0d && agg.Total > 0;
+            var secAccuracy = agg.Max > 0d ? Math.Round(agg.Raw * 100d / agg.Max, 2, MidpointRounding.AwayFromZero) : 0d;
+            var secScore = agg.Max > 0d
+                ? Math.Clamp(Math.Round((agg.Raw / agg.Max) * c.MaxScore, 1, MidpointRounding.AwayFromZero), 0d, c.MaxScore)
+                : 0d;
+            var secPassed = !c.PassingScore.HasValue || (hasValidData && secScore >= c.PassingScore.Value);
+
+            var item = new MockScoringSectionResponse
+            {
+                SectionKey = c.Code,
+                Title = c.Name,
+                Score = secScore,
+                MaxScore = Math.Max(1, (int)Math.Round(c.MaxScore, MidpointRounding.AwayFromZero)),
+                PassScore = c.PassingScore.HasValue ? (int)Math.Round(c.PassingScore.Value, MidpointRounding.AwayFromZero) : 0,
+                IsPassed = secPassed,
+                IsRequired = c.IsRequired,
+                HasValidData = hasValidData,
+                RawScore = Math.Round(agg.Raw, 2, MidpointRounding.AwayFromZero),
+                MaxRawScore = Math.Round(agg.Max, 2, MidpointRounding.AwayFromZero),
+                AccuracyPercent = secAccuracy,
+                CorrectCount = agg.Correct,
+                TotalCount = agg.Total,
+            };
+            scoringSections.Add(item);
+            totalScore += secScore;
+            if (c.PassingScore.HasValue && !secPassed && hasValidData)
+                failedSections.Add(item);
+        }
+
+        totalScore = Math.Round(totalScore, 1, MidpointRounding.AwayFromZero);
+        var normalizedPercent = maxTotal > 0 ? Math.Clamp((totalScore / maxTotal) * 100d, 0d, 100d) : accuracyPercent;
+        var bands = CertificateGradingRubricService.ParseBands(rubric.ScoringBandsJson);
+        var resolvedBand = AiEvaluationVerificationHelper.ResolveBand(normalizedPercent, bands, certLabel);
+
+        var hasPassRule = passTotal.HasValue;
+        var meetsOverall = !hasPassRule || totalScore >= passTotal!.Value;
+        var passed = meetsOverall && failedSections.Count == 0;
+        var failureReasons = new List<string>();
+        if (hasPassRule && !meetsOverall)
+        {
+            failureReasons.Add(
+                $"Tổng điểm đạt {FormatScore(totalScore)}/{FormatScore(maxTotal)} điểm (chưa đạt ngưỡng {FormatScore(passTotal!.Value)}/{FormatScore(maxTotal)} theo chuẩn {certLabel}).");
+        }
+        foreach (var fs in failedSections)
+        {
+            failureReasons.Add(
+                $"Phần {fs.Title} đạt {FormatScore(fs.Score)}/{FormatScore(fs.MaxScore)} điểm (dưới điểm tối thiểu {FormatScore(fs.PassScore)}/{FormatScore(fs.MaxScore)}).");
+        }
+
+        return new MockAttemptScoringSummary
+        {
+            ScoreType = ScoreTypeCertificateRubric,
+            JlptLevelCode = levelCode,
+            RawScore = rawEarned,
+            MaxRawScore = rawMax,
+            AccuracyPercent = accuracyPercent,
+            NormalizedScore = totalScore,
+            NormalizedMaxScore = Math.Max(1, (int)Math.Round(maxTotal, MidpointRounding.AwayFromZero)),
+            PassingScore = passTotal.HasValue ? (int?)Math.Round(passTotal.Value, MidpointRounding.AwayFromZero) : null,
+            IsPassStatusApplicable = hasPassRule,
+            SimulatedPassed = hasPassRule ? passed : null,
+            PassStatusCode = hasPassRule ? (passed ? "SIMULATED_PASSED" : "SIMULATED_FAILED") : "BAND_AWARDED",
+            PassStatusLabel = hasPassRule
+                ? (passed ? "Đạt chuẩn" : "Chưa đạt")
+                : (resolvedBand?.Label ?? "Đã xếp hạng"),
+            PerformanceBand = resolvedBand?.Code,
+            PerformanceLabel = resolvedBand?.Label,
+            PerformanceTone = hasPassRule ? (passed ? "success" : "danger") : "info",
+            IsScoringValid = true,
+            RoundingPolicy = RoundingMock,
+            Disclaimer = $"Kết quả thi thử được chấm tự động theo bộ tiêu chí {certLabel} do quản trị viên cấu hình.",
+            FailureReasons = failureReasons,
+            ScoringSections = scoringSections,
+        };
+    }
+
+    private static CertificateGradingCriterion? MatchCriterionForSection(
+        IReadOnlyList<CertificateGradingCriterion> criteria,
+        TestSectionScoreInput sec)
+    {
+        if (sec.CertificateSectionId is > 0)
+        {
+            var bySecId = criteria.FirstOrDefault(c => c.CertificateSectionId == sec.CertificateSectionId.Value);
+            if (bySecId is not null) return bySecId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(sec.CertificateSectionCode))
+        {
+            var secCode = sec.CertificateSectionCode.Trim();
+            var exactCode = criteria.FirstOrDefault(c =>
+                string.Equals(c.Code, secCode, StringComparison.OrdinalIgnoreCase));
+            if (exactCode is not null) return exactCode;
+
+            var suffixMatch = criteria.FirstOrDefault(c =>
+                secCode.EndsWith("_" + c.Code, StringComparison.OrdinalIgnoreCase)
+                || secCode.Contains(c.Code, StringComparison.OrdinalIgnoreCase));
+            if (suffixMatch is not null) return suffixMatch;
+        }
+
+        if (!string.IsNullOrWhiteSpace(sec.SectionTitle))
+        {
+            var byTitle = criteria.FirstOrDefault(c =>
+                sec.SectionTitle.Contains(c.Name, StringComparison.OrdinalIgnoreCase)
+                || c.Name.Contains(sec.SectionTitle, StringComparison.OrdinalIgnoreCase));
+            if (byTitle is not null) return byTitle;
+        }
+
+        return criteria.Count == 1 ? criteria[0] : null;
+    }
 }

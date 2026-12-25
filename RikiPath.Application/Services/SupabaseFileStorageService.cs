@@ -351,24 +351,45 @@ namespace RikiPath.Application.Services
         private static string EscapeObjectPath(string objectPath)
             => string.Join('/', objectPath.Split('/').Select(Uri.EscapeDataString));
 
-        private static string LevelPreparationPath(string level)
+        private static string LevelPreparationPath(string level, string? skillFocus = null)
         {
             if (!RikiPath.Domain.MentorScheduling.MentorSlotPolicy.IsSupportedClassLevel(level))
                 throw new ArgumentException("Cấp độ lớp không hợp lệ.", nameof(level));
-            return $"level-preparation/{level.Trim().ToUpperInvariant()}/materials.zip";
+            var normalizedLevel = level.Trim().ToUpperInvariant();
+            var normalizedFocus = RikiPath.Domain.Entities.CohortSkillFocuses.Normalize(skillFocus)
+                ?? throw new ArgumentException("Trọng tâm lớp học không hợp lệ.", nameof(skillFocus));
+            return string.Equals(normalizedFocus, RikiPath.Domain.Entities.CohortSkillFocuses.Jlpt, StringComparison.OrdinalIgnoreCase)
+                ? $"level-preparation/{normalizedLevel}/materials.zip"
+                : $"level-preparation/{normalizedLevel}/{normalizedFocus.ToLowerInvariant()}/materials.zip";
         }
 
         public Task<string> UploadLevelPreparationZipAsync(string level, Stream contentStream,
-            CancellationToken cancellationToken)
-            => UploadPrivatePreparationZipAsync(LevelPreparationPath(level), contentStream, cancellationToken);
+            CancellationToken cancellationToken, string? skillFocus = null)
+            => UploadPrivatePreparationZipAsync(LevelPreparationPath(level, skillFocus), contentStream, cancellationToken);
 
-        public Task<bool> LevelPreparationZipExistsAsync(string level, CancellationToken cancellationToken)
-            => PrivatePreparationZipExistsAsync(LevelPreparationPath(level), cancellationToken);
+        public Task<bool> LevelPreparationZipExistsAsync(string level, CancellationToken cancellationToken, string? skillFocus = null)
+            => PrivatePreparationZipExistsAsync(LevelPreparationPath(level, skillFocus), cancellationToken);
 
         public async Task<string?> GetLevelPreparationZipDownloadUrlAsync(string level,
+            CancellationToken cancellationToken, string? skillFocus = null)
+        {
+            var objectPath = LevelPreparationPath(level, skillFocus);
+            if (!await PrivatePreparationZipExistsAsync(objectPath, cancellationToken)) return null;
+            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
+            return await SignObjectAsync(bucket, objectPath, cancellationToken);
+        }
+
+        public static string PreparationLibraryPath(Guid fileKey)
+            => $"preparation-library/{fileKey:N}.zip";
+
+        public Task<string> UploadPreparationLibraryZipAsync(Guid fileKey, Stream contentStream,
+            CancellationToken cancellationToken)
+            => UploadPrivatePreparationZipAsync(PreparationLibraryPath(fileKey), contentStream, cancellationToken);
+
+        public async Task<string?> GetPrivateObjectDownloadUrlAsync(string objectPath,
             CancellationToken cancellationToken)
         {
-            var objectPath = LevelPreparationPath(level);
+            if (string.IsNullOrWhiteSpace(objectPath)) return null;
             if (!await PrivatePreparationZipExistsAsync(objectPath, cancellationToken)) return null;
             var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
             return await SignObjectAsync(bucket, objectPath, cancellationToken);

@@ -346,6 +346,13 @@ public sealed class ContentSeedSnapshotService(
                                 }
 
                                 var converted = ConvertJsonElement(jsonVal, col);
+                                // Snapshot chỉ chứa bảng nội dung, không chứa ContentApprovalRequests;
+                                // đặt IsManagedWorkflow = false để các đề đã xuất không bị lọc nhầm là "chưa duyệt".
+                                if (string.Equals(table.TableName, "MockTests", StringComparison.OrdinalIgnoreCase) &&
+                                    string.Equals(col.ColumnName, "IsManagedWorkflow", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    converted = false;
+                                }
                                 if (selfFkCol is not null && singlePk is not null && string.Equals(col.ColumnName, selfFkCol.ColumnName, StringComparison.OrdinalIgnoreCase))
                                 {
                                     deferredFk = converted;

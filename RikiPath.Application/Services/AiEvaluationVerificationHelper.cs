@@ -125,10 +125,15 @@ public static class AiEvaluationVerificationHelper
             : AiPromptTemplatesSettings.CreateDefaultWritingBands();
 
         var sb = new StringBuilder(basePrompt);
+        var hasExplicitKanjiCriterion = criteria.Any(c =>
+            c.Name.Contains("Kanji", StringComparison.OrdinalIgnoreCase)
+            || c.Name.Contains("Hán tự", StringComparison.OrdinalIgnoreCase));
         sb.AppendLine();
         sb.AppendLine();
         if (!string.IsNullOrWhiteSpace(prompts.WritingReferenceStandard))
             sb.AppendLine($"[KHUNG TIÊU CHÍ THAM CHIẾU DO ADMIN CẤU HÌNH]: {prompts.WritingReferenceStandard.Trim()}");
+        if (hasExplicitKanjiCriterion)
+            sb.AppendLine("[LƯU Ý TIÊU CHÍ KANJI]: Bộ tiêu chí hiện tại (VD: chuẩn Kanken) CÓ chấm điểm trực tiếp cho tiêu chí Kanji/Hán tự. Hãy chấm điểm chính xác tiêu chí Kanji theo thang điểm và trọng số bên dưới (bỏ qua quy tắc cấm chấm điểm Kanji ở prompt chung).");
         sb.AppendLine("[DANH SÁCH TIÊU CHÍ CHẤM BÀI VIẾT BẮT BUỘC DO ADMIN CẤU HÌNH]");
         sb.AppendLine($"Phải trả đúng {criteria.Count} tiêu chí với chính xác tên sau:");
         foreach (var c in criteria)
@@ -449,10 +454,13 @@ public static class AiEvaluationVerificationHelper
                 });
             }
 
+            var hasExplicitKanjiCriterion = configuredCriteria.Any(c =>
+                c.Name.Contains("Kanji", StringComparison.OrdinalIgnoreCase)
+                || c.Name.Contains("Hán tự", StringComparison.OrdinalIgnoreCase));
             var effectiveWritingPrompt = string.IsNullOrWhiteSpace(prompts.EssayGradingSystemPrompt)
                 ? AiPromptTemplatesSettings.DefaultEssayGradingSystemPrompt
                 : prompts.EssayGradingSystemPrompt;
-            if (effectiveWritingPrompt.Contains("Cách dùng Kanji:", StringComparison.OrdinalIgnoreCase))
+            if (!hasExplicitKanjiCriterion && effectiveWritingPrompt.Contains("Cách dùng Kanji:", StringComparison.OrdinalIgnoreCase))
             {
                 var kanjiAssessmentCount = (parsed.Strengths ?? [])
                     .Concat(parsed.Improvements ?? [])

@@ -59,6 +59,12 @@ public sealed class RequestObservabilityAndSecurityMiddleware(
                 "Security/throttle response {StatusCode} on {Method} {Path} in {ElapsedMs}ms correlation={CorrelationId}",
                 statusCode, method, path, elapsedMs, correlationId);
         }
+        else if (statusCode == 409)
+        {
+            logger.LogWarning(
+                "Business conflict response {StatusCode} on {Method} {Path} in {ElapsedMs}ms correlation={CorrelationId}",
+                statusCode, method, path, elapsedMs, correlationId);
+        }
     }
 
     private static bool IsSafeCorrelationId(string? value)

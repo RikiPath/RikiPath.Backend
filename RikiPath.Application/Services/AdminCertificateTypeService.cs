@@ -123,6 +123,48 @@ public sealed class AdminCertificateTypeService(
     public Task<ApiResponse<CertificateTypeAdminResponse>> RestoreAsync(int id, int expectedRevision, int adminId, CancellationToken ct)
         => ChangeArchiveStateAsync(id, expectedRevision, adminId, archived: false, ct);
 
+    public async Task<ApiResponse<object>> DeletePermanentlyAsync(int id, int adminId, CancellationToken ct)
+    {
+        if (id <= 0) return ApiResponse<object>.Fail("Id CertificateType phải là số nguyên dương.", HttpStatusCode.BadRequest);
+        try
+        {
+            ApiResponse<object>? result = null;
+            await uow.ExecuteInTransactionAsync(async token =>
+            {
+                var entity = await uow.CertificateTypes.GetByIdAsync(id, token);
+                if (entity is null) { result = ApiResponse<object>.NotFound("Không tìm thấy CertificateType."); return; }
+                var hasLevels = await uow.CertificateLevels.Query().AsNoTracking()
+                    .AnyAsync(l => l.CertificateTypeId == id, token);
+                if (hasLevels)
+                {
+                    result = ApiResponse<object>.Fail(
+                        "Không thể xóa chứng chỉ vì vẫn còn cấp độ trực thuộc. Hãy xóa các cấp độ trước hoặc chọn Lưu trữ.",
+                        HttpStatusCode.Conflict, "CERTIFICATE_TYPE_IN_USE");
+                    return;
+                }
+                var before = AuditView(entity);
+                uow.CertificateTypes.Remove(entity);
+                await uow.SaveChangesAsync(token);
+                await AdminCertificateCatalogAudit.WriteAsync(uow, adminId, "CertificateType", id, "Deleted", before, null, token);
+                await uow.SaveChangesAsync(token);
+                result = ApiResponse<object>.Success(new { id, deleted = true });
+            }, ct);
+            return result ?? ApiResponse<object>.Fail("Không thể xóa CertificateType.", HttpStatusCode.InternalServerError);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (DbUpdateException)
+        {
+            return ApiResponse<object>.Fail(
+                "Không thể xóa chứng chỉ vì đang được sử dụng bởi dữ liệu khác. Bạn có thể chọn Lưu trữ thay thế.",
+                HttpStatusCode.Conflict, "CERTIFICATE_TYPE_IN_USE");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Không thể xóa CertificateType {Id}.", id);
+            return ApiResponse<object>.Fail("Không thể xóa CertificateType.", HttpStatusCode.InternalServerError);
+        }
+    }
+
     private async Task<ApiResponse<CertificateTypeAdminResponse>> ChangeArchiveStateAsync(int id, int expectedRevision, int adminId, bool archived, CancellationToken ct)
     {
         if (id <= 0 || expectedRevision <= 0) return Invalid("Id và ExpectedRevision phải là số nguyên dương.");

@@ -14,6 +14,7 @@ namespace RikiPath.Application.Responses.AdminConfig
     {
         public int Id { get; set; }
         public string Code { get; set; } = string.Empty;
+        public string? CertificateTypeName { get; set; }
         public string? Description { get; set; }
         public int SortOrder { get; set; }
     }

@@ -393,6 +393,1248 @@ namespace RikiPath.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.CertificateGradingCriterion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("CertificateSectionId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("EvaluationSource")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsRequired")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<double>("MaxScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<Guid?>("ModifiedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<double?>("PassingScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("RubricId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<int>("WeightPercent")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CertificateSectionId");
+
+                    b.HasIndex("RubricId", "Code")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.ToTable("CertificateGradingCriteria", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Code = "KNOWLEDGE_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Gộp điểm Từ vựng, Kanji, Ngữ pháp và Đọc hiểu theo chuẩn JLPT N5.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 120.0,
+                            Name = "Kiến thức ngôn ngữ & Đọc hiểu",
+                            PassingScore = 38.0,
+                            RubricId = 1,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 2,
+                            CertificateSectionId = 3,
+                            Code = "LISTENING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Phần thi Nghe hiểu JLPT N5.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 60.0,
+                            Name = "Nghe hiểu",
+                            PassingScore = 19.0,
+                            RubricId = 1,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Code = "KNOWLEDGE_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Gộp điểm Từ vựng, Kanji, Ngữ pháp và Đọc hiểu theo chuẩn JLPT N4.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 120.0,
+                            Name = "Kiến thức ngôn ngữ & Đọc hiểu",
+                            PassingScore = 38.0,
+                            RubricId = 2,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 4,
+                            CertificateSectionId = 7,
+                            Code = "LISTENING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Phần thi Nghe hiểu JLPT N4.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 60.0,
+                            Name = "Nghe hiểu",
+                            PassingScore = 19.0,
+                            RubricId = 2,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Code = "LANGUAGE_KNOWLEDGE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Gộp Từ vựng, Kanji và Ngữ pháp JLPT N3.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 60.0,
+                            Name = "Kiến thức ngôn ngữ",
+                            PassingScore = 19.0,
+                            RubricId = 3,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 6,
+                            CertificateSectionId = 10,
+                            Code = "READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Phần thi Đọc hiểu JLPT N3.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 60.0,
+                            Name = "Đọc hiểu",
+                            PassingScore = 19.0,
+                            RubricId = 3,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 7,
+                            CertificateSectionId = 11,
+                            Code = "LISTENING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Phần thi Nghe hiểu JLPT N3.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 60.0,
+                            Name = "Nghe hiểu",
+                            PassingScore = 19.0,
+                            RubricId = 3,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 8,
+                            Code = "LANGUAGE_KNOWLEDGE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Gộp Từ vựng, Kanji và Ngữ pháp JLPT N2.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 60.0,
+                            Name = "Kiến thức ngôn ngữ",
+                            PassingScore = 19.0,
+                            RubricId = 4,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 9,
+                            CertificateSectionId = 14,
+                            Code = "READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Phần thi Đọc hiểu JLPT N2.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 60.0,
+                            Name = "Đọc hiểu",
+                            PassingScore = 19.0,
+                            RubricId = 4,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 10,
+                            CertificateSectionId = 15,
+                            Code = "LISTENING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Phần thi Nghe hiểu JLPT N2.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 60.0,
+                            Name = "Nghe hiểu",
+                            PassingScore = 19.0,
+                            RubricId = 4,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 11,
+                            Code = "JSST_TASK",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Trả lời đúng trọng tâm chủ đề/tình huống giao tiếp theo chuẩn JSST; nội dung rõ ràng, mạch lạc và đủ thông tin.",
+                            EvaluationSource = "Transcript",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Hoàn thành nhiệm vụ & nội dung",
+                            RubricId = 5,
+                            SortOrder = 1,
+                            WeightPercent = 25
+                        },
+                        new
+                        {
+                            Id = 12,
+                            Code = "JSST_GRAMMAR",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Sử dụng đúng trợ từ, chia động từ/tính từ, thể lịch sự/thông thường và cấu trúc câu phù hợp ngữ cảnh nói.",
+                            EvaluationSource = "Transcript",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Ngữ pháp & độ chính xác",
+                            RubricId = 5,
+                            SortOrder = 2,
+                            WeightPercent = 20
+                        },
+                        new
+                        {
+                            Id = 13,
+                            Code = "JSST_VOCAB",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chọn từ vựng chính xác, phong phú, sắc thái phù hợp (bạn bè/lịch sự/kính ngữ) trong hội thoại thực tế.",
+                            EvaluationSource = "Transcript",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Từ vựng & cách diễn đạt tự nhiên",
+                            RubricId = 5,
+                            SortOrder = 3,
+                            WeightPercent = 20
+                        },
+                        new
+                        {
+                            Id = 14,
+                            Code = "JSST_PRONUNCIATION",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Phát âm rõ nguyên âm, phụ âm, trường âm (長音), âm ngắt (促音) và âm đục trực tiếp qua bản thu âm.",
+                            EvaluationSource = "Audio",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Phát âm & trường âm / âm ngắt",
+                            RubricId = 5,
+                            SortOrder = 4,
+                            WeightPercent = 20
+                        },
+                        new
+                        {
+                            Id = 15,
+                            Code = "JSST_FLUENCY",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tốc độ nói ổn định, ngắt nghỉ hợp lý, ngữ điệu tự nhiên và hạn chế ngập ngừng kéo dài.",
+                            EvaluationSource = "Audio",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Độ trôi chảy & ngữ điệu",
+                            RubricId = 5,
+                            SortOrder = 5,
+                            WeightPercent = 15
+                        },
+                        new
+                        {
+                            Id = 16,
+                            Code = "WARMUP",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chào hỏi, giới thiệu bản thân và trả lời câu hỏi ngắn khởi động.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 20.0,
+                            Name = "Khởi động & Giới thiệu (Warm-up)",
+                            PassingScore = 10.0,
+                            RubricId = 6,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 17,
+                            Code = "PICTURE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Quan sát và miêu tả rõ ràng sự vật, hành động và bối cảnh.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 20.0,
+                            Name = "Miêu tả tranh & tình huống",
+                            PassingScore = 10.0,
+                            RubricId = 6,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 18,
+                            Code = "ROLEPLAY",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Xử lý hội thoại đóng vai trong tình huống đời sống hoặc công việc.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 20.0,
+                            Name = "Nhập vai giao tiếp (Role-play)",
+                            PassingScore = 10.0,
+                            RubricId = 6,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 19,
+                            Code = "OPINION",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nêu quan điểm, so sánh và đưa ra lý do thuyết phục.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 20.0,
+                            Name = "Trình bày quan điểm & Giải thích",
+                            PassingScore = 10.0,
+                            RubricId = 6,
+                            SortOrder = 4,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 20,
+                            Code = "WORKPLACE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Ứng biến tình huống phát sinh nơi công sở và sử dụng kính ngữ phù hợp.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 20.0,
+                            Name = "Xử lý tình huống nâng cao & Công việc",
+                            PassingScore = 10.0,
+                            RubricId = 6,
+                            SortOrder = 5,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 21,
+                            Code = "KANKEN_KANJI_ACCURACY",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chọn đúng chữ Hán theo nghĩa/âm đọc/ngữ cảnh, viết chuẩn okurigana và từ ghép Kanji đúng chuẩn Kanken.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Độ chính xác Kanji & Okurigana",
+                            RubricId = 7,
+                            SortOrder = 1,
+                            WeightPercent = 30
+                        },
+                        new
+                        {
+                            Id = 22,
+                            Code = "KANKEN_GRAMMAR",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Sử dụng chính xác trợ từ, chia động từ/tính từ và cấu trúc câu hoàn chỉnh trong văn viết tiếng Nhật.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Ngữ pháp, trợ từ & chia thể",
+                            RubricId = 7,
+                            SortOrder = 2,
+                            WeightPercent = 25
+                        },
+                        new
+                        {
+                            Id = 23,
+                            Code = "KANKEN_VOCAB_USAGE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chọn từ vựng, cụm từ cố định (熟語) và văn phong (lịch sự/thông thường/trang trọng) phù hợp mục đích viết.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Từ vựng, từ ghép & ngữ cảnh sử dụng",
+                            RubricId = 7,
+                            SortOrder = 3,
+                            WeightPercent = 25
+                        },
+                        new
+                        {
+                            Id = 24,
+                            Code = "KANKEN_COHERENCE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đáp ứng đúng đề bài, câu văn rõ ý, liên kết mạch lạc giữa các câu/đoạn.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 10.0,
+                            Name = "Hoàn thành yêu cầu & bố cục văn bản",
+                            RubricId = 7,
+                            SortOrder = 4,
+                            WeightPercent = 20
+                        },
+                        new
+                        {
+                            Id = 25,
+                            CertificateSectionId = 2001,
+                            Code = "KANKEN_10KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 30.0,
+                            Name = "Đọc chữ Hán (読み)",
+                            RubricId = 8,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 26,
+                            CertificateSectionId = 2002,
+                            Code = "KANKEN_10KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang Kanji chuẩn và điền đúng okurigana.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            RubricId = 8,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 27,
+                            CertificateSectionId = 2003,
+                            Code = "KANKEN_10KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 30.0,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            RubricId = 8,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 28,
+                            CertificateSectionId = 2004,
+                            Code = "KANKEN_10KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt từ đồng âm và từ trái nghĩa.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 25.0,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            RubricId = 8,
+                            SortOrder = 4,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 29,
+                            CertificateSectionId = 2005,
+                            Code = "KANKEN_10KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 25.0,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            RubricId = 8,
+                            SortOrder = 5,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 30,
+                            CertificateSectionId = 2006,
+                            Code = "KANKEN_9KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 30.0,
+                            Name = "Đọc chữ Hán (読み)",
+                            RubricId = 9,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 31,
+                            CertificateSectionId = 2007,
+                            Code = "KANKEN_9KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang Kanji chuẩn và điền đúng okurigana.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            RubricId = 9,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 32,
+                            CertificateSectionId = 2008,
+                            Code = "KANKEN_9KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 30.0,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            RubricId = 9,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 33,
+                            CertificateSectionId = 2009,
+                            Code = "KANKEN_9KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt từ đồng âm và từ trái nghĩa.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 25.0,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            RubricId = 9,
+                            SortOrder = 4,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 34,
+                            CertificateSectionId = 2010,
+                            Code = "KANKEN_9KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 25.0,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            RubricId = 9,
+                            SortOrder = 5,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 35,
+                            CertificateSectionId = 2011,
+                            Code = "KANKEN_8KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Đọc chữ Hán (読み)",
+                            RubricId = 10,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 36,
+                            CertificateSectionId = 2012,
+                            Code = "KANKEN_8KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang Kanji chuẩn và điền đúng okurigana.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 50.0,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            RubricId = 10,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 37,
+                            CertificateSectionId = 2013,
+                            Code = "KANKEN_8KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 35.0,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            RubricId = 10,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 38,
+                            CertificateSectionId = 2014,
+                            Code = "KANKEN_8KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt từ đồng âm và từ trái nghĩa.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            RubricId = 10,
+                            SortOrder = 4,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 39,
+                            CertificateSectionId = 2015,
+                            Code = "KANKEN_8KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 35.0,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            RubricId = 10,
+                            SortOrder = 5,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 40,
+                            CertificateSectionId = 2016,
+                            Code = "KANKEN_7KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Đọc chữ Hán (読み)",
+                            RubricId = 11,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 41,
+                            CertificateSectionId = 2017,
+                            Code = "KANKEN_7KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang Kanji chuẩn và điền đúng okurigana.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 50.0,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            RubricId = 11,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 42,
+                            CertificateSectionId = 2018,
+                            Code = "KANKEN_7KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 35.0,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            RubricId = 11,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 43,
+                            CertificateSectionId = 2019,
+                            Code = "KANKEN_7KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt từ đồng âm và từ trái nghĩa.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            RubricId = 11,
+                            SortOrder = 4,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 44,
+                            CertificateSectionId = 2020,
+                            Code = "KANKEN_7KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 35.0,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            RubricId = 11,
+                            SortOrder = 5,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 45,
+                            CertificateSectionId = 2021,
+                            Code = "KANKEN_6KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Đọc chữ Hán (読み)",
+                            RubricId = 12,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 46,
+                            CertificateSectionId = 2022,
+                            Code = "KANKEN_6KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang Kanji chuẩn và điền đúng okurigana.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 50.0,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            RubricId = 12,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 47,
+                            CertificateSectionId = 2023,
+                            Code = "KANKEN_6KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 35.0,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            RubricId = 12,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 48,
+                            CertificateSectionId = 2024,
+                            Code = "KANKEN_6KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt từ đồng âm và từ trái nghĩa.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            RubricId = 12,
+                            SortOrder = 4,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 49,
+                            CertificateSectionId = 2025,
+                            Code = "KANKEN_6KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 35.0,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            RubricId = 12,
+                            SortOrder = 5,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 50,
+                            CertificateSectionId = 2026,
+                            Code = "KANKEN_5KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Đọc chữ Hán (読み)",
+                            RubricId = 13,
+                            SortOrder = 1,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 51,
+                            CertificateSectionId = 2027,
+                            Code = "KANKEN_5KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang Kanji chuẩn và điền đúng okurigana.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 50.0,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            RubricId = 13,
+                            SortOrder = 2,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 52,
+                            CertificateSectionId = 2028,
+                            Code = "KANKEN_5KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 35.0,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            RubricId = 13,
+                            SortOrder = 3,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 53,
+                            CertificateSectionId = 2029,
+                            Code = "KANKEN_5KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt từ đồng âm và từ trái nghĩa.",
+                            EvaluationSource = "Objective",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 40.0,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            RubricId = 13,
+                            SortOrder = 4,
+                            WeightPercent = 0
+                        },
+                        new
+                        {
+                            Id = 54,
+                            CertificateSectionId = 2030,
+                            Code = "KANKEN_5KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            EvaluationSource = "Text",
+                            IsDeleted = false,
+                            IsRequired = true,
+                            MaxScore = 35.0,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            RubricId = 13,
+                            SortOrder = 5,
+                            WeightPercent = 0
+                        });
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.CertificateGradingRubric", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("CertificateLevelId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CertificateTypeId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("EvaluationScope")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("LanguageSkillId")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("MaxTotalScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<Guid?>("ModifiedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ModifiedDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<double?>("PassingScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("ReferenceStandard")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ScoringBandsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<string>("SystemPromptOverride")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CertificateLevelId");
+
+                    b.HasIndex("LanguageSkillId");
+
+                    b.HasIndex("CertificateTypeId", "CertificateLevelId", "EvaluationScope", "IsActive");
+
+                    b.ToTable("CertificateGradingRubrics", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            CertificateLevelId = 1,
+                            CertificateTypeId = 1,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 180 điểm, đạt từ 80 điểm; điểm liệt Kiến thức ngôn ngữ & Đọc hiểu ≥ 38/120, Nghe hiểu ≥ 19/60.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 180.0,
+                            Name = "Chuẩn chấm thi thử JLPT N5 (Thang 180)",
+                            PassingScore = 80.0,
+                            ReferenceStandard = "JLPT N5 (180 điểm)",
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 2,
+                            CertificateLevelId = 2,
+                            CertificateTypeId = 1,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 180 điểm, đạt từ 90 điểm; điểm liệt Kiến thức ngôn ngữ & Đọc hiểu ≥ 38/120, Nghe hiểu ≥ 19/60.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 180.0,
+                            Name = "Chuẩn chấm thi thử JLPT N4 (Thang 180)",
+                            PassingScore = 90.0,
+                            ReferenceStandard = "JLPT N4 (180 điểm)",
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 3,
+                            CertificateLevelId = 3,
+                            CertificateTypeId = 1,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 180 điểm, đạt từ 95 điểm; mỗi phần Kiến thức ngôn ngữ, Đọc hiểu, Nghe hiểu ≥ 19/60.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 180.0,
+                            Name = "Chuẩn chấm thi thử JLPT N3 (Thang 180)",
+                            PassingScore = 95.0,
+                            ReferenceStandard = "JLPT N3 (180 điểm)",
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 4,
+                            CertificateLevelId = 4,
+                            CertificateTypeId = 1,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 180 điểm, đạt từ 90 điểm; mỗi phần Kiến thức ngôn ngữ, Đọc hiểu, Nghe hiểu ≥ 19/60.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 180.0,
+                            Name = "Chuẩn chấm thi thử JLPT N2 (Thang 180)",
+                            PassingScore = 90.0,
+                            ReferenceStandard = "JLPT N2 (180 điểm)",
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 5,
+                            CertificateTypeId = 10,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đánh giá Speaking theo 5 tiêu chí JSST (3 tiêu chí từ Bản chép lời + 2 tiêu chí từ Âm thanh gốc), quy đổi thang 0–100 và xếp hạng Level 1–10.",
+                            EvaluationScope = "PracticeSpeaking",
+                            IsActive = true,
+                            IsDeleted = false,
+                            LanguageSkillId = 7,
+                            MaxTotalScore = 100.0,
+                            Name = "Tiêu chí AI chấm Luyện nói chuẩn JSST",
+                            ReferenceStandard = "JSST (Japanese Standard Speaking Test)",
+                            ScoringBandsJson = "[{\"code\":\"LV1\",\"label\":\"Level 1 (Novice Low)\",\"minScore\":0,\"maxScore\":9.9,\"descriptor\":\"Chỉ nói được vài từ đơn lẻ hoặc cụm chào hỏi thuộc lòng.\"},{\"code\":\"LV2\",\"label\":\"Level 2 (Novice Mid)\",\"minScore\":10,\"maxScore\":19.9,\"descriptor\":\"Ghép được cụm từ/câu rất ngắn về chủ đề quen thuộc, thường ngập ngừng.\"},{\"code\":\"LV3\",\"label\":\"Level 3 (Novice High)\",\"minScore\":20,\"maxScore\":29.9,\"descriptor\":\"Trả lời câu hỏi đơn giản hằng ngày bằng câu ngắn nhưng còn nhiều lỗi trợ từ.\"},{\"code\":\"LV4\",\"label\":\"Level 4 (Intermediate Low)\",\"minScore\":30,\"maxScore\":39.9,\"descriptor\":\"Xử lý tình huống giao tiếp cơ bản (mua sắm, hỏi đường, giới thiệu) bằng câu đơn liên tiếp.\"},{\"code\":\"LV5\",\"label\":\"Level 5 (Intermediate Mid)\",\"minScore\":40,\"maxScore\":49.9,\"descriptor\":\"Hội thoại về chủ đề đời sống quen thuộc, giải thích lý do đơn giản.\"},{\"code\":\"LV6\",\"label\":\"Level 6 (Intermediate High)\",\"minScore\":50,\"maxScore\":61.9,\"descriptor\":\"Diễn đạt mạch lạc kinh nghiệm, kế hoạch bằng đoạn ngắn; phát âm tương đối dễ nghe.\"},{\"code\":\"LV7\",\"label\":\"Level 7 (Advanced Low)\",\"minScore\":62,\"maxScore\":73.9,\"descriptor\":\"Trình bày rõ ràng quan điểm và xử lý tình huống công việc/đời sống phát sinh.\"},{\"code\":\"LV8\",\"label\":\"Level 8 (Advanced Mid)\",\"minScore\":74,\"maxScore\":83.9,\"descriptor\":\"Giao tiếp tự tin, giải thích chi tiết vấn đề phức tạp với ngữ điệu tự nhiên.\"},{\"code\":\"LV9\",\"label\":\"Level 9 (Advanced High)\",\"minScore\":84,\"maxScore\":92.9,\"descriptor\":\"Trình bày lập luận sắc bén, linh hoạt kính ngữ trong môi trường công sở.\"},{\"code\":\"LV10\",\"label\":\"Level 10 (Superior)\",\"minScore\":93,\"maxScore\":100,\"descriptor\":\"Nói trôi chảy, chuẩn xác và tinh tế bậc cao trong mọi tình huống chuyên môn.\"}]",
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 6,
+                            CertificateTypeId = 10,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đánh giá 5 phần thi chuẩn JSST (Khởi động, Miêu tả tranh, Nhập vai, Quan điểm, Tình huống công việc), tổng 100 điểm và quy đổi JSST Level 1–10.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            LanguageSkillId = 7,
+                            MaxTotalScore = 100.0,
+                            Name = "Chuẩn chấm bài kiểm tra thử JSST (Thang 100)",
+                            PassingScore = 50.0,
+                            ReferenceStandard = "JSST Mock Test (Level 1–10)",
+                            ScoringBandsJson = "[{\"code\":\"LV1\",\"label\":\"Level 1 (Novice Low)\",\"minScore\":0,\"maxScore\":9.9,\"descriptor\":\"Chỉ nói được vài từ đơn lẻ hoặc cụm chào hỏi thuộc lòng.\"},{\"code\":\"LV2\",\"label\":\"Level 2 (Novice Mid)\",\"minScore\":10,\"maxScore\":19.9,\"descriptor\":\"Ghép được cụm từ/câu rất ngắn về chủ đề quen thuộc, thường ngập ngừng.\"},{\"code\":\"LV3\",\"label\":\"Level 3 (Novice High)\",\"minScore\":20,\"maxScore\":29.9,\"descriptor\":\"Trả lời câu hỏi đơn giản hằng ngày bằng câu ngắn nhưng còn nhiều lỗi trợ từ.\"},{\"code\":\"LV4\",\"label\":\"Level 4 (Intermediate Low)\",\"minScore\":30,\"maxScore\":39.9,\"descriptor\":\"Xử lý tình huống giao tiếp cơ bản (mua sắm, hỏi đường, giới thiệu) bằng câu đơn liên tiếp.\"},{\"code\":\"LV5\",\"label\":\"Level 5 (Intermediate Mid)\",\"minScore\":40,\"maxScore\":49.9,\"descriptor\":\"Hội thoại về chủ đề đời sống quen thuộc, giải thích lý do đơn giản.\"},{\"code\":\"LV6\",\"label\":\"Level 6 (Intermediate High)\",\"minScore\":50,\"maxScore\":61.9,\"descriptor\":\"Diễn đạt mạch lạc kinh nghiệm, kế hoạch bằng đoạn ngắn; phát âm tương đối dễ nghe.\"},{\"code\":\"LV7\",\"label\":\"Level 7 (Advanced Low)\",\"minScore\":62,\"maxScore\":73.9,\"descriptor\":\"Trình bày rõ ràng quan điểm và xử lý tình huống công việc/đời sống phát sinh.\"},{\"code\":\"LV8\",\"label\":\"Level 8 (Advanced Mid)\",\"minScore\":74,\"maxScore\":83.9,\"descriptor\":\"Giao tiếp tự tin, giải thích chi tiết vấn đề phức tạp với ngữ điệu tự nhiên.\"},{\"code\":\"LV9\",\"label\":\"Level 9 (Advanced High)\",\"minScore\":84,\"maxScore\":92.9,\"descriptor\":\"Trình bày lập luận sắc bén, linh hoạt kính ngữ trong môi trường công sở.\"},{\"code\":\"LV10\",\"label\":\"Level 10 (Superior)\",\"minScore\":93,\"maxScore\":100,\"descriptor\":\"Nói trôi chảy, chuẩn xác và tinh tế bậc cao trong mọi tình huống chuyên môn.\"}]",
+                            SortOrder = 6
+                        },
+                        new
+                        {
+                            Id = 7,
+                            CertificateTypeId = 11,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đánh giá bài viết tiếng Nhật chú trọng độ chính xác Kanji/Okurigana (30%), Ngữ pháp & trợ từ (25%), Từ vựng & ngữ cảnh (25%), Bố cục & hoàn thành yêu cầu (20%).",
+                            EvaluationScope = "PracticeWriting",
+                            IsActive = true,
+                            IsDeleted = false,
+                            LanguageSkillId = 6,
+                            MaxTotalScore = 100.0,
+                            Name = "Tiêu chí AI chấm Luyện viết & Hán tự chuẩn Kanken",
+                            PassingScore = 70.0,
+                            ReferenceStandard = "Kanken (日本漢字能力検定 — Writing & Kanji)",
+                            ScoringBandsJson = "[{\"code\":\"FAIL\",\"label\":\"Chưa đạt chuẩn Kanken\",\"minScore\":0,\"maxScore\":54.9,\"descriptor\":\"Còn nhiều lỗi chọn sai Kanji, okurigana và cấu trúc câu cơ bản.\"},{\"code\":\"NEAR_PASS\",\"label\":\"Cận chuẩn (Cần củng cố)\",\"minScore\":55,\"maxScore\":69.9,\"descriptor\":\"Hiểu ý chính và dùng được một số Kanji quen thuộc nhưng chưa đạt độ chính xác 70%.\"},{\"code\":\"PASS_70\",\"label\":\"Đạt chuẩn Kanken (70%+)\",\"minScore\":70,\"maxScore\":79.9,\"descriptor\":\"Đạt ngưỡng chuẩn Kanken cấp trung (7–5 kyu); dùng đúng phần lớn Kanji và ngữ pháp.\"},{\"code\":\"PASS_80\",\"label\":\"Đạt chuẩn cao (80%+)\",\"minScore\":80,\"maxScore\":89.9,\"descriptor\":\"Đạt ngưỡng chuẩn Kanken sơ cấp (10–8 kyu); viết rõ ràng, đúng Kanji và okurigana.\"},{\"code\":\"EXCELLENT\",\"label\":\"Xuất sắc (90%+)\",\"minScore\":90,\"maxScore\":100,\"descriptor\":\"Sử dụng Kanji, từ ghép và diễn đạt văn viết tiếng Nhật rất chuẩn xác và tự nhiên.\"}]",
+                            SortOrder = 7
+                        },
+                        new
+                        {
+                            Id = 8,
+                            CertificateLevelId = 201,
+                            CertificateTypeId = 11,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 150 điểm, đạt từ 120 điểm (80%) với phạm vi 80 chữ Hán nền tảng.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 150.0,
+                            Name = "Chuẩn chấm thi thử Kanken Cấp 10 (10級 · 150 điểm)",
+                            PassingScore = 120.0,
+                            ReferenceStandard = "Kanken 10-kyu (150 điểm, đạt 80%)",
+                            ScoringBandsJson = "[{\"code\":\"FAIL\",\"label\":\"Chưa đạt (Dưới 80%)\",\"minScore\":0,\"maxScore\":79.9,\"descriptor\":\"Chưa đạt ngưỡng 80% của Kanken cấp 10–8.\"},{\"code\":\"PASS\",\"label\":\"Đạt chuẩn Kanken (≥ 80%)\",\"minScore\":80,\"maxScore\":100,\"descriptor\":\"Đạt ngưỡng chuẩn Kanken cấp 10–8.\"}]",
+                            SortOrder = 8
+                        },
+                        new
+                        {
+                            Id = 9,
+                            CertificateLevelId = 202,
+                            CertificateTypeId = 11,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 150 điểm, đạt từ 120 điểm (80%) với phạm vi 240 chữ Hán.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 150.0,
+                            Name = "Chuẩn chấm thi thử Kanken Cấp 9 (9級 · 150 điểm)",
+                            PassingScore = 120.0,
+                            ReferenceStandard = "Kanken 9-kyu (150 điểm, đạt 80%)",
+                            ScoringBandsJson = "[{\"code\":\"FAIL\",\"label\":\"Chưa đạt (Dưới 80%)\",\"minScore\":0,\"maxScore\":79.9,\"descriptor\":\"Chưa đạt ngưỡng 80% của Kanken cấp 10–8.\"},{\"code\":\"PASS\",\"label\":\"Đạt chuẩn Kanken (≥ 80%)\",\"minScore\":80,\"maxScore\":100,\"descriptor\":\"Đạt ngưỡng chuẩn Kanken cấp 10–8.\"}]",
+                            SortOrder = 9
+                        },
+                        new
+                        {
+                            Id = 10,
+                            CertificateLevelId = 203,
+                            CertificateTypeId = 11,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 200 điểm, đạt từ 160 điểm (80%) với phạm vi 440 chữ Hán.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 200.0,
+                            Name = "Chuẩn chấm thi thử Kanken Cấp 8 (8級 · 200 điểm)",
+                            PassingScore = 160.0,
+                            ReferenceStandard = "Kanken 8-kyu (200 điểm, đạt 80%)",
+                            ScoringBandsJson = "[{\"code\":\"FAIL\",\"label\":\"Chưa đạt (Dưới 80%)\",\"minScore\":0,\"maxScore\":79.9,\"descriptor\":\"Chưa đạt ngưỡng 80% của Kanken cấp 10–8.\"},{\"code\":\"PASS\",\"label\":\"Đạt chuẩn Kanken (≥ 80%)\",\"minScore\":80,\"maxScore\":100,\"descriptor\":\"Đạt ngưỡng chuẩn Kanken cấp 10–8.\"}]",
+                            SortOrder = 10
+                        },
+                        new
+                        {
+                            Id = 11,
+                            CertificateLevelId = 204,
+                            CertificateTypeId = 11,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 200 điểm, đạt từ 140 điểm (70%) với phạm vi 642 chữ Hán.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 200.0,
+                            Name = "Chuẩn chấm thi thử Kanken Cấp 7 (7級 · 200 điểm)",
+                            PassingScore = 140.0,
+                            ReferenceStandard = "Kanken 7-kyu (200 điểm, đạt 70%)",
+                            ScoringBandsJson = "[{\"code\":\"FAIL\",\"label\":\"Chưa đạt (Dưới 70%)\",\"minScore\":0,\"maxScore\":69.9,\"descriptor\":\"Chưa đạt ngưỡng 70% của Kanken cấp 7–5.\"},{\"code\":\"PASS\",\"label\":\"Đạt chuẩn Kanken (≥ 70%)\",\"minScore\":70,\"maxScore\":100,\"descriptor\":\"Đạt ngưỡng chuẩn Kanken cấp 7–5.\"}]",
+                            SortOrder = 11
+                        },
+                        new
+                        {
+                            Id = 12,
+                            CertificateLevelId = 205,
+                            CertificateTypeId = 11,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 200 điểm, đạt từ 140 điểm (70%) với phạm vi 835 chữ Hán.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 200.0,
+                            Name = "Chuẩn chấm thi thử Kanken Cấp 6 (6級 · 200 điểm)",
+                            PassingScore = 140.0,
+                            ReferenceStandard = "Kanken 6-kyu (200 điểm, đạt 70%)",
+                            ScoringBandsJson = "[{\"code\":\"FAIL\",\"label\":\"Chưa đạt (Dưới 70%)\",\"minScore\":0,\"maxScore\":69.9,\"descriptor\":\"Chưa đạt ngưỡng 70% của Kanken cấp 7–5.\"},{\"code\":\"PASS\",\"label\":\"Đạt chuẩn Kanken (≥ 70%)\",\"minScore\":70,\"maxScore\":100,\"descriptor\":\"Đạt ngưỡng chuẩn Kanken cấp 7–5.\"}]",
+                            SortOrder = 12
+                        },
+                        new
+                        {
+                            Id = 13,
+                            CertificateLevelId = 206,
+                            CertificateTypeId = 11,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Tổng 200 điểm, đạt từ 140 điểm (70%) với phạm vi 1.026 chữ Hán.",
+                            EvaluationScope = "MockTest",
+                            IsActive = true,
+                            IsDeleted = false,
+                            MaxTotalScore = 200.0,
+                            Name = "Chuẩn chấm thi thử Kanken Cấp 5 (5級 · 200 điểm)",
+                            PassingScore = 140.0,
+                            ReferenceStandard = "Kanken 5-kyu (200 điểm, đạt 70%)",
+                            ScoringBandsJson = "[{\"code\":\"FAIL\",\"label\":\"Chưa đạt (Dưới 70%)\",\"minScore\":0,\"maxScore\":69.9,\"descriptor\":\"Chưa đạt ngưỡng 70% của Kanken cấp 7–5.\"},{\"code\":\"PASS\",\"label\":\"Đạt chuẩn Kanken (≥ 70%)\",\"minScore\":70,\"maxScore\":100,\"descriptor\":\"Đạt ngưỡng chuẩn Kanken cấp 7–5.\"}]",
+                            SortOrder = 13
+                        });
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.CertificateLevel", b =>
                 {
                     b.Property<int>("Id")
@@ -502,6 +1744,116 @@ namespace RikiPath.Infrastructure.Migrations
                             IsDeleted = false,
                             Revision = 1,
                             SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 101,
+                            CertificateTypeId = 10,
+                            Code = "LV1-3",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "JSST Level 1–3 · Sơ cấp (Novice — Giao tiếp cơ bản hằng ngày)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 102,
+                            CertificateTypeId = 10,
+                            Code = "LV4-6",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "JSST Level 4–6 · Trung cấp (Intermediate — Giao tiếp đời sống & xã hội)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 103,
+                            CertificateTypeId = 10,
+                            Code = "LV7-8",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "JSST Level 7–8 · Trung cao cấp (Advanced — Giao tiếp công việc & phỏng vấn)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 104,
+                            CertificateTypeId = 10,
+                            Code = "LV9-10",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "JSST Level 9–10 · Cao cấp (Superior — Kính ngữ công sở, họp hành & đàm phán)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 201,
+                            CertificateTypeId = 11,
+                            Code = "10-kyu",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Kanken Cấp 10 (10級) · 80 Kanji nền tảng (tương đương N5 · đạt 80%)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 202,
+                            CertificateTypeId = 11,
+                            Code = "9-kyu",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Kanken Cấp 9 (9級) · 240 Kanji cơ bản (tương đương N5–N4 · đạt 80%)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 203,
+                            CertificateTypeId = 11,
+                            Code = "8-kyu",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Kanken Cấp 8 (8級) · 440 Kanji (tương đương N4 · đạt 80%)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 204,
+                            CertificateTypeId = 11,
+                            Code = "7-kyu",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Kanken Cấp 7 (7級) · 642 Kanji (tương đương N4–N3 · đạt 70%)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 205,
+                            CertificateTypeId = 11,
+                            Code = "6-kyu",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Kanken Cấp 6 (6級) · 835 Kanji (tương đương N3 · đạt 70%)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 206,
+                            CertificateTypeId = 11,
+                            Code = "5-kyu",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Kanken Cấp 5 (5級) · 1.026 Kanji giáo dục (tương đương N3–N2 · đạt 70%)",
+                            IsDeleted = false,
+                            Revision = 1,
+                            SortOrder = 6
                         });
                 });
 
@@ -774,6 +2126,706 @@ namespace RikiPath.Infrastructure.Migrations
                             Name = "Nghe hiểu",
                             PassingScore = 0,
                             SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = 1001,
+                            CertificateLevelId = 101,
+                            Code = "JSST_LV1_3_WARMUP",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chào hỏi, giới thiệu bản thân và trả lời câu hỏi ngắn khởi động.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Khởi động & Giới thiệu (Warm-up)",
+                            PassingScore = 8,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 1002,
+                            CertificateLevelId = 101,
+                            Code = "JSST_LV1_3_PICTURE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Quan sát và miêu tả rõ ràng sự vật, hành động và bối cảnh.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Miêu tả tranh & tình huống",
+                            PassingScore = 8,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 1003,
+                            CertificateLevelId = 101,
+                            Code = "JSST_LV1_3_ROLEPLAY",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Xử lý hội thoại đóng vai trong tình huống đời sống hoặc công việc.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Nhập vai giao tiếp (Role-play)",
+                            PassingScore = 8,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 1004,
+                            CertificateLevelId = 101,
+                            Code = "JSST_LV1_3_OPINION",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nêu quan điểm, so sánh và đưa ra lý do thuyết phục.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Trình bày quan điểm & Giải thích",
+                            PassingScore = 8,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 1005,
+                            CertificateLevelId = 101,
+                            Code = "JSST_LV1_3_WORKPLACE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Ứng biến tình huống phát sinh nơi công sở và sử dụng kính ngữ phù hợp.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Xử lý tình huống nâng cao & Công việc",
+                            PassingScore = 8,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 1006,
+                            CertificateLevelId = 102,
+                            Code = "JSST_LV4_6_WARMUP",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chào hỏi, giới thiệu bản thân và trả lời câu hỏi ngắn khởi động.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Khởi động & Giới thiệu (Warm-up)",
+                            PassingScore = 10,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 1007,
+                            CertificateLevelId = 102,
+                            Code = "JSST_LV4_6_PICTURE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Quan sát và miêu tả rõ ràng sự vật, hành động và bối cảnh.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Miêu tả tranh & tình huống",
+                            PassingScore = 10,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 1008,
+                            CertificateLevelId = 102,
+                            Code = "JSST_LV4_6_ROLEPLAY",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Xử lý hội thoại đóng vai trong tình huống đời sống hoặc công việc.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Nhập vai giao tiếp (Role-play)",
+                            PassingScore = 10,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 1009,
+                            CertificateLevelId = 102,
+                            Code = "JSST_LV4_6_OPINION",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nêu quan điểm, so sánh và đưa ra lý do thuyết phục.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Trình bày quan điểm & Giải thích",
+                            PassingScore = 10,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 1010,
+                            CertificateLevelId = 102,
+                            Code = "JSST_LV4_6_WORKPLACE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Ứng biến tình huống phát sinh nơi công sở và sử dụng kính ngữ phù hợp.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Xử lý tình huống nâng cao & Công việc",
+                            PassingScore = 10,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 1011,
+                            CertificateLevelId = 103,
+                            Code = "JSST_LV7_8_WARMUP",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chào hỏi, giới thiệu bản thân và trả lời câu hỏi ngắn khởi động.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Khởi động & Giới thiệu (Warm-up)",
+                            PassingScore = 12,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 1012,
+                            CertificateLevelId = 103,
+                            Code = "JSST_LV7_8_PICTURE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Quan sát và miêu tả rõ ràng sự vật, hành động và bối cảnh.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Miêu tả tranh & tình huống",
+                            PassingScore = 12,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 1013,
+                            CertificateLevelId = 103,
+                            Code = "JSST_LV7_8_ROLEPLAY",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Xử lý hội thoại đóng vai trong tình huống đời sống hoặc công việc.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Nhập vai giao tiếp (Role-play)",
+                            PassingScore = 12,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 1014,
+                            CertificateLevelId = 103,
+                            Code = "JSST_LV7_8_OPINION",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nêu quan điểm, so sánh và đưa ra lý do thuyết phục.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Trình bày quan điểm & Giải thích",
+                            PassingScore = 12,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 1015,
+                            CertificateLevelId = 103,
+                            Code = "JSST_LV7_8_WORKPLACE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Ứng biến tình huống phát sinh nơi công sở và sử dụng kính ngữ phù hợp.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Xử lý tình huống nâng cao & Công việc",
+                            PassingScore = 12,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 1016,
+                            CertificateLevelId = 104,
+                            Code = "JSST_LV9_10_WARMUP",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chào hỏi, giới thiệu bản thân và trả lời câu hỏi ngắn khởi động.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Khởi động & Giới thiệu (Warm-up)",
+                            PassingScore = 14,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 1017,
+                            CertificateLevelId = 104,
+                            Code = "JSST_LV9_10_PICTURE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Quan sát và miêu tả rõ ràng sự vật, hành động và bối cảnh.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Miêu tả tranh & tình huống",
+                            PassingScore = 14,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 1018,
+                            CertificateLevelId = 104,
+                            Code = "JSST_LV9_10_ROLEPLAY",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Xử lý hội thoại đóng vai trong tình huống đời sống hoặc công việc.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Nhập vai giao tiếp (Role-play)",
+                            PassingScore = 14,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 1019,
+                            CertificateLevelId = 104,
+                            Code = "JSST_LV9_10_OPINION",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nêu quan điểm, so sánh và đưa ra lý do thuyết phục.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Trình bày quan điểm & Giải thích",
+                            PassingScore = 14,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 1020,
+                            CertificateLevelId = 104,
+                            Code = "JSST_LV9_10_WORKPLACE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Ứng biến tình huống phát sinh nơi công sở và sử dụng kính ngữ phù hợp.",
+                            DurationMinutes = 3,
+                            IsDeleted = false,
+                            MaxScore = 20,
+                            Name = "Xử lý tình huống nâng cao & Công việc",
+                            PassingScore = 14,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 2001,
+                            CertificateLevelId = 201,
+                            Code = "KANKEN_10KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            DurationMinutes = 8,
+                            IsDeleted = false,
+                            MaxScore = 30,
+                            Name = "Đọc chữ Hán (読み)",
+                            PassingScore = 0,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 2002,
+                            CertificateLevelId = 201,
+                            Code = "KANKEN_10KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang chữ Hán và điền đúng okurigana.",
+                            DurationMinutes = 10,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            PassingScore = 0,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 2003,
+                            CertificateLevelId = 201,
+                            Code = "KANKEN_10KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn của Kanji.",
+                            DurationMinutes = 8,
+                            IsDeleted = false,
+                            MaxScore = 30,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            PassingScore = 0,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 2004,
+                            CertificateLevelId = 201,
+                            Code = "KANKEN_10KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt đồng âm và trái nghĩa.",
+                            DurationMinutes = 7,
+                            IsDeleted = false,
+                            MaxScore = 25,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            PassingScore = 0,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 2005,
+                            CertificateLevelId = 201,
+                            Code = "KANKEN_10KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            DurationMinutes = 7,
+                            IsDeleted = false,
+                            MaxScore = 25,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            PassingScore = 0,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 2006,
+                            CertificateLevelId = 202,
+                            Code = "KANKEN_9KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            DurationMinutes = 8,
+                            IsDeleted = false,
+                            MaxScore = 30,
+                            Name = "Đọc chữ Hán (読み)",
+                            PassingScore = 0,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 2007,
+                            CertificateLevelId = 202,
+                            Code = "KANKEN_9KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang chữ Hán và điền đúng okurigana.",
+                            DurationMinutes = 10,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            PassingScore = 0,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 2008,
+                            CertificateLevelId = 202,
+                            Code = "KANKEN_9KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn của Kanji.",
+                            DurationMinutes = 8,
+                            IsDeleted = false,
+                            MaxScore = 30,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            PassingScore = 0,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 2009,
+                            CertificateLevelId = 202,
+                            Code = "KANKEN_9KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt đồng âm và trái nghĩa.",
+                            DurationMinutes = 7,
+                            IsDeleted = false,
+                            MaxScore = 25,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            PassingScore = 0,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 2010,
+                            CertificateLevelId = 202,
+                            Code = "KANKEN_9KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            DurationMinutes = 7,
+                            IsDeleted = false,
+                            MaxScore = 25,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            PassingScore = 0,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 2011,
+                            CertificateLevelId = 203,
+                            Code = "KANKEN_8KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            DurationMinutes = 12,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Đọc chữ Hán (読み)",
+                            PassingScore = 0,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 2012,
+                            CertificateLevelId = 203,
+                            Code = "KANKEN_8KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang chữ Hán và điền đúng okurigana.",
+                            DurationMinutes = 15,
+                            IsDeleted = false,
+                            MaxScore = 50,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            PassingScore = 0,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 2013,
+                            CertificateLevelId = 203,
+                            Code = "KANKEN_8KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn của Kanji.",
+                            DurationMinutes = 11,
+                            IsDeleted = false,
+                            MaxScore = 35,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            PassingScore = 0,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 2014,
+                            CertificateLevelId = 203,
+                            Code = "KANKEN_8KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt đồng âm và trái nghĩa.",
+                            DurationMinutes = 12,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            PassingScore = 0,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 2015,
+                            CertificateLevelId = 203,
+                            Code = "KANKEN_8KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            DurationMinutes = 10,
+                            IsDeleted = false,
+                            MaxScore = 35,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            PassingScore = 0,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 2016,
+                            CertificateLevelId = 204,
+                            Code = "KANKEN_7KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            DurationMinutes = 12,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Đọc chữ Hán (読み)",
+                            PassingScore = 0,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 2017,
+                            CertificateLevelId = 204,
+                            Code = "KANKEN_7KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang chữ Hán và điền đúng okurigana.",
+                            DurationMinutes = 15,
+                            IsDeleted = false,
+                            MaxScore = 50,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            PassingScore = 0,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 2018,
+                            CertificateLevelId = 204,
+                            Code = "KANKEN_7KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn của Kanji.",
+                            DurationMinutes = 11,
+                            IsDeleted = false,
+                            MaxScore = 35,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            PassingScore = 0,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 2019,
+                            CertificateLevelId = 204,
+                            Code = "KANKEN_7KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt đồng âm và trái nghĩa.",
+                            DurationMinutes = 12,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            PassingScore = 0,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 2020,
+                            CertificateLevelId = 204,
+                            Code = "KANKEN_7KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            DurationMinutes = 10,
+                            IsDeleted = false,
+                            MaxScore = 35,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            PassingScore = 0,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 2021,
+                            CertificateLevelId = 205,
+                            Code = "KANKEN_6KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            DurationMinutes = 12,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Đọc chữ Hán (読み)",
+                            PassingScore = 0,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 2022,
+                            CertificateLevelId = 205,
+                            Code = "KANKEN_6KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang chữ Hán và điền đúng okurigana.",
+                            DurationMinutes = 15,
+                            IsDeleted = false,
+                            MaxScore = 50,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            PassingScore = 0,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 2023,
+                            CertificateLevelId = 205,
+                            Code = "KANKEN_6KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn của Kanji.",
+                            DurationMinutes = 11,
+                            IsDeleted = false,
+                            MaxScore = 35,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            PassingScore = 0,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 2024,
+                            CertificateLevelId = 205,
+                            Code = "KANKEN_6KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt đồng âm và trái nghĩa.",
+                            DurationMinutes = 12,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            PassingScore = 0,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 2025,
+                            CertificateLevelId = 205,
+                            Code = "KANKEN_6KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            DurationMinutes = 10,
+                            IsDeleted = false,
+                            MaxScore = 35,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            PassingScore = 0,
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 2026,
+                            CertificateLevelId = 206,
+                            Code = "KANKEN_5KYU_READING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Đọc chính xác âm On/Kun của chữ Hán trong câu.",
+                            DurationMinutes = 12,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Đọc chữ Hán (読み)",
+                            PassingScore = 0,
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 2027,
+                            CertificateLevelId = 206,
+                            Code = "KANKEN_5KYU_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Chuyển hiragana sang chữ Hán và điền đúng okurigana.",
+                            DurationMinutes = 15,
+                            IsDeleted = false,
+                            MaxScore = 50,
+                            Name = "Viết chữ Hán & Okurigana (書き取り・送り仮名)",
+                            PassingScore = 0,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 2028,
+                            CertificateLevelId = 206,
+                            Code = "KANKEN_5KYU_RADICAL_STROKE",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Nhận diện bộ thủ, số nét và thứ tự nét chuẩn của Kanji.",
+                            DurationMinutes = 11,
+                            IsDeleted = false,
+                            MaxScore = 35,
+                            Name = "Bộ thủ & Thứ tự nét (部首・筆順)",
+                            PassingScore = 0,
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 2029,
+                            CertificateLevelId = 206,
+                            Code = "KANKEN_5KYU_COMPOUND",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Hoàn thành từ ghép Kanji, phân biệt đồng âm và trái nghĩa.",
+                            DurationMinutes = 12,
+                            IsDeleted = false,
+                            MaxScore = 40,
+                            Name = "Từ ghép, Đồng âm & Trái nghĩa (熟語・対義語)",
+                            PassingScore = 0,
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 2030,
+                            CertificateLevelId = 206,
+                            Code = "KANKEN_5KYU_SENTENCE_WRITING",
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vận dụng chữ Hán đúng nghĩa và ngữ cảnh trong câu hoàn chỉnh.",
+                            DurationMinutes = 10,
+                            IsDeleted = false,
+                            MaxScore = 35,
+                            Name = "Viết câu ứng dụng chữ Hán (文章作成)",
+                            PassingScore = 0,
+                            SortOrder = 5
                         });
                 });
 
@@ -841,6 +2893,28 @@ namespace RikiPath.Infrastructure.Migrations
                             Name = "JLPT",
                             Revision = 1,
                             SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 10,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Japanese Standard Speaking Test — Kỳ thi đánh giá năng lực nói tiếng Nhật chuẩn thực tế (Level 1–10)",
+                            IsActive = true,
+                            IsDeleted = false,
+                            Name = "JSST",
+                            Revision = 1,
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 11,
+                            CreatedDate = new DateTime(2026, 12, 25, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "日本漢字能力検定 (Nihon Kanji Noryoku Kentei) — Kỳ thi năng lực Hán tự & Viết tiếng Nhật",
+                            IsActive = true,
+                            IsDeleted = false,
+                            Name = "Kanken",
+                            Revision = 1,
+                            SortOrder = 3
                         });
                 });
 
@@ -2694,6 +4768,9 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int?>("PracticeSubmissionId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("RubricId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("HomeworkSubmissionId")
@@ -2701,6 +4778,8 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("PracticeSubmissionId")
                         .IsUnique();
+
+                    b.HasIndex("RubricId");
 
                     b.ToTable("GradingResults");
                 });
@@ -9151,7 +11230,7 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<double>("MinimumScorePercent")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("double precision")
-                        .HasDefaultValue(60d);
+                        .HasDefaultValue(60.0);
 
                     b.Property<Guid?>("ModifiedBy")
                         .HasColumnType("uuid");
@@ -9217,7 +11296,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = false,
                             LanguageSkillId = 1,
                             MinimumQuestionsRequired = 3,
-                            MinimumScorePercent = 60d,
+                            MinimumScorePercent = 60.0,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 10,
                             ShowAsZeroWhenMissing = false,
@@ -9234,7 +11313,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = true,
                             LanguageSkillId = 2,
                             MinimumQuestionsRequired = 3,
-                            MinimumScorePercent = 60d,
+                            MinimumScorePercent = 60.0,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 6,
                             ShowAsZeroWhenMissing = true,
@@ -9251,7 +11330,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = false,
                             LanguageSkillId = 3,
                             MinimumQuestionsRequired = 3,
-                            MinimumScorePercent = 60d,
+                            MinimumScorePercent = 60.0,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 10,
                             ShowAsZeroWhenMissing = false,
@@ -9268,7 +11347,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = false,
                             LanguageSkillId = 5,
                             MinimumQuestionsRequired = 3,
-                            MinimumScorePercent = 60d,
+                            MinimumScorePercent = 60.0,
                             PassageCount = 2,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 6,
@@ -9287,7 +11366,7 @@ namespace RikiPath.Infrastructure.Migrations
                             IsOptional = false,
                             LanguageSkillId = 4,
                             MinimumQuestionsRequired = 3,
-                            MinimumScorePercent = 60d,
+                            MinimumScorePercent = 60.0,
                             PlacementAssessmentConfigId = 1,
                             QuestionCount = 6,
                             ShowAsZeroWhenMissing = false,
@@ -9590,6 +11669,51 @@ namespace RikiPath.Infrastructure.Migrations
                     b.HasIndex("UserId", "Type", "SubmittedAt");
 
                     b.ToTable("PracticeSubmissions");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.PreparationMaterialPack", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("FileKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsDefaultForTrack")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ObjectPath")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SkillFocus")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PreparationMaterialPacks");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.RecommendedLearningPath", b =>
@@ -10363,9 +12487,19 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Property<int?>("PolicyVersionSnapshot")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("PreparationMaterialPackId")
+                        .HasColumnType("integer");
+
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
+
+                    b.Property<string>("SkillFocus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("JLPT");
 
                     b.Property<int?>("SourceProposalId")
                         .HasColumnType("integer");
@@ -10397,6 +12531,8 @@ namespace RikiPath.Infrastructure.Migrations
 
                     b.HasIndex("MentorId");
 
+                    b.HasIndex("PreparationMaterialPackId");
+
                     b.HasIndex("SourceProposalId")
                         .IsUnique()
                         .HasFilter("\"SourceProposalId\" IS NOT NULL");
@@ -10410,6 +12546,8 @@ namespace RikiPath.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_StudyCohort_Capacity", "\"Capacity\" > 0");
 
                             t.HasCheckConstraint("CK_StudyCohort_DurationWeeks", "\"CourseDurationWeeks\" >= 1");
+
+                            t.HasCheckConstraint("CK_StudyCohort_SkillFocus", "\"SkillFocus\" IN ('JLPT', 'Speaking', 'Writing', 'SpeakingWriting')");
                         });
                 });
 
@@ -12291,6 +14429,49 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("UserAccount");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.CertificateGradingCriterion", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.CertificateSection", "CertificateSection")
+                        .WithMany()
+                        .HasForeignKey("CertificateSectionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("RikiPath.Domain.Entities.CertificateGradingRubric", "Rubric")
+                        .WithMany("Criteria")
+                        .HasForeignKey("RubricId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CertificateSection");
+
+                    b.Navigation("Rubric");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.CertificateGradingRubric", b =>
+                {
+                    b.HasOne("RikiPath.Domain.Entities.CertificateLevel", "CertificateLevel")
+                        .WithMany()
+                        .HasForeignKey("CertificateLevelId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RikiPath.Domain.Entities.CertificateType", "CertificateType")
+                        .WithMany()
+                        .HasForeignKey("CertificateTypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RikiPath.Domain.Entities.LanguageSkill", "LanguageSkill")
+                        .WithMany()
+                        .HasForeignKey("LanguageSkillId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CertificateLevel");
+
+                    b.Navigation("CertificateType");
+
+                    b.Navigation("LanguageSkill");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.CertificateLevel", b =>
                 {
                     b.HasOne("RikiPath.Domain.Entities.CertificateType", "CertificateType")
@@ -12770,9 +14951,16 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasForeignKey("RikiPath.Domain.Entities.GradingResult", "PracticeSubmissionId")
                         .OnDelete(DeleteBehavior.Cascade);
 
+                    b.HasOne("RikiPath.Domain.Entities.CertificateGradingRubric", "Rubric")
+                        .WithMany("GradingResults")
+                        .HasForeignKey("RubricId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("HomeworkSubmission");
 
                     b.Navigation("PracticeSubmission");
+
+                    b.Navigation("Rubric");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.GrammarPattern", b =>
@@ -14467,6 +16655,11 @@ namespace RikiPath.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("RikiPath.Domain.Entities.PreparationMaterialPack", "PreparationMaterialPack")
+                        .WithMany("Cohorts")
+                        .HasForeignKey("PreparationMaterialPackId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("RikiPath.Domain.Entities.MentorTeachingProposal", "SourceProposal")
                         .WithMany()
                         .HasForeignKey("SourceProposalId")
@@ -14475,6 +16668,8 @@ namespace RikiPath.Infrastructure.Migrations
                     b.Navigation("GroupPolicy");
 
                     b.Navigation("Mentor");
+
+                    b.Navigation("PreparationMaterialPack");
 
                     b.Navigation("SourceProposal");
                 });
@@ -14778,6 +16973,13 @@ namespace RikiPath.Infrastructure.Migrations
                         .HasForeignKey("UserAccountId");
                 });
 
+            modelBuilder.Entity("RikiPath.Domain.Entities.CertificateGradingRubric", b =>
+                {
+                    b.Navigation("Criteria");
+
+                    b.Navigation("GradingResults");
+                });
+
             modelBuilder.Entity("RikiPath.Domain.Entities.CertificateLevel", b =>
                 {
                     b.Navigation("ContentLevelMappings");
@@ -15028,6 +17230,11 @@ namespace RikiPath.Infrastructure.Migrations
             modelBuilder.Entity("RikiPath.Domain.Entities.PracticeSubmission", b =>
                 {
                     b.Navigation("GradingResult");
+                });
+
+            modelBuilder.Entity("RikiPath.Domain.Entities.PreparationMaterialPack", b =>
+                {
+                    b.Navigation("Cohorts");
                 });
 
             modelBuilder.Entity("RikiPath.Domain.Entities.ReviewCard", b =>
