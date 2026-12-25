@@ -19,7 +19,8 @@ namespace RikiPath.Application.Services
         IUnitOfWork unitOfWork,
         IClaimService claimService,
         SubscriptionAccessService? subscriptionAccess = null,
-        IPlacementAssessmentConfigService? placementConfigService = null) : IMockTestService
+        IPlacementAssessmentConfigService? placementConfigService = null,
+        ICertificateGradingRubricService? rubricService = null) : IMockTestService
     {
         private const string StatusInProgress = "in_progress";
         private const string StatusCompleted = "completed";
@@ -90,7 +91,8 @@ namespace RikiPath.Application.Services
             if (IsPracticeExamKind(effectiveExamKind))
                 return string.Equals(snapScoring.ScoreType, MockTestScoringPolicy.ScoreTypePractice10, StringComparison.OrdinalIgnoreCase);
             if (string.Equals(effectiveExamKind, nameof(ExamKind.FullMockTest), StringComparison.OrdinalIgnoreCase))
-                return string.Equals(snapScoring.ScoreType, MockTestScoringPolicy.ScoreTypeMock180, StringComparison.OrdinalIgnoreCase);
+                return string.Equals(snapScoring.ScoreType, MockTestScoringPolicy.ScoreTypeMock180, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(snapScoring.ScoreType, MockTestScoringPolicy.ScoreTypeCertificateRubric, StringComparison.OrdinalIgnoreCase);
             return false;
         }
 
@@ -1177,8 +1179,15 @@ namespace RikiPath.Application.Services
                     var correctByQuestion = snapshotAnswers.ToDictionary(answer => answer.MockQuestionId, answer => answer.IsCorrect);
                     var questions = snapshotAnswers.Select(answer => answer.MockQuestion).ToList();
                     var levelCode = mockTest.CertificateLevel?.Code ?? existingSnapshot?.JlptLevelName ?? string.Empty;
+                    var mockRubric = rubricService is not null && !isPractice
+                        ? await rubricService.ResolveEffectiveRubricAsync(
+                            CertificateGradingRubric.ScopeMockTest,
+                            mockTest.CertificateLevelId,
+                            mockTest.CertificateLevel?.CertificateTypeId,
+                            transactionCancellationToken)
+                        : null;
                     var evaluated = MockTestScoringPolicy.BuildEvaluatedAttempt(
-                        attemptId, ExamKindCompatibility.ToName(mockTest.ExamKind), levelCode, questions, correctByQuestion);
+                        attemptId, ExamKindCompatibility.ToName(mockTest.ExamKind), levelCode, questions, correctByQuestion, mockRubric);
 
                     if (existingSnapshot is not null)
                     {
@@ -1636,8 +1645,15 @@ namespace RikiPath.Application.Services
                         return;
                     }
                     var levelCode = existingSnap?.JlptLevelName ?? mockTest.CertificateLevel?.Code ?? string.Empty;
+                    var expireRubric = rubricService is not null && !IsPracticeExamKind(mockTest.ExamKind)
+                        ? await rubricService.ResolveEffectiveRubricAsync(
+                            CertificateGradingRubric.ScopeMockTest,
+                            mockTest.CertificateLevelId,
+                            mockTest.CertificateLevel?.CertificateTypeId,
+                            ct)
+                        : null;
                     var evaluated = MockTestScoringPolicy.BuildEvaluatedAttempt(
-                        attemptId, ExamKindCompatibility.ToName(mockTest.ExamKind), levelCode, answers.Select(a => a.MockQuestion).ToList(), correctByQuestion);
+                        attemptId, ExamKindCompatibility.ToName(mockTest.ExamKind), levelCode, answers.Select(a => a.MockQuestion).ToList(), correctByQuestion, expireRubric);
                     await unitOfWork.MockTestSectionResults.AddRangeAsync(evaluated.Entities, ct);
                     attempt.SubmittedAt = deadline;
                     attempt.IsCompleted = true;
@@ -1734,10 +1750,17 @@ namespace RikiPath.Application.Services
                     ? snap.ElapsedSeconds
                     : Math.Max(0, (int)(submittedUtc - BusinessDateHelper.EnsureUtc(attempt.StartedAt)).TotalSeconds);
                 var levelCode = snap?.JlptLevelName ?? mockTest?.CertificateLevel?.Code ?? sectionResults.FirstOrDefault()?.MockTestSection?.MockTest?.CertificateLevel?.Code ?? string.Empty;
+                var resultRubric = rubricService is not null && !IsPracticeExamKind(examKind) && mockTest is not null
+                    ? await rubricService.ResolveEffectiveRubricAsync(
+                        CertificateGradingRubric.ScopeMockTest,
+                        mockTest.CertificateLevelId,
+                        mockTest.CertificateLevel?.CertificateTypeId,
+                        cancellationToken)
+                    : null;
                 var scoring = CanReuseSnapshotScoring(snap?.Scoring, examKind)
                     ? snap!.Scoring!
                     : MockTestScoringPolicy.EvaluateFromSectionResults(
-                        examKind, levelCode, sectionResults, correctCount, totalCount, attempt.TotalScore);
+                        examKind, levelCode, sectionResults, correctCount, totalCount, attempt.TotalScore, resultRubric);
 
                 (List<MockTestSectionResult> Entities, List<SectionResultItem> Responses, double OverallAccuracyPercent,
                     double RawScore, double MaxRawScore, MockAttemptScoringSummary Scoring)? fallbackEvaluated = sectionResults.Count == 0 && answers.Count > 0
@@ -1746,7 +1769,8 @@ namespace RikiPath.Application.Services
                         examKind,
                         levelCode,
                         answers.Select(a => a.MockQuestion).Where(q => q is not null).ToList()!,
-                        answers.ToDictionary(a => a.MockQuestionId, a => a.IsCorrect))
+                        answers.ToDictionary(a => a.MockQuestionId, a => a.IsCorrect),
+                        resultRubric)
                     : null;
 
                 var result = new AttemptResultResponse
@@ -2793,8 +2817,15 @@ namespace RikiPath.Application.Services
                 if (detailScoring is null && attempt.IsCompleted)
                 {
                     var sectionRows = await unitOfWork.MockTestSectionResults.GetByAttemptIdAsync(attemptId, cancellationToken);
+                    var detailRubric = rubricService is not null && !IsPracticeExamKind(detailExamKind) && mockTest is not null
+                        ? await rubricService.ResolveEffectiveRubricAsync(
+                            CertificateGradingRubric.ScopeMockTest,
+                            mockTest.CertificateLevelId,
+                            mockTest.CertificateLevel?.CertificateTypeId,
+                            cancellationToken)
+                        : null;
                     detailScoring = MockTestScoringPolicy.EvaluateFromSectionResults(
-                        detailExamKind, detailLevelCode, sectionRows, correctCount, totalCount, attempt.TotalScore);
+                        detailExamKind, detailLevelCode, sectionRows, correctCount, totalCount, attempt.TotalScore, detailRubric);
                 }
                 var detailSubmittedUtc = attempt.SubmittedAt.HasValue ? BusinessDateHelper.EnsureUtc(attempt.SubmittedAt.Value) : (DateTime?)null;
                 var detailDurationSec = IsPracticeExamKind(detailExamKind) && snap is { ElapsedSeconds: > 0 }

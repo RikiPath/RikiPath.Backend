@@ -12,4 +12,5 @@ public interface IAdminCertificateLevelService
     Task<ApiResponse<CertificateLevelAdminResponse>> UpdateAsync(int id, UpdateCertificateLevelRequest request, int adminId, CancellationToken ct);
     Task<ApiResponse<CertificateLevelAdminResponse>> ArchiveAsync(int id, int expectedRevision, int adminId, CancellationToken ct);
     Task<ApiResponse<CertificateLevelAdminResponse>> RestoreAsync(int id, int expectedRevision, int adminId, CancellationToken ct);
+    Task<ApiResponse<object>> DeletePermanentlyAsync(int id, int adminId, CancellationToken ct);
 }

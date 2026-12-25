@@ -12,6 +12,7 @@ namespace RikiPath.Infrastructure
         public DbSet<StudyCoursePlan> StudyCoursePlans { get; set; }
         public DbSet<StudyCohort> StudyCohorts { get; set; }
         public DbSet<StudyCohortPreparationMaterial> StudyCohortPreparationMaterials { get; set; }
+        public DbSet<PreparationMaterialPack> PreparationMaterialPacks { get; set; }
         public DbSet<ClassQuiz> ClassQuizzes { get; set; }
         public DbSet<ClassQuizAssignment> ClassQuizAssignments { get; set; }
         public DbSet<CohortEnrollmentEntitlement> CohortEnrollmentEntitlements { get; set; }
@@ -36,6 +37,8 @@ namespace RikiPath.Infrastructure
         public DbSet<CertificateType> CertificateTypes { get; set; }
         public DbSet<CertificateLevel> CertificateLevels { get; set; }
         public DbSet<CertificateSection> CertificateSections { get; set; }
+        public DbSet<CertificateGradingRubric> CertificateGradingRubrics { get; set; }
+        public DbSet<CertificateGradingCriterion> CertificateGradingCriteria { get; set; }
         public DbSet<LanguageSkill> LanguageSkills { get; set; }
         public DbSet<PlacementAssessmentConfig> PlacementAssessmentConfigs { get; set; }
         public DbSet<PlacementAssessmentSkillConfig> PlacementAssessmentSkillConfigs { get; set; }
@@ -287,6 +290,8 @@ namespace RikiPath.Infrastructure
 
             // Additional configurations for completeness
             modelBuilder.ApplyConfiguration(new CertificateSectionConfig());
+            modelBuilder.ApplyConfiguration(new CertificateGradingRubricConfig());
+            modelBuilder.ApplyConfiguration(new CertificateGradingCriterionConfig());
             modelBuilder.ApplyConfiguration(new EmailVerificationsConfig());
 
             modelBuilder.ApplyConfiguration(new ContentAiReviewConfig());

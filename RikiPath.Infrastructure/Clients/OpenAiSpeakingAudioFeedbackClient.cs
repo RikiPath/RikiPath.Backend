@@ -12,12 +12,16 @@ namespace RikiPath.Infrastructure.Clients;
 public sealed class OpenAiSpeakingAudioFeedbackClient(OpenAiClient client, IAiUsageQuotaService quota)
     : ISpeakingAudioFeedbackClient
 {
+    public Task<SpeakingAudioFeedback> AnalyzeAsync(int userId, Stream audio, string? referenceText,
+        string transcript, CancellationToken cancellationToken) =>
+        AnalyzeAsync(userId, audio, referenceText, transcript, null, cancellationToken);
+
     public async Task<SpeakingAudioFeedback> AnalyzeAsync(int userId, Stream audio, string? referenceText,
-        string transcript, CancellationToken cancellationToken)
+        string transcript, AiPromptTemplatesSettings? promptsOverride, CancellationToken cancellationToken)
     {
         await quota.EnsureWithinQuotaAsync(userId, AiFeature.Grading, cancellationToken);
         var runtime = client.RuntimeSettings;
-        var prompts = runtime.Prompts ?? AiPromptTemplatesSettings.CreateDefaults();
+        var prompts = promptsOverride ?? runtime.Prompts ?? AiPromptTemplatesSettings.CreateDefaults();
         prompts.EnsureDefaults();
         var instructions = AiEvaluationVerificationHelper.BuildEffectiveSpeakingAudioSystemPrompt(prompts);
         var audioCriteria = AiEvaluationVerificationHelper.GetSpeakingCriteriaBySource(

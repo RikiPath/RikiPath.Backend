@@ -19,8 +19,13 @@ namespace RikiPath.Infrastructure.Configuration
                 .WithOne(x => x.GradingResult)
                 .HasForeignKey<GradingResult>(x => x.HomeworkSubmissionId)
                 .OnDelete(DeleteBehavior.Cascade);
+            builder.HasOne(x => x.Rubric)
+                .WithMany(r => r.GradingResults)
+                .HasForeignKey(x => x.RubricId)
+                .OnDelete(DeleteBehavior.SetNull);
             builder.HasIndex(x => x.PracticeSubmissionId).IsUnique();
             builder.HasIndex(x => x.HomeworkSubmissionId).IsUnique();
+            builder.HasIndex(x => x.RubricId);
         }
     }
 }

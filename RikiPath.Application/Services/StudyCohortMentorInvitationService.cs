@@ -25,7 +25,7 @@ public sealed partial class StudyCourseService
     private static object InvitationView(StudyCohortMentorInvitation x, bool includeTuition = false) => new
     {
         x.Id, x.CohortId, CohortName = x.Cohort.Name, CohortStatus = x.Cohort.Status,
-        x.Cohort.Level, x.Cohort.Capacity, x.Cohort.CourseDurationWeeks, CohortRevision = x.Cohort.Revision,
+        x.Cohort.Level, x.Cohort.SkillFocus, x.Cohort.Capacity, x.Cohort.CourseDurationWeeks, CohortRevision = x.Cohort.Revision,
         Price = includeTuition ? x.Cohort.TotalTuitionSnapshot : null,
         x.MentorId, MentorName = $"{x.Mentor.FirstName} {x.Mentor.LastName}".Trim(),
         MentorAvatarUrl = x.Mentor.AvatarUrl,
@@ -47,6 +47,7 @@ public sealed partial class StudyCourseService
     {
         if (existing.AssignmentReason is not null || existing.MentorId != request.MentorId
             || existing.Cohort.Level != (request.Level?.Trim().ToUpperInvariant() ?? "") || existing.Cohort.Name != name
+            || !string.Equals(existing.Cohort.SkillFocus, CohortSkillFocuses.Normalize(request.SkillFocus) ?? CohortSkillFocuses.Jlpt, StringComparison.OrdinalIgnoreCase)
             || existing.Cohort.Capacity != request.Capacity || existing.Cohort.TotalTuitionSnapshot != request.Price
             || existing.Cohort.CourseDurationWeeks != request.CourseDurationWeeks
             || request.Sessions is not { Count: > 0 } || existing.Cohort.Sessions.Count != request.Sessions.Count)
@@ -67,7 +68,7 @@ public sealed partial class StudyCourseService
         Rule(sessions is { Count: > 0 and <= 500 }, "COHORT_SESSIONS_REQUIRED",
             "Nhập từ 1 đến 500 buổi học.");
         var level = requestedLevel?.Trim().ToUpperInvariant() ?? "";
-        Rule(MentorSlotPolicy.IsSupportedClassLevel(level) && await uow.CertificateLevels.Query().AnyAsync(x => x.Code == level
+        Rule(!string.IsNullOrWhiteSpace(level) && await uow.CertificateLevels.Query().AnyAsync(x => x.Code.ToUpper() == level
                 && !x.IsDeleted && !x.CertificateType.IsDeleted && x.CertificateType.IsActive, ct),
             "COHORT_LEVEL_INVALID", "Chọn cấp độ lớp đang hoạt động.");
         if (durationWeeks > 0)
@@ -236,6 +237,8 @@ public sealed partial class StudyCourseService
             Rule(r.CourseDurationWeeks is >= 1 and <= 52, "COHORT_DURATION_INVALID", "Thời gian lớp phải từ 1 đến 52 tuần.");
             var name = r.Name?.Trim() ?? "";
             Rule(name.Length is >= 3 and <= 200, "COHORT_NAME_INVALID", "Tên lớp phải từ 3 đến 200 ký tự.");
+            var skillFocus = CohortSkillFocuses.Normalize(r.SkillFocus);
+            Rule(skillFocus is not null, "COHORT_SKILL_FOCUS_INVALID", "Trọng tâm lớp học không hợp lệ.");
             var prior = await InvitationDetails.AsNoTracking()
                 .SingleOrDefaultAsync(x => x.IdempotencyKey == r.IdempotencyKey, ct);
             if (prior is not null)
@@ -275,10 +278,35 @@ public sealed partial class StudyCourseService
                 }
                 await uow.StudyCourses.LockScheduleAsync(r.MentorId, r.MentorId, token);
                 await EnsureEligibleMentorAsync(r.MentorId, level, sessions, null, token);
+                var resolvedPackId = r.PreparationMaterialPackId;
+                if (resolvedPackId.HasValue)
+                {
+                    var packExists = await uow.PreparationMaterialPacks.Query().AsNoTracking()
+                        .AnyAsync(p => p.Id == resolvedPackId.Value, token);
+                    Rule(packExists, "COHORT_PREPARATION_PACK_NOT_FOUND", "Không tìm thấy bộ tài liệu ZIP đã chọn.");
+                }
+                else
+                {
+                    resolvedPackId = await uow.PreparationMaterialPacks.Query().AsNoTracking()
+                        .Where(p => p.Level == level && p.SkillFocus.ToLower() == skillFocus!.ToLower())
+                        .OrderByDescending(p => p.IsDefaultForTrack)
+                        .ThenByDescending(p => p.Id)
+                        .Select(p => (int?)p.Id)
+                        .FirstOrDefaultAsync(token);
+                    if (!resolvedPackId.HasValue && !string.Equals(skillFocus, CohortSkillFocuses.Jlpt, StringComparison.OrdinalIgnoreCase))
+                    {
+                        resolvedPackId = await uow.PreparationMaterialPacks.Query().AsNoTracking()
+                            .Where(p => p.Level == level && p.SkillFocus.ToLower() == CohortSkillFocuses.Jlpt.ToLower())
+                            .OrderByDescending(p => p.IsDefaultForTrack)
+                            .ThenByDescending(p => p.Id)
+                            .Select(p => (int?)p.Id)
+                            .FirstOrDefaultAsync(token);
+                    }
+                }
                 var now = DateTime.UtcNow;
                 var cohort = new StudyCohort
                 {
-                    Level = level, Name = name, MentorId = r.MentorId, Capacity = r.Capacity,
+                    Level = level, SkillFocus = skillFocus!, PreparationMaterialPackId = resolvedPackId, Name = name, MentorId = r.MentorId, Capacity = r.Capacity,
                     CapacitySnapshot = r.Capacity, StartsAt = sessions[0].StartsAtUtc,
                     EndsAt = sessions[^1].EndsAtUtc, Status = "Draft", Revision = 1,
                     GroupPolicyId = policy.Id == 0 ? null : policy.Id, PolicyVersionSnapshot = policy.Version,

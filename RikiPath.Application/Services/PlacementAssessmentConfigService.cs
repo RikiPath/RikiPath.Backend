@@ -27,17 +27,19 @@ namespace RikiPath.Application.Services
             try
             {
                 var levels = await unitOfWork.CertificateLevels.Query().AsNoTracking()
-                    .Where(l => !l.IsDeleted && l.CertificateType != null && !l.CertificateType.IsDeleted)
-                    .OrderBy(l => l.SortOrder)
+                    .Include(l => l.CertificateType)
+                    .Where(l => !l.IsDeleted && l.CertificateType != null && !l.CertificateType.IsDeleted && l.CertificateType.IsActive)
+                    .OrderBy(l => l.CertificateType!.SortOrder)
+                    .ThenBy(l => l.SortOrder)
                     .ThenBy(l => l.Id)
                     .ToListAsync(cancellationToken);
 
                 var supportedLevels = levels
-                    .Where(l => JlptCurriculum.IsSupportedStudyLevel(l.Code))
                     .Select(l => new PlacementConfigLevelOptionResponse
                     {
                         Id = l.Id,
                         Code = l.Code.Trim().ToUpperInvariant(),
+                        CertificateTypeName = l.CertificateType?.Name,
                         Description = l.Description,
                         SortOrder = l.SortOrder,
                     })
@@ -470,8 +472,8 @@ namespace RikiPath.Application.Services
                     return ("Cấp độ JLPT không hợp lệ.", HttpStatusCode.BadRequest, "PLACEMENT_LEVEL_INVALID");
 
                 var level = await unitOfWork.CertificateLevels.GetActiveByIdAsync(request.CertificateLevelId.Value, cancellationToken);
-                if (level is null || !JlptCurriculum.IsSupportedStudyLevel(level.Code))
-                    return ("Cấp độ JLPT không tồn tại hoặc chưa được hỗ trợ đánh giá (chỉ hỗ trợ N5–N2).", HttpStatusCode.BadRequest, "PLACEMENT_LEVEL_UNSUPPORTED");
+                if (level is null)
+                    return ("Cấp độ không tồn tại hoặc đang ngừng hoạt động.", HttpStatusCode.BadRequest, "PLACEMENT_LEVEL_UNSUPPORTED");
 
                 var duplicateLevel = await unitOfWork.PlacementAssessmentConfigs.AnyAsync(
                     c => !c.IsDeleted

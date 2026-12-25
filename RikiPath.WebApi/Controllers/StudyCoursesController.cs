@@ -85,14 +85,16 @@ public sealed class StudyCoursesController(
     /// thứ (0=Chủ nhật..6) và giờ bắt đầu buổi học "HH:mm" (giờ Việt Nam).</summary>
     [HttpGet("cohorts")]
     public async Task<IActionResult> Cohorts([FromQuery] int? mentorId, [FromQuery] string? level, [FromQuery] string? intensity,
-        [FromQuery] int? weekday, [FromQuery] string? fromTime, [FromQuery] string? toTime, [FromQuery] int? sessionsPerWeek, CancellationToken ct)
+        [FromQuery] int? weekday, [FromQuery] string? fromTime, [FromQuery] string? toTime, [FromQuery] int? sessionsPerWeek,
+        [FromQuery] string? skillFocus, CancellationToken ct)
     {
         if (mentorId is null && string.IsNullOrWhiteSpace(level) && string.IsNullOrWhiteSpace(intensity) && weekday is null
-            && sessionsPerWeek is null && string.IsNullOrWhiteSpace(fromTime) && string.IsNullOrWhiteSpace(toTime))
+            && sessionsPerWeek is null && string.IsNullOrWhiteSpace(fromTime) && string.IsNullOrWhiteSpace(toTime)
+            && string.IsNullOrWhiteSpace(skillFocus))
             return Result(await service.CohortsAsync(ct));
         if (!TryParseLocalTime(fromTime, out var from) || !TryParseLocalTime(toTime, out var to))
             return Result(ApiResponse<object>.Fail("Giờ lọc phải theo định dạng HH:mm.", System.Net.HttpStatusCode.BadRequest));
-        return Result(await service.CohortsAsync(new CohortDiscoveryFilter(mentorId, level, intensity, weekday, from, to, sessionsPerWeek), ct));
+        return Result(await service.CohortsAsync(new CohortDiscoveryFilter(mentorId, level, intensity, weekday, from, to, sessionsPerWeek, skillFocus), ct));
     }
 
     private static bool TryParseLocalTime(string? value, out TimeOnly? time)

@@ -22,7 +22,8 @@ namespace RikiPath.Application.Services
         ILogger<PracticeSubmissionService> logger, ISpeakingAudioFeedbackClient speakingAudioClient,
         IFileStorageService? storage = null,
         IAwsAudioFileStorageService? audioStorage = null,
-        IOptions<AiRuntimeSettings>? aiRuntimeOptions = null) : IPracticeSubmissionService
+        IOptions<AiRuntimeSettings>? aiRuntimeOptions = null,
+        ICertificateGradingRubricService? rubricService = null) : IPracticeSubmissionService
     {
         private AiRuntimeSettings CurrentAiSettings()
         {
@@ -50,11 +51,11 @@ namespace RikiPath.Application.Services
 
                 var hasExplicitLevel = request.CertificateLevelId > 0;
                 CertificateLevel? level = null;
-                if (request.Type != SubmissionType.Speaking)
+                if (request.Type != SubmissionType.Speaking || hasExplicitLevel)
                     level = await ResolveSubmissionLevelAsync(userId, request.CertificateLevelId, cancellationToken);
                 if (request.Type != SubmissionType.Speaking && level is null)
                     return ApiResponse<SubmitPracticeResponse>.Fail(
-                        hasExplicitLevel ? "Cấp độ JLPT không hợp lệ." : "Hệ thống chưa có cấp độ JLPT khả dụng.",
+                        hasExplicitLevel ? "Cấp độ chứng chỉ không hợp lệ." : "Hệ thống chưa có cấp độ chứng chỉ khả dụng.",
                         HttpStatusCode.BadRequest);
 
                 var submission = new PracticeSubmission
@@ -87,22 +88,25 @@ namespace RikiPath.Application.Services
                     });
                 }
 
-                var levelCodeForAi = request.Type != SubmissionType.Speaking && hasExplicitLevel
-                    ? level!.Code : string.Empty;
+                var levelCodeForAi = hasExplicitLevel && level is not null
+                    ? (level.CertificateType is not null ? $"{level.CertificateType.Name} {level.Code}" : level.Code)
+                    : string.Empty;
+                var (effectivePrompts, activeRubric) = await ResolveEffectivePromptsAsync(
+                    submission.Type, level?.Id, level?.CertificateTypeId, cancellationToken);
                 var (grading, gradingNote) = await GradeAsync(
                     userId, submission.Type, submission.TextContent!, levelCodeForAi, submission.Topic,
-                    cancellationToken);
+                    effectivePrompts, cancellationToken);
 
                 if (submission.Type == SubmissionType.Speaking)
                 {
                     var audioFeedback = request.SpeakingAudioFeedback
-                        ?? await AnalyzeStoredSpeakingAsync(userId, submission, cancellationToken);
+                        ?? await AnalyzeStoredSpeakingAsync(userId, submission, effectivePrompts, cancellationToken);
                     if (grading is null && audioFeedback is not null)
                         grading = new GradingResultResponse { Criteria = [], GradedAt = DateTime.UtcNow };
                     if (grading is not null)
                     {
                         AiEvaluationVerificationHelper.FinalizeSpeakingGrading(
-                            grading, audioFeedback, CurrentAiSettings().Prompts);
+                            grading, audioFeedback, effectivePrompts);
                     }
                     if (grading is not null && audioFeedback is null && gradingNote is null)
                         gradingNote = string.IsNullOrWhiteSpace(submission.AudioUrl)
@@ -117,6 +121,7 @@ namespace RikiPath.Application.Services
                     var gradingResult = new GradingResult
                     {
                         PracticeSubmissionId = submission.Id,
+                        RubricId = activeRubric?.Id,
                         OverallScore = grading.OverallScore,
                         FeedbackJson = JsonSerializer.Serialize(grading),
                         GradedAt = gradedAt,
@@ -252,21 +257,23 @@ namespace RikiPath.Application.Services
                         $"Loại bài {submission.Type} chưa hỗ trợ chấm tự động.", HttpStatusCode.BadRequest);
 
                 var previousGrading = DeserializeGrading(submission.GradingResult, submission.Type);
+                var (regradePrompts, regradeRubric) = await ResolveEffectivePromptsAsync(
+                    submission.Type, submission.CertificateLevelId, submission.CertificateLevel?.CertificateTypeId, cancellationToken);
                 var (grading, gradingNote) = await GradeAsync(
                     userId, submission.Type, submission.TextContent!,
-                    submission.Type == SubmissionType.Speaking ? string.Empty : submission.CertificateLevel?.Code ?? string.Empty,
-                    submission.Topic, cancellationToken);
+                    submission.CertificateLevel?.Code ?? string.Empty,
+                    submission.Topic, regradePrompts, cancellationToken);
 
                 if (submission.Type == SubmissionType.Speaking)
                 {
-                    var freshAudioFeedback = await AnalyzeStoredSpeakingAsync(userId, submission, cancellationToken);
+                    var freshAudioFeedback = await AnalyzeStoredSpeakingAsync(userId, submission, regradePrompts, cancellationToken);
                     var audioFeedback = freshAudioFeedback ?? previousGrading?.SpeakingAudioFeedback;
                     if (grading is null && freshAudioFeedback is not null)
                         grading = previousGrading ?? new GradingResultResponse { Criteria = [], GradedAt = DateTime.UtcNow };
                     if (grading is not null)
                     {
                         AiEvaluationVerificationHelper.FinalizeSpeakingGrading(
-                            grading, audioFeedback, CurrentAiSettings().Prompts);
+                            grading, audioFeedback, regradePrompts);
                     }
                     if (grading is not null && audioFeedback is null && gradingNote is null)
                         gradingNote = string.IsNullOrWhiteSpace(submission.AudioUrl)
@@ -280,6 +287,7 @@ namespace RikiPath.Application.Services
                     grading.GradedAt = gradedAt;
                     if (submission.GradingResult is not null)
                     {
+                        submission.GradingResult.RubricId = regradeRubric?.Id ?? submission.GradingResult.RubricId;
                         submission.GradingResult.OverallScore = grading.OverallScore;
                         submission.GradingResult.FeedbackJson = JsonSerializer.Serialize(grading);
                         submission.GradingResult.GradedAt = gradedAt;
@@ -290,6 +298,7 @@ namespace RikiPath.Application.Services
                         await unitOfWork.GradingResults.AddAsync(new GradingResult
                         {
                             PracticeSubmissionId = submission.Id,
+                            RubricId = regradeRubric?.Id,
                             OverallScore = grading.OverallScore,
                             FeedbackJson = JsonSerializer.Serialize(grading),
                             GradedAt = gradedAt,
@@ -321,7 +330,15 @@ namespace RikiPath.Application.Services
             int userId, int requestedCertificateLevelId, CancellationToken cancellationToken)
         {
             if (requestedCertificateLevelId > 0)
-                return await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(requestedCertificateLevelId, cancellationToken);
+            {
+                return await unitOfWork.CertificateLevels.Query()
+                    .AsNoTracking()
+                    .Include(l => l.CertificateType)
+                    .FirstOrDefaultAsync(l => l.Id == requestedCertificateLevelId
+                        && !l.IsDeleted
+                        && !l.CertificateType.IsDeleted
+                        && l.CertificateType.IsActive, cancellationToken);
+            }
 
             var targetLevelId = await unitOfWork.UserAccounts.Query()
                 .AsNoTracking()
@@ -331,7 +348,13 @@ namespace RikiPath.Application.Services
 
             if (targetLevelId.HasValue && targetLevelId.Value > 0)
             {
-                var targetLevel = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(targetLevelId.Value, cancellationToken);
+                var targetLevel = await unitOfWork.CertificateLevels.Query()
+                    .AsNoTracking()
+                    .Include(l => l.CertificateType)
+                    .FirstOrDefaultAsync(l => l.Id == targetLevelId.Value
+                        && !l.IsDeleted
+                        && !l.CertificateType.IsDeleted
+                        && l.CertificateType.IsActive, cancellationToken);
                 if (targetLevel is not null)
                     return targetLevel;
             }
@@ -340,8 +363,26 @@ namespace RikiPath.Application.Services
             return visibleLevels.FirstOrDefault();
         }
 
+        private async Task<(AiPromptTemplatesSettings Prompts, CertificateGradingRubric? Rubric)> ResolveEffectivePromptsAsync(
+            SubmissionType type, int? certificateLevelId, int? certificateTypeId, CancellationToken cancellationToken)
+        {
+            var basePrompts = CurrentAiSettings().Prompts;
+            if (rubricService is null)
+                return (basePrompts, null);
+
+            var scope = type == SubmissionType.Speaking
+                ? CertificateGradingRubric.ScopePracticeSpeaking
+                : CertificateGradingRubric.ScopePracticeWriting;
+            var rubric = await rubricService.ResolveEffectiveRubricAsync(
+                scope, certificateLevelId, certificateTypeId, cancellationToken);
+            var effectivePrompts = rubric is not null
+                ? rubricService.ApplyRubricToPrompts(basePrompts, rubric)
+                : basePrompts;
+            return (effectivePrompts, rubric);
+        }
+
         private async Task<SpeakingAudioFeedback?> AnalyzeStoredSpeakingAsync(
-            int userId, PracticeSubmission submission, CancellationToken cancellationToken)
+            int userId, PracticeSubmission submission, AiPromptTemplatesSettings prompts, CancellationToken cancellationToken)
         {
             if (storage is null ||
                 string.IsNullOrWhiteSpace(submission.AudioUrl) ||
@@ -353,7 +394,7 @@ namespace RikiPath.Application.Services
                 var recording = await storage.OpenPrivateVerificationAsync(submission.AudioUrl, cancellationToken);
                 await using var stream = recording.Content;
                 return await speakingAudioClient.AnalyzeAsync(userId, stream, submission.ReferenceText,
-                    submission.TextContent!, cancellationToken);
+                    submission.TextContent!, prompts, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -368,10 +409,9 @@ namespace RikiPath.Application.Services
         // =====================================================================
         private async Task<(GradingResultResponse? Grading, string? Note)> GradeAsync(
             int userId, SubmissionType type, string essayText, string certificateLevelCode, string? topic,
-            CancellationToken cancellationToken)
+            AiPromptTemplatesSettings prompts, CancellationToken cancellationToken)
         {
             var runtime = CurrentAiSettings();
-            var prompts = runtime.Prompts;
             var guardrails = runtime.EvaluationGuardrails;
             var maxAttempts = Math.Clamp(guardrails.MaxAiRetryAttempts, 1, 5);
 

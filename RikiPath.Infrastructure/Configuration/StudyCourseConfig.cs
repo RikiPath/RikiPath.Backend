@@ -139,10 +139,12 @@ public sealed class StudyCohortConfig : IEntityTypeConfiguration<StudyCohort>
         {
             t.HasCheckConstraint("CK_StudyCohort_Capacity", "\"Capacity\" > 0");
             t.HasCheckConstraint("CK_StudyCohort_DurationWeeks", "\"CourseDurationWeeks\" >= 1");
+            t.HasCheckConstraint("CK_StudyCohort_SkillFocus", "\"SkillFocus\" IN ('JLPT', 'Speaking', 'Writing', 'SpeakingWriting')");
         });
         b.HasKey(x => x.Id);
         b.Property(x => x.Name).HasMaxLength(200); b.Property(x => x.Revision).IsConcurrencyToken();
         b.Property(x => x.Level).HasMaxLength(12).IsRequired();
+        b.Property(x => x.SkillFocus).HasMaxLength(32).IsRequired().HasDefaultValue(CohortSkillFocuses.Jlpt);
         b.Property(x => x.CourseDurationWeeks).HasDefaultValue(1);
         b.Property(x => x.EnrollmentOpensAtUtc).HasColumnType("timestamp with time zone");
         b.Property(x => x.EnrollmentClosesAtUtc).HasColumnType("timestamp with time zone");
@@ -155,6 +157,7 @@ public sealed class StudyCohortConfig : IEntityTypeConfiguration<StudyCohort>
         b.HasOne(x => x.Mentor).WithMany().HasForeignKey(x => x.MentorId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne(x => x.GroupPolicy).WithMany().HasForeignKey(x => x.GroupPolicyId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne(x => x.SourceProposal).WithMany().HasForeignKey(x => x.SourceProposalId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne(x => x.PreparationMaterialPack).WithMany(x => x.Cohorts).HasForeignKey(x => x.PreparationMaterialPackId).OnDelete(DeleteBehavior.SetNull);
         b.HasIndex(x => x.SourceProposalId).IsUnique().HasFilter("\"SourceProposalId\" IS NOT NULL");
         b.HasIndex(x => new { x.EnrollmentClosesAtUtc, x.StartsAt, x.Id })
             .HasDatabaseName("IX_StudyCohorts_Published_OpenDeadline")
@@ -182,6 +185,26 @@ public sealed class StudyCohortPreparationMaterialConfig : IEntityTypeConfigurat
         b.Property(x => x.ContentType).HasMaxLength(200).IsRequired();
         b.Property(x => x.CreatedAtUtc).HasColumnType("timestamp with time zone");
         b.Property(x => x.UpdatedAtUtc).HasColumnType("timestamp with time zone");
+    }
+}
+
+public sealed class PreparationMaterialPackConfig : IEntityTypeConfiguration<PreparationMaterialPack>
+{
+    public void Configure(EntityTypeBuilder<PreparationMaterialPack> b)
+    {
+        b.ToTable("PreparationMaterialPacks", t =>
+        {
+            t.HasCheckConstraint("CK_PreparationMaterialPack_Size", "\"SizeBytes\" >= 0 AND \"SizeBytes\" <= 26214400");
+        });
+        b.HasKey(x => x.Id);
+        b.HasIndex(x => x.FileKey).IsUnique();
+        b.HasIndex(x => new { x.Level, x.SkillFocus, x.IsDefaultForTrack });
+        b.Property(x => x.Title).HasMaxLength(200).IsRequired();
+        b.Property(x => x.Description).HasMaxLength(1000);
+        b.Property(x => x.Level).HasMaxLength(16).IsRequired().HasDefaultValue("ALL");
+        b.Property(x => x.SkillFocus).HasMaxLength(64).IsRequired().HasDefaultValue(CohortSkillFocuses.Jlpt);
+        b.Property(x => x.ObjectPath).HasMaxLength(512).IsRequired();
+        b.Property(x => x.FileName).HasMaxLength(255).IsRequired();
     }
 }
 public sealed class StudyCohortSessionConfig : IEntityTypeConfiguration<StudyCohortSession>

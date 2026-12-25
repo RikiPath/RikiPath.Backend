@@ -1,11 +1,33 @@
 namespace RikiPath.Domain.Entities;
 
+public static class CohortSkillFocuses
+{
+    public const string Jlpt = "JLPT";
+    public const string Speaking = "Speaking";
+    public const string Writing = "Writing";
+    public const string SpeakingWriting = "SpeakingWriting";
+
+    public static string? Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return Jlpt;
+        return value.Trim().ToUpperInvariant() switch
+        {
+            "JLPT" or "GENERAL" => Jlpt,
+            "SPEAKING" => Speaking,
+            "WRITING" => Writing,
+            "SPEAKINGWRITING" or "SPEAKING_WRITING" or "SPEAKING&WRITING" => SpeakingWriting,
+            _ => null,
+        };
+    }
+}
+
 // The timetable belongs to the class; StudyCourse remains each learner's paid enrollment.
 public sealed class StudyCohort
 {
     public int Id { get; set; }
     // Learners discover and enroll in the class itself; its level is display and matching data.
     public string Level { get; set; } = "";
+    public string SkillFocus { get; set; } = CohortSkillFocuses.Jlpt;
     public string Name { get; set; } = "";
     public int MentorId { get; set; }
     public UserAccount Mentor { get; set; } = null!;
@@ -18,6 +40,8 @@ public sealed class StudyCohort
     public int? PolicyVersionSnapshot { get; set; }
     public int? SourceProposalId { get; set; }
     public MentorTeachingProposal? SourceProposal { get; set; }
+    public int? PreparationMaterialPackId { get; set; }
+    public PreparationMaterialPack? PreparationMaterialPack { get; set; }
     // Price snapshot chốt tại thời điểm phê duyệt/công bố lớp — không bị thay đổi khi bảng giá mới được ban hành.
     public decimal? TuitionPerSessionSnapshot { get; set; }
     public decimal? TotalTuitionSnapshot { get; set; }

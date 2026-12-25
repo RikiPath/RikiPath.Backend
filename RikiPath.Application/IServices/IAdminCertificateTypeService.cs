@@ -12,4 +12,5 @@ public interface IAdminCertificateTypeService
     Task<ApiResponse<CertificateTypeAdminResponse>> UpdateAsync(int id, UpdateCertificateTypeRequest request, int adminId, CancellationToken ct);
     Task<ApiResponse<CertificateTypeAdminResponse>> ArchiveAsync(int id, int expectedRevision, int adminId, CancellationToken ct);
     Task<ApiResponse<CertificateTypeAdminResponse>> RestoreAsync(int id, int expectedRevision, int adminId, CancellationToken ct);
+    Task<ApiResponse<object>> DeletePermanentlyAsync(int id, int adminId, CancellationToken ct);
 }

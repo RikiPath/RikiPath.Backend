@@ -318,6 +318,7 @@ public sealed partial class StudyCourseService
                 x.Status,
                 x.Revision,
                 x.Level,
+                x.SkillFocus,
                 CertificateName = "JLPT",
                 TotalSessions = x.Sessions.Count,
                 SessionMinutes = x.Sessions.Count == 0 ? 0 : (int)(x.Sessions[0].Availability.EndTime - x.Sessions[0].Availability.StartTime).TotalMinutes,
@@ -590,6 +591,13 @@ public sealed partial class StudyCourseService
         if (f.MentorId.HasValue && x.MentorId != f.MentorId.Value) return false;
         if (!string.IsNullOrWhiteSpace(f.Level)
             && !string.Equals(x.Level, f.Level.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrWhiteSpace(f.SkillFocus))
+        {
+            var normalizedFocus = CohortSkillFocuses.Normalize(f.SkillFocus);
+            if (normalizedFocus is not null
+                && !string.Equals(x.SkillFocus, normalizedFocus, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
         if (f.SessionsPerWeek.HasValue && SchedulePatternOf(x).Select(s => s.Weekday).Distinct().Count() != f.SessionsPerWeek.Value) return false;
         if (f.Weekday.HasValue || f.FromTime.HasValue || f.ToTime.HasValue)
         {

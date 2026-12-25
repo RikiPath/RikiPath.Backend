@@ -12,4 +12,5 @@ public interface IAdminLanguageSkillService
     Task<ApiResponse<LanguageSkillAdminResponse>> UpdateAsync(int id, UpdateLanguageSkillRequest request, int adminId, CancellationToken ct);
     Task<ApiResponse<LanguageSkillAdminResponse>> ArchiveAsync(int id, int adminId, CancellationToken ct);
     Task<ApiResponse<LanguageSkillAdminResponse>> RestoreAsync(int id, int adminId, CancellationToken ct);
+    Task<ApiResponse<object>> DeletePermanentlyAsync(int id, int adminId, CancellationToken ct);
 }

@@ -35,7 +35,8 @@ public sealed record AdminCohortSessionTime(DateTime StartsAtUtc, DateTime EndsA
 public sealed record InitCohortPreparationUploadRequest(string FileName, long SizeBytes);
 public sealed record CreateAdminCohortRequest(string Name, string Level, int MentorId, int Capacity, decimal Price,
     int CourseDurationWeeks, IReadOnlyList<AdminCohortSessionTime> Sessions, Guid IdempotencyKey,
-    DateTime? EnrollmentClosesAtUtc = null, IReadOnlyList<string>? PreparationDraftTokens = null);
+    DateTime? EnrollmentClosesAtUtc = null, IReadOnlyList<string>? PreparationDraftTokens = null,
+    string? SkillFocus = null, int? PreparationMaterialPackId = null);
 public sealed record AdminCohortMentorCandidatesRequest(string Level, IReadOnlyList<AdminCohortSessionTime> Sessions, int? CohortId = null);
 public sealed record InviteCohortMentorRequest(int MentorId, string Reason, Guid IdempotencyKey,
     int ExpectedCohortRevision, int? FromSessionNumber = null);
@@ -46,7 +47,8 @@ public sealed record CohortSchedulePreviewRequest(int MentorId, List<int> Availa
 // Bộ lọc tìm lớp nhóm: Mentor, cấp độ JLPT, tần suất học (số buổi/tuần hoặc intensity cũ), thứ (0=Chủ nhật..6, giờ Việt Nam)
 // và khung giờ bắt đầu buổi học (giờ Việt Nam).
 public sealed record CohortDiscoveryFilter(int? MentorId = null, string? Level = null, string? Intensity = null,
-    int? Weekday = null, TimeOnly? FromTime = null, TimeOnly? ToTime = null, int? SessionsPerWeek = null);
+    int? Weekday = null, TimeOnly? FromTime = null, TimeOnly? ToTime = null, int? SessionsPerWeek = null,
+    string? SkillFocus = null);
 public sealed record BookCourseSlot(int AvailabilityId);
 public sealed record SaveCourseCertificate(
     string Name,
