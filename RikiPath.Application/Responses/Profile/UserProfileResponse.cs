@@ -29,6 +29,9 @@ namespace RikiPath.Application.Responses.Profile
         [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
         public int? TargetCertificateTypeId { get; set; }
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+        public string? TargetCertificateTypeName { get; set; }
+
         public int? TargetJlptLevelId { get; set; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.Never)]

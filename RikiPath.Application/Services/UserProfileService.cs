@@ -368,11 +368,17 @@ namespace RikiPath.Application.Services
                         "Vui lòng xác nhận thay đổi cấp độ học.", HttpStatusCode.BadRequest,
                         errorCode: "STUDY_LEVEL_CONFIRMATION_REQUIRED");
                 var userId = claimService.GetUserClaim().Id;
-                var level = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(
-                    request.CurrentStudyLevelId, cancellationToken);
-                if (level is null || !JlptCurriculum.IsSupportedStudyLevel(level.Code))
+                var level = await unitOfWork.CertificateLevels.Query()
+                    .Include(l => l.CertificateType)
+                    .FirstOrDefaultAsync(l => l.Id == request.CurrentStudyLevelId
+                        && !l.IsDeleted
+                        && !l.CertificateType.IsDeleted
+                        && l.CertificateType.IsActive, cancellationToken);
+                var levelIsJlpt = level is not null &&
+                    string.Equals(level.CertificateType?.Name?.Trim(), "JLPT", StringComparison.OrdinalIgnoreCase);
+                if (level is null || (levelIsJlpt && !JlptCurriculum.IsSupportedStudyLevel(level.Code)))
                     return ApiResponse<UserProfileResponse>.Fail(
-                        "Cấp độ học không khả dụng; lộ trình tiêu chuẩn hiện hỗ trợ N5–N2.",
+                        "Cấp độ học không khả dụng; vui lòng chọn cấp độ hợp lệ.",
                         HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_UNSUPPORTED");
 
                 var user = await unitOfWork.UserAccounts.GetWithLearningGoalAsync(userId, cancellationToken);
@@ -653,6 +659,7 @@ namespace RikiPath.Application.Services
                 DailyStudyMinutesMin = user.DailyStudyMinutesMin ?? user.DailyStudyMinutes,
                 DailyStudyMinutesMax = user.DailyStudyMinutesMax ?? user.DailyStudyMinutes,
                 TargetCertificateTypeId = level?.CertificateTypeId ?? user.TargetCertificateLevel?.CertificateTypeId,
+                TargetCertificateTypeName = level?.CertificateType?.Name ?? user.TargetCertificateLevel?.CertificateType?.Name,
                 LearningGoalVersion = user.LearningGoalVersion,
                 HasJlptCertificate = user.SelfDeclaredCertificateLevelId.HasValue,
                 CertifiedJlptLevelId = user.SelfDeclaredCertificateLevelId,
