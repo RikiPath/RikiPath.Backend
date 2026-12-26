@@ -795,8 +795,8 @@ public sealed class MentorGroupPolicyService(AppDbContext context, AppSettings? 
             return "Không thể cho phép chuyển lớp sau ngày bắt đầu khi chức năng chuyển lớp đang tắt.";
         if (request.HomeworkDeadlineDays is < 1 or > 90)
             return "Hạn nộp bài tập mặc định phải từ 1 đến 90 ngày.";
-        if (request.PlacementAttemptLimit is < 1 or > 20)
-            return "Giới hạn lượt đánh giá năng lực phải từ 1 đến 20 lượt.";
+        if (request.PlacementAttemptLimit is < 1 or > 99)
+            return "Giới hạn lượt đánh giá năng lực phải từ 1 đến 99 lượt.";
         if (request.RemediationCompletionThresholdPercent is <= 0 or > 100)
             return "Tỷ lệ hoàn thành bài tập tối thiểu phải lớn hơn 0% và không vượt quá 100%.";
         if (request.RemediationThresholdComparison is not (">" or ">="))

@@ -21,7 +21,7 @@ public sealed class LearnerSetupStateService(
     IClaimService claimService,
     IMentorGroupPolicyService? groupPolicies = null) : ILearnerSetupStateService
 {
-    private const int DefaultPlacementAttemptLimit = 2;
+    private const int DefaultPlacementAttemptLimit = 10;
     public Func<DateTime> UtcNowProvider { get; init; } = static () => DateTime.UtcNow;
 
     public async Task<ApiResponse<LearnerSetupStateResponse>> GetCurrentAsync(CancellationToken cancellationToken = default)
@@ -67,24 +67,40 @@ public sealed class LearnerSetupStateService(
 
         var utcNow = BusinessDateHelper.EnsureUtc(UtcNowProvider());
 
-        // 1. Validate confirmed learning goal (N5–N2, active JLPT level, valid daily minutes)
+        // 1. Validate confirmed learning goal (active certificate level for JLPT N5–N2, JSST, Kanken..., valid daily minutes)
         CertificateLevel? targetLevel = null;
         if (user.TargetCertificateLevelId is int targetId)
         {
-            targetLevel = user.TargetCertificateLevel is { IsDeleted: false } loaded && loaded.Id == targetId
+            targetLevel = user.TargetCertificateLevel is { IsDeleted: false, CertificateType: not null } loaded && loaded.Id == targetId
                 ? loaded
-                : await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(targetId, cancellationToken);
-            if (targetLevel is not null && !JlptCurriculum.IsSupportedStudyLevel(targetLevel.Code))
+                : await unitOfWork.CertificateLevels.Query()
+                    .AsNoTracking()
+                    .Include(l => l.CertificateType)
+                    .FirstOrDefaultAsync(l => l.Id == targetId
+                        && !l.IsDeleted
+                        && !l.CertificateType.IsDeleted
+                        && l.CertificateType.IsActive, cancellationToken);
+            var targetIsJlpt = targetLevel is not null &&
+                string.Equals(targetLevel.CertificateType?.Name?.Trim(), "JLPT", StringComparison.OrdinalIgnoreCase);
+            if (targetLevel is not null && targetIsJlpt && !JlptCurriculum.IsSupportedStudyLevel(targetLevel.Code))
                 targetLevel = null;
         }
 
         CertificateLevel? startingLevel = null;
         if (user.StartingCertificateLevelId is int startId)
         {
-            startingLevel = user.StartingCertificateLevel is { IsDeleted: false } loadedStart && loadedStart.Id == startId
+            startingLevel = user.StartingCertificateLevel is { IsDeleted: false, CertificateType: not null } loadedStart && loadedStart.Id == startId
                 ? loadedStart
-                : await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(startId, cancellationToken);
-            if (startingLevel is not null && !JlptCurriculum.IsSupportedStudyLevel(startingLevel.Code))
+                : await unitOfWork.CertificateLevels.Query()
+                    .AsNoTracking()
+                    .Include(l => l.CertificateType)
+                    .FirstOrDefaultAsync(l => l.Id == startId
+                        && !l.IsDeleted
+                        && !l.CertificateType.IsDeleted
+                        && l.CertificateType.IsActive, cancellationToken);
+            var startIsJlpt = startingLevel is not null &&
+                string.Equals(startingLevel.CertificateType?.Name?.Trim(), "JLPT", StringComparison.OrdinalIgnoreCase);
+            if (startingLevel is not null && startIsJlpt && !JlptCurriculum.IsSupportedStudyLevel(startingLevel.Code))
                 startingLevel = null;
         }
 
@@ -98,8 +114,11 @@ public sealed class LearnerSetupStateService(
 
         var hasValidMinutes = user.DailyStudyMinutes > 0 && user.DailyStudyMinutes <= 1440;
         var hasConfirmedGoal = targetLevel is not null && hasValidMinutes;
+        var goalIsJlpt = targetLevel is null ||
+            string.Equals(targetLevel.CertificateType?.Name?.Trim(), "JLPT", StringComparison.OrdinalIgnoreCase);
         var hasValidExamDate = user.TargetExamDate is not { } examDate ||
-            (BusinessDateHelper.IsJlptExamDate(examDate) && BusinessDateHelper.IsFutureExamDate(examDate, utcNow));
+            (BusinessDateHelper.IsFutureExamDate(examDate, utcNow)
+                && (!goalIsJlpt || BusinessDateHelper.IsJlptExamDate(examDate)));
 
         var response = new LearnerSetupStateResponse
         {

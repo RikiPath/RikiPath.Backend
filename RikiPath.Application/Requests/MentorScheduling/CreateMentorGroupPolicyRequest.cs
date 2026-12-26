@@ -28,7 +28,7 @@ public sealed class CreateMentorGroupPolicyRequest
 
     // Nhóm E — Đào tạo & đánh giá
     public int HomeworkDeadlineDays { get; init; } = 7;
-    public int PlacementAttemptLimit { get; init; } = 2;
+    public int PlacementAttemptLimit { get; init; } = 10;
     public decimal RemediationCompletionThresholdPercent { get; init; } = RikiPath.Domain.Entities.MentorGroupPolicy.DefaultRetakeHomeworkThresholdPercent;
     public string RemediationThresholdComparison { get; init; } = ">=";
     public bool RequireOfficialExamEvidence { get; init; } = true;
@@ -75,7 +75,7 @@ public sealed class UpdateMentorGroupPolicyRequest
 
     // Nhóm E — Đào tạo & đánh giá
     public int HomeworkDeadlineDays { get; init; } = 7;
-    public int PlacementAttemptLimit { get; init; } = 2;
+    public int PlacementAttemptLimit { get; init; } = 10;
     public decimal RemediationCompletionThresholdPercent { get; init; } = RikiPath.Domain.Entities.MentorGroupPolicy.DefaultRetakeHomeworkThresholdPercent;
     public string RemediationThresholdComparison { get; init; } = ">=";
     public bool RequireOfficialExamEvidence { get; init; } = true;

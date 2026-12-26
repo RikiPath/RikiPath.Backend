@@ -91,7 +91,7 @@ namespace RikiPath.Application.Services
         private const int PlacementReadingPassages = 2;
         private const int PlacementReadingQuestionsPerPassage = 3;
         private const int PlacementListeningQuestions = 6;
-        private const int TargetAttemptLimit = 2;
+        private const int TargetAttemptLimit = 10;
         private const string NotFoundAttemptMessage = "Không tìm thấy lượt làm bài đánh giá năng lực.";
 
         private static readonly JsonSerializerOptions SnapshotJsonOptions = new(JsonSerializerDefaults.Web);

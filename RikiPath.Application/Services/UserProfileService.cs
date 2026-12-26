@@ -241,30 +241,40 @@ namespace RikiPath.Application.Services
                 if (targetLevelId <= 0)
                     return ApiResponse<UserProfileResponse>.Fail("Vui lòng chọn cấp độ mục tiêu.");
 
+                // Đã chuyển đổi sang CertificateLevels — hỗ trợ mọi chứng chỉ đang hoạt động (JLPT, JSST, Kanken...)
+                if (request.ClearTargetExamDate && request.TargetExamDate.HasValue)
+                    return ApiResponse<UserProfileResponse>.Fail("Không thể vừa đặt vừa xóa ngày thi.");
+
+                var certificationLevel = await unitOfWork.CertificateLevels.Query()
+                    .AsNoTracking()
+                    .Include(l => l.CertificateType)
+                    .FirstOrDefaultAsync(l => l.Id == targetLevelId
+                        && !l.IsDeleted
+                        && !l.CertificateType.IsDeleted
+                        && l.CertificateType.IsActive, cancellationToken);
+                if (certificationLevel is null)
+                    return ApiResponse<UserProfileResponse>.NotFound(
+                        $"Không tìm thấy cấp độ Id = {targetLevelId}.");
+
+                var certTypeName = certificationLevel.CertificateType?.Name?.Trim() ?? "JLPT";
+                var isJlpt = string.Equals(certTypeName, "JLPT", StringComparison.OrdinalIgnoreCase);
+
+                if (isJlpt && !JlptCurriculum.IsSupportedStudyLevel(certificationLevel.Code))
+                    return ApiResponse<UserProfileResponse>.Fail(
+                        "Mục tiêu JLPT hiện hỗ trợ từ N5 đến N2.",
+                        HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_UNSUPPORTED");
+
                 var utcNow = BusinessDateHelper.EnsureUtc(UtcNowProvider());
                 if (request.TargetExamDate.HasValue
                     && !BusinessDateHelper.IsFutureExamDate(request.TargetExamDate.Value, utcNow))
                     return ApiResponse<UserProfileResponse>.Fail("Ngày dự định thi phải sau hôm nay.");
-                if (request.TargetExamDate is { } requestedDate && !BusinessDateHelper.IsJlptExamMonth(requestedDate))
+                if (isJlpt && request.TargetExamDate is { } requestedDate && !BusinessDateHelper.IsJlptExamMonth(requestedDate))
                     return ApiResponse<UserProfileResponse>.Fail(BusinessDateHelper.InvalidJlptExamMonthMessage,
                         HttpStatusCode.BadRequest, errorCode: BusinessDateHelper.InvalidJlptExamMonthCode);
-                if (request.TargetExamDate is { } jlptDate && !BusinessDateHelper.IsJlptExamDate(jlptDate))
+                if (isJlpt && request.TargetExamDate is { } jlptDate && !BusinessDateHelper.IsJlptExamDate(jlptDate))
                     return ApiResponse<UserProfileResponse>.Fail(
                         "Ngày thi JLPT phải là Chủ nhật đầu tiên của tháng 7 hoặc tháng 12.",
                         HttpStatusCode.BadRequest, "JLPT_EXAM_DATE_INVALID");
-
-                // Đã chuyển đổi sang CertificateLevels
-                if (request.ClearTargetExamDate && request.TargetExamDate.HasValue)
-                    return ApiResponse<UserProfileResponse>.Fail("Không thể vừa đặt vừa xóa ngày thi.");
-
-                var certificationLevel = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(targetLevelId, cancellationToken);
-                if (certificationLevel is null)
-                    return ApiResponse<UserProfileResponse>.NotFound(
-                        $"Không tìm thấy cấp độ Id = {targetLevelId}.");
-                if (!JlptCurriculum.IsSupportedStudyLevel(certificationLevel.Code))
-                    return ApiResponse<UserProfileResponse>.Fail(
-                        "Mục tiêu JLPT hiện hỗ trợ từ N5 đến N2.",
-                        HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_UNSUPPORTED");
 
                 if (request.CertificateTypeId.HasValue && request.CertificateTypeId.Value != certificationLevel.CertificateTypeId)
                     return ApiResponse<UserProfileResponse>.Fail("Cấp độ mục tiêu không thuộc loại chứng chỉ đã chọn.");
@@ -274,7 +284,7 @@ namespace RikiPath.Application.Services
                     return ApiResponse<UserProfileResponse>.NotFound("Không tìm thấy người dùng.");
 
                 var targetCode = certificationLevel.Code.Trim().ToUpperInvariant();
-                if (request.DeclaredJlptCertificateCode is { } declared)
+                if (isJlpt && request.DeclaredJlptCertificateCode is { } declared)
                 {
                     var code = declared.Trim().ToUpperInvariant();
                     if (!PlacementAssessmentModePolicy.IsValidDeclaration(targetCode, code))
@@ -328,8 +338,10 @@ namespace RikiPath.Application.Services
                 {
                     await JourneyEventRecorder.RecordAsync(
                         unitOfWork, userId, JourneyEventRecorder.GoalConfirmed, user.LearningGoalVersion,
-                        $"Đã thiết lập mục tiêu JLPT {targetCode}",
-                        "Mục tiêu học tập của bạn đã được lưu. Hãy làm bài đánh giá năng lực để RikiPath gợi ý lộ trình phù hợp.",
+                        $"Đã thiết lập mục tiêu {certTypeName} {targetCode}",
+                        isJlpt
+                            ? "Mục tiêu học tập của bạn đã được lưu. Hãy làm bài đánh giá năng lực để RikiPath gợi ý lộ trình phù hợp."
+                            : $"Mục tiêu {certTypeName} {targetCode} của bạn đã được lưu. Bạn có thể bắt đầu ôn luyện ngay trên hệ thống.",
                         "/app/", cancellationToken);
                 }
 

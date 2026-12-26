@@ -39,7 +39,7 @@ public sealed class MentorGroupPolicy
 
     // Nhóm E — Đào tạo & đánh giá
     public int HomeworkDeadlineDays { get; set; } = 7;
-    public int PlacementAttemptLimit { get; set; } = 2;
+    public int PlacementAttemptLimit { get; set; } = 10;
     public decimal RemediationCompletionThresholdPercent { get; set; } = DefaultRetakeHomeworkThresholdPercent;
     /// <summary>Historical operator kept for audit only; retake support is always evaluated with ">=" (CourseRetakePolicy).</summary>
     public string RemediationThresholdComparison { get; set; } = ">=";
