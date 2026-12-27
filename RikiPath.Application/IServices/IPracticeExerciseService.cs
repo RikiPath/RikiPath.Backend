@@ -17,6 +17,11 @@ namespace RikiPath.Application.IServices
             int userId,
             CancellationToken cancellationToken);
 
+        Task<ApiResponse<List<PracticeExerciseSummaryResponse>>> GetSelfPracticeCatalogAsync(
+            int? certificateLevelId,
+            int userId,
+            CancellationToken cancellationToken);
+
         Task<ApiResponse<StartPracticeAttemptResponse>> StartAttemptAsync(
             int practiceExerciseId,
             int userId,
@@ -26,6 +31,11 @@ namespace RikiPath.Application.IServices
             int attemptId,
             int userId,
             SubmitPracticeAttemptRequest request,
+            CancellationToken cancellationToken);
+
+        Task<ApiResponse<SubmitPracticeAttemptResponse>> GetAttemptResultAsync(
+            int attemptId,
+            int userId,
             CancellationToken cancellationToken);
     }
 }

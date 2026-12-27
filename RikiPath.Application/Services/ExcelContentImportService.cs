@@ -269,7 +269,7 @@ namespace RikiPath.Application.Services
                 : new Dictionary<int, string>();
             var importLevels = await unitOfWork.CertificateLevels.Query().AsNoTracking()
                 .Where(level => !level.IsDeleted && !level.CertificateType.IsDeleted &&
-                    level.CertificateType.IsActive && level.CertificateType.Name == "JLPT")
+                    level.CertificateType.IsActive)
                 .ToDictionaryAsync(level => level.Id, cancellationToken);
             var levelCodes = importLevels.ToDictionary(pair => pair.Key, pair => pair.Value.Code);
             var seenTargets = openRows.Where(item => item.TargetEntityId.HasValue)
