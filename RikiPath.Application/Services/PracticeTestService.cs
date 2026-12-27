@@ -91,7 +91,7 @@ namespace RikiPath.Application.Services
         private const int PlacementReadingPassages = 2;
         private const int PlacementReadingQuestionsPerPassage = 3;
         private const int PlacementListeningQuestions = 6;
-        private const int TargetAttemptLimit = 10;
+        private const int UnlimitedPlacementAttempts = 9999;
         private const string NotFoundAttemptMessage = "Không tìm thấy lượt làm bài đánh giá năng lực.";
 
         private static readonly JsonSerializerOptions SnapshotJsonOptions = new(JsonSerializerDefaults.Web);
@@ -197,8 +197,6 @@ namespace RikiPath.Application.Services
                     cannotStartReason = "ACTIVE_ATTEMPT_EXISTS";
                 else if (allowance.PendingSubmissionAttemptId.HasValue)
                     cannotStartReason = "PENDING_SUBMISSION";
-                else if (allowance.Remaining <= 0)
-                    cannotStartReason = "PLACEMENT_ATTEMPT_LIMIT_REACHED";
 
                 var canStart = cannotStartReason is null;
                 var isReadyForLearningPath = hasConfirmedGoal && compatibility.Status == "COMPATIBLE";
@@ -2834,7 +2832,7 @@ namespace RikiPath.Application.Services
             }
 
             var allowance = await GetAttemptAllowanceAsync(userId, scopeId, EnsureUtc(UtcNowProvider()), cancellationToken);
-            result.CanRetake = allowance.Remaining > 0 && !allowance.PendingSubmissionAttemptId.HasValue;
+            result.CanRetake = !allowance.PendingSubmissionAttemptId.HasValue;
         }
 
         // Placement needs a small, detached read model. Selecting scalar columns avoids materializing
@@ -3087,12 +3085,8 @@ namespace RikiPath.Application.Services
                     started++;
             }
 
-            var policyLimit = groupPolicies is null
-                ? null
-                : (await groupPolicies.GetEffectiveAsync(now, cancellationToken))?.PlacementAttemptLimit;
-            var limit = policyLimit is > 0 ? policyLimit.Value : TargetAttemptLimit;
-            return new PlacementAttemptAllowance(limit, started,
-                Math.Max(0, limit - started), pendingSubmissionId);
+            _ = groupPolicies;
+            return new PlacementAttemptAllowance(0, started, UnlimitedPlacementAttempts, pendingSubmissionId);
         }
 
         private static ApiResponse<PlacementAttemptSnapshotResponse>? CheckStartAllowance(
@@ -3101,10 +3095,6 @@ namespace RikiPath.Application.Services
             if (allowance.PendingSubmissionAttemptId.HasValue)
                 return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
                     "Hãy nộp lượt đã hết giờ để xem kết quả.", HttpStatusCode.Conflict, "PLACEMENT_PENDING_SUBMISSION");
-            if (allowance.Remaining == 0)
-                return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                    $"Bạn đã dùng hết {allowance.Limit} lượt đánh giá cho phạm vi này.",
-                    HttpStatusCode.Conflict, "PLACEMENT_ATTEMPT_LIMIT_REACHED");
             if (!retake && latest is not null)
                 return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
                     "Hãy mở kết quả đánh giá hiện tại hoặc chọn Đánh giá lại để làm lượt mới.",

@@ -12,6 +12,7 @@ public class PracticeExerciseSummaryResponse
     public bool LessonStudied { get; set; }
     public int? TopicId { get; set; }
     public int? CertificateLevelId { get; set; }
+    public string? CertificateLevelName { get; set; }
     public string Scope { get; set; } = "LessonQuickCheck";
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
@@ -20,7 +21,10 @@ public class PracticeExerciseSummaryResponse
     public int SortOrder { get; set; }
     public int QuestionCount { get; set; }
     public double? BestScorePercent { get; set; }
+    public DateTime? CreatedDate { get; set; }
+    public int AttemptCount { get; set; }
     public PracticeLatestAttemptResponse? LatestAttempt { get; set; }
+    public List<PracticeLatestAttemptResponse> AttemptHistory { get; set; } = new();
 }
 
 public class PracticeExerciseAttemptResponse

@@ -21,7 +21,6 @@ public sealed class LearnerSetupStateService(
     IClaimService claimService,
     IMentorGroupPolicyService? groupPolicies = null) : ILearnerSetupStateService
 {
-    private const int DefaultPlacementAttemptLimit = 10;
     public Func<DateTime> UtcNowProvider { get; init; } = static () => DateTime.UtcNow;
 
     public async Task<ApiResponse<LearnerSetupStateResponse>> GetCurrentAsync(CancellationToken cancellationToken = default)
@@ -203,16 +202,12 @@ public sealed class LearnerSetupStateService(
                 startedInScope++;
             }
         }
-        var policyLimit = groupPolicies is null
-            ? null
-            : (await groupPolicies.GetEffectiveAsync(utcNow, cancellationToken))?.PlacementAttemptLimit;
-        var attemptLimit = policyLimit is > 0 ? policyLimit.Value : DefaultPlacementAttemptLimit;
-        var attemptsRemaining = Math.Max(0, attemptLimit - startedInScope);
+        _ = groupPolicies;
 
         response.PlacementQuotaInitialized = true;
-        response.PlacementAttemptLimit = attemptLimit;
+        response.PlacementAttemptLimit = null;
         response.PlacementAttemptsStarted = startedInScope;
-        response.PlacementAttemptsRemaining = attemptsRemaining;
+        response.PlacementAttemptsRemaining = null;
         if (activeAttemptId.HasValue)
         {
             response.PlacementCanStart = false;
@@ -222,11 +217,6 @@ public sealed class LearnerSetupStateService(
         {
             response.PlacementCanStart = false;
             response.PlacementCannotStartReason = "PENDING_SUBMISSION";
-        }
-        else if (attemptsRemaining <= 0)
-        {
-            response.PlacementCanStart = false;
-            response.PlacementCannotStartReason = "PLACEMENT_ATTEMPT_LIMIT_REACHED";
         }
         else
         {

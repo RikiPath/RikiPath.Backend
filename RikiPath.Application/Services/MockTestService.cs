@@ -2571,6 +2571,191 @@ namespace RikiPath.Application.Services
                 filtered.Add(item);
             }
 
+            // Include standalone SelfPractice exercise attempts (e.g. Kanken / Kanji practice exercises) in unified history
+            if (unitOfWork.PracticeExerciseAttempts is not null && unitOfWork.PracticeExercises is not null)
+            {
+                var rawPracticeAttempts = await unitOfWork.PracticeExerciseAttempts.Query().AsNoTracking()
+                    .Where(a => a.UserId == userId
+                        && !a.IsDeleted
+                        && a.HomeworkAssignmentId == null)
+                    .OrderByDescending(a => a.SubmittedAt ?? a.ModifiedDate ?? a.StartedAt)
+                    .ThenByDescending(a => a.Id)
+                    .Select(a => new
+                    {
+                        a.Id,
+                        a.PracticeExerciseId,
+                        a.StartedAt,
+                        a.SubmittedAt,
+                        a.ModifiedDate,
+                        a.IsCompleted,
+                        a.ScorePercent,
+                    })
+                    .ToListAsync(cancellationToken);
+
+                if (rawPracticeAttempts.Count > 0)
+                {
+                    var exerciseIds = rawPracticeAttempts
+                        .Select(a => a.PracticeExerciseId)
+                        .Distinct()
+                        .ToList();
+
+                    var selfExercises = await unitOfWork.PracticeExercises.Query().AsNoTracking()
+                        .Where(e => exerciseIds.Contains(e.Id)
+                            && !e.IsDeleted
+                            && e.Scope == PracticeExerciseScopes.SelfPractice)
+                        .Select(e => new
+                        {
+                            e.Id,
+                            e.Title,
+                            e.CertificateLevelId,
+                        })
+                        .ToListAsync(cancellationToken);
+
+                    if (selfExercises.Count > 0)
+                    {
+                        var exerciseById = selfExercises.ToDictionary(e => e.Id);
+                        var selfExerciseIds = selfExercises.Select(e => e.Id).ToList();
+                        var selfAttempts = rawPracticeAttempts
+                            .Where(a => exerciseById.ContainsKey(a.PracticeExerciseId))
+                            .ToList();
+                        var selfAttemptIds = selfAttempts.Select(a => a.Id).ToList();
+
+                        var levelCodeById = new Dictionary<int, string>();
+                        var levelIds = selfExercises
+                            .Where(e => e.CertificateLevelId.HasValue)
+                            .Select(e => e.CertificateLevelId!.Value)
+                            .Distinct()
+                            .ToList();
+                        if (levelIds.Count > 0 && unitOfWork.CertificateLevels is not null)
+                        {
+                            var levels = await unitOfWork.CertificateLevels.Query().AsNoTracking()
+                                .Where(l => levelIds.Contains(l.Id) && !l.IsDeleted)
+                                .Select(l => new { l.Id, l.Code })
+                                .ToListAsync(cancellationToken);
+                            foreach (var lvl in levels)
+                            {
+                                if (!string.IsNullOrWhiteSpace(lvl.Code))
+                                    levelCodeById[lvl.Id] = lvl.Code;
+                            }
+                        }
+
+                        var questionCountByExerciseId = unitOfWork.PracticeQuestions is null
+                            ? new Dictionary<int, int>()
+                            : (await unitOfWork.PracticeQuestions.Query().AsNoTracking()
+                                .Where(q => selfExerciseIds.Contains(q.PracticeExerciseId) && !q.IsDeleted)
+                                .GroupBy(q => q.PracticeExerciseId)
+                                .Select(g => new { ExerciseId = g.Key, Count = g.Count() })
+                                .ToListAsync(cancellationToken))
+                                .ToDictionary(x => x.ExerciseId, x => x.Count);
+
+                        var answerStatsByAttemptId = unitOfWork.LearnerPracticeAnswers is null
+                            ? new Dictionary<int, (int Answered, int Correct)>()
+                            : (await unitOfWork.LearnerPracticeAnswers.Query().AsNoTracking()
+                                .Where(ans => selfAttemptIds.Contains(ans.PracticeExerciseAttemptId) && !ans.IsDeleted)
+                                .GroupBy(ans => ans.PracticeExerciseAttemptId)
+                                .Select(g => new
+                                {
+                                    AttemptId = g.Key,
+                                    Answered = g.Count(ans => ans.SelectedOptionId != null || ans.TextAnswer != null),
+                                    Correct = g.Count(ans => ans.IsCorrect == true),
+                                })
+                                .ToListAsync(cancellationToken))
+                                .ToDictionary(x => x.AttemptId, x => (x.Answered, x.Correct));
+
+                        foreach (var pa in selfAttempts)
+                        {
+                            var ex = exerciseById[pa.PracticeExerciseId];
+                            var totalQuestions = questionCountByExerciseId.GetValueOrDefault(pa.PracticeExerciseId);
+                            var (answeredCount, correctCount) = answerStatsByAttemptId.GetValueOrDefault(pa.Id);
+                            var levelCode = ex.CertificateLevelId.HasValue
+                                && levelCodeById.TryGetValue(ex.CertificateLevelId.Value, out var resolvedLvl)
+                                ? resolvedLvl
+                                : null;
+
+                            var paStatus = pa.IsCompleted ? StatusCompleted : StatusInProgress;
+                            var paDate = BusinessDateHelper.EnsureUtc(pa.SubmittedAt ?? pa.ModifiedDate ?? pa.StartedAt);
+                            var paStarted = BusinessDateHelper.EnsureUtc(pa.StartedAt);
+                            var paDuration = Math.Max(0, (int)(paDate - paStarted).TotalSeconds);
+                            var paTotalQ = Math.Max(totalQuestions, answeredCount);
+                            var paCorrect = correctCount;
+                            var paBlank = Math.Max(0, paTotalQ - Math.Max(answeredCount, paCorrect));
+                            var paWrong = Math.Max(0, Math.Max(answeredCount, paCorrect) - paCorrect);
+                            var paScorePct = Math.Round(pa.ScorePercent ?? (paTotalQ > 0 ? paCorrect * 100.0 / paTotalQ : 0d), 1);
+                            var paLevel = string.IsNullOrWhiteSpace(levelCode) ? "JLPT" : levelCode.Trim();
+                            var paScoring = pa.IsCompleted
+                                ? new MockAttemptScoringSummary
+                                {
+                                    ScoreType = "PRACTICE_SCALE_10",
+                                    JlptLevelCode = paLevel,
+                                    RawScore = paCorrect,
+                                    MaxRawScore = paTotalQ,
+                                    AccuracyPercent = paScorePct,
+                                    NormalizedScore = Math.Round(paScorePct / 10.0, 2),
+                                    NormalizedMaxScore = 10,
+                                    IsPassStatusApplicable = false,
+                                    IsScoringValid = paTotalQ > 0,
+                                }
+                                : null;
+
+                            var paItem = new MockTestHistoryItem(
+                                AttemptId: pa.Id,
+                                MockTestId: pa.PracticeExerciseId,
+                                Title: ex.Title,
+                                JlptLevelName: paLevel,
+                                SubmittedAt: paDate,
+                                TotalScore: paScorePct,
+                                ExamKind: "PracticeSet",
+                                AttemptStatus: paStatus,
+                                CorrectCount: paCorrect,
+                                WrongCount: paWrong,
+                                BlankCount: paBlank,
+                                TotalQuestions: paTotalQ,
+                                DurationSeconds: paDuration,
+                                StartedAt: paStarted,
+                                CanReview: pa.IsCompleted,
+                                Scoring: paScoring,
+                                AttemptKind: "PracticeExercise",
+                                HasSkillBreakdown: false);
+
+                            baselineForStats.Add(paItem);
+
+                            if (!pa.IsCompleted
+                                && !string.Equals(status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase)
+                                && !string.Equals(status, "ALL", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+
+                            if (!MatchesHistoryFilters(paItem, kind, status, levelNorm, cutoffUtc, keyword)) continue;
+                            filtered.Add(paItem);
+                        }
+                    }
+                }
+            }
+
+            // Compute chronological attempt numbering (Lần 1, Lần 2, ...) per (AttemptKind, MockTestId) across all non-abandoned attempts.
+            var attemptNumbers = new Dictionary<(string Kind, int AttemptId), (int Number, int Total)>();
+            foreach (var group in baselineForStats.GroupBy(i => (i.AttemptKind, i.MockTestId)))
+            {
+                var ordered = group
+                    .OrderBy(i => i.StartedAt ?? i.SubmittedAt)
+                    .ThenBy(i => i.AttemptId)
+                    .ToList();
+                var totalInGroup = ordered.Count;
+                for (var idx = 0; idx < totalInGroup; idx++)
+                {
+                    attemptNumbers[(ordered[idx].AttemptKind, ordered[idx].AttemptId)] = (idx + 1, totalInGroup);
+                }
+            }
+
+            filtered = filtered
+                .Select(item => attemptNumbers.TryGetValue((item.AttemptKind, item.AttemptId), out var num)
+                    ? item with { AttemptNumber = num.Number, TotalAttemptsForTest = num.Total }
+                    : item)
+                .OrderByDescending(item => item.SubmittedAt)
+                .ThenByDescending(item => item.AttemptId)
+                .ToList();
+
             var stats = BuildHistoryStats(baselineForStats);
             return (filtered, stats);
         }
@@ -3073,10 +3258,8 @@ namespace RikiPath.Application.Services
                     && snap.AssessmentTargetLevelId == targetLevelId);
                 var pendingExpired = attempts.FirstOrDefault(a => !a.IsDeleted && !a.IsCompleted
                     && a.ExpiresAt.HasValue && BusinessDateHelper.EnsureUtc(a.ExpiresAt.Value) <= serverNow);
-                var limit = 2;
-                var remaining = Math.Max(0, limit - startedCount);
                 status.QuotaInitialized = true;
-                status.AttemptAllowance = new PlacementAttemptAllowance(limit, startedCount, remaining, pendingExpired?.Id);
+                status.AttemptAllowance = new PlacementAttemptAllowance(0, startedCount, 9999, pendingExpired?.Id);
                 if (status.HasActiveAttempt)
                 {
                     status.CanStartNewAttempt = false;
@@ -3086,11 +3269,6 @@ namespace RikiPath.Application.Services
                 {
                     status.CanStartNewAttempt = false;
                     status.CannotStartReason = "PENDING_SUBMISSION";
-                }
-                else if (remaining <= 0)
-                {
-                    status.CanStartNewAttempt = false;
-                    status.CannotStartReason = "PLACEMENT_ATTEMPT_LIMIT_REACHED";
                 }
                 else
                 {
