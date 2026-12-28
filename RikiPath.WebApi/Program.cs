@@ -414,6 +414,7 @@ internal class Program
         // 6c. SignalR: the legacy Consultant signaling remains separate from the Mentor meeting hub.
         builder.Services.AddSignalR(o => o.EnableDetailedErrors = builder.Environment.IsDevelopment());
         builder.Services.AddSingleton<ICallConnectionTracker, CallConnectionTracker>();
+        builder.Services.AddSingleton<HandwritingSyncSessionStore>();
 
         builder.Services.AddScoped<ISheetImportHandler, KanjiImportHandler>();
         builder.Services.AddScoped<ISheetImportHandler, VocabularyImportHandler>();
@@ -498,7 +499,8 @@ internal class Program
                         if (!string.IsNullOrEmpty(accessToken) &&
                             (context.HttpContext.Request.Path.StartsWithSegments("/hubs/consultation-call")
                              || context.HttpContext.Request.Path.StartsWithSegments("/hubs/mentor-meeting")
-                             || context.HttpContext.Request.Path.StartsWithSegments("/hubs/notification")))
+                             || context.HttpContext.Request.Path.StartsWithSegments("/hubs/notification")
+                             || context.HttpContext.Request.Path.StartsWithSegments("/hubs/handwriting-sync")))
                         {
                             context.Token = accessToken;
                         }
@@ -573,15 +575,50 @@ internal class Program
         });
 
         // CORS
+        var isDevCors = builder.Environment.IsDevelopment();
         builder.Services.AddCors(options =>
         {
             options.AddPolicy("DefaultCorsPolicy", policy =>
             {
-                policy.WithOrigins("http://localhost:5173", "https://riki-path-web.vercel.app") // Đổi AllowAnyOrigin() thành domain cụ thể của Frontend
-                      .AllowAnyHeader()
-                      .AllowAnyMethod()
-                      .AllowCredentials() // Bắt buộc phải có để SignalR hoạt động
-                      .WithExposedHeaders("Content-Disposition", "X-Snapshot-Total-Tables", "X-Snapshot-Total-Rows");
+                if (isDevCors)
+                {
+                    policy.SetIsOriginAllowed(origin =>
+                    {
+                        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+                        if (string.Equals(origin, "https://riki-path-web.vercel.app", StringComparison.OrdinalIgnoreCase))
+                            return true;
+                        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                            || uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                            || uri.Host.EndsWith(".ngrok-free.dev", StringComparison.OrdinalIgnoreCase)
+                            || uri.Host.EndsWith(".ngrok-free.app", StringComparison.OrdinalIgnoreCase)
+                            || uri.Host.EndsWith(".ngrok.app", StringComparison.OrdinalIgnoreCase)
+                            || uri.Host.EndsWith(".trycloudflare.com", StringComparison.OrdinalIgnoreCase)
+                            || uri.Host.EndsWith(".lhr.life", StringComparison.OrdinalIgnoreCase)
+                            || uri.Host.EndsWith(".loca.lt", StringComparison.OrdinalIgnoreCase))
+                            return true;
+                        // Allow local LAN IPv4 addresses during Development so phones on the same Wi-Fi can connect.
+                        if (System.Net.IPAddress.TryParse(uri.Host, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                        {
+                            var b = ip.GetAddressBytes();
+                            return b[0] == 10
+                                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                                || (b[0] == 192 && b[1] == 168);
+                        }
+                        return false;
+                    })
+                    .AllowAnyHeader()
+                    .AllowAnyMethod()
+                    .AllowCredentials()
+                    .WithExposedHeaders("Content-Disposition", "X-Snapshot-Total-Tables", "X-Snapshot-Total-Rows");
+                }
+                else
+                {
+                    policy.WithOrigins("http://localhost:5173", "https://riki-path-web.vercel.app", "https://rikipath.app.edu.vn")
+                          .AllowAnyHeader()
+                          .AllowAnyMethod()
+                          .AllowCredentials() // Bắt buộc phải có để SignalR hoạt động
+                          .WithExposedHeaders("Content-Disposition", "X-Snapshot-Total-Tables", "X-Snapshot-Total-Rows");
+                }
             });
         });
         var app = builder.Build();
@@ -645,6 +682,7 @@ internal class Program
 
         app.MapHub<MentorMeetingHub>("/hubs/mentor-meeting");
         app.MapHub<NotificationHub>("/hubs/notification");
+        app.MapHub<HandwritingSyncHub>("/hubs/handwriting-sync");
 
         await ApplyContentSeedSnapshotOnStartupAsync(app);
         await SeedSpeakingWritingCurriculumOnStartupAsync(app);
