@@ -10,6 +10,7 @@ namespace RikiPath.Application.Responses.SharedBanks
         public string ExampleSentence { get; set; } = string.Empty;
         public string? AudioUrl { get; set; }
         public string JlptLevelName { get; set; } = string.Empty;
+        public List<string> JlptLevels { get; set; } = [];
     }
 
     public class KanjiCardResponse
@@ -24,6 +25,7 @@ namespace RikiPath.Application.Responses.SharedBanks
         public string? StrokeOrderUrl { get; set; }
         public string? AudioUrl { get; set; }
         public string JlptLevelName { get; set; } = string.Empty;
+        public List<string> JlptLevels { get; set; } = [];
     }
 
     public class GrammarCardResponse

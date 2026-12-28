@@ -215,6 +215,7 @@ internal class Program
         builder.Services.AddScoped<IContentSeedSnapshotService, ContentSeedSnapshotService>();
         builder.Services.AddScoped<SpeakingWritingCurriculumSeeder>();
         builder.Services.AddScoped<FullMockExamSeeder>();
+        builder.Services.AddScoped<KanjiMultiLevelVocabularySeeder>();
         builder.Services.AddMemoryCache();
 
         // 3b. Firebase Admin SDK — dùng để verify idToken do React (Firebase Phone Auth) gửi lên.
@@ -687,6 +688,7 @@ internal class Program
         await ApplyContentSeedSnapshotOnStartupAsync(app);
         await SeedSpeakingWritingCurriculumOnStartupAsync(app);
         await SeedFullMockExamsOnStartupAsync(app);
+        await SeedKanjiMultiLevelVocabulariesOnStartupAsync(app);
 
         await app.RunAsync();
     }
@@ -730,6 +732,27 @@ internal class Program
         catch (Exception ex)
         {
             app.Logger.LogError(ex, "Không thể tự động seed dữ liệu đề thi thử JLPT (FullMockTest) khi khởi động server.");
+        }
+    }
+
+    private static async Task SeedKanjiMultiLevelVocabulariesOnStartupAsync(WebApplication app)
+    {
+        if (!app.Environment.IsDevelopment())
+            return;
+
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var seeder = scope.ServiceProvider.GetRequiredService<KanjiMultiLevelVocabularySeeder>();
+            await seeder.SeedAsync(app.Lifetime.ApplicationStopping);
+        }
+        catch (OperationCanceledException)
+        {
+            // Server đang dừng trong quá trình khởi động.
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogError(ex, "Không thể tự động đồng bộ dữ liệu Kanji đa cấp độ và từ vựng theo cấp độ khi khởi động server.");
         }
     }
 

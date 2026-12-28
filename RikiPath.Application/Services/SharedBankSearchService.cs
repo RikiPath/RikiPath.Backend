@@ -255,41 +255,69 @@ namespace RikiPath.Application.Services
             if (filter.PageSize > MaxPageSize) filter.PageSize = MaxPageSize;
         }
 
-        private static string GetLevelNames(IEnumerable<ContentLevelMapping>? mappings)
+        private static int LevelSortRank(string code) => code.ToUpperInvariant() switch
         {
-            if (mappings == null || !mappings.Any()) return string.Empty;
+            "N5" => 0,
+            "N4" => 1,
+            "N3" => 2,
+            "N2" => 3,
+            "N1" => 4,
+            _ => 99,
+        };
 
-            var levelCodes = mappings
-                .Where(m => !m.IsDeleted && m.CertificateLevel != null)
-                .Select(m => m.CertificateLevel.Code);
+        private static List<string> GetSortedLevelCodes(IEnumerable<ContentLevelMapping>? mappings)
+        {
+            if (mappings == null) return [];
 
-            return string.Join(", ", levelCodes);
+            return mappings
+                .Where(m => !m.IsDeleted && m.CertificateLevel != null && !string.IsNullOrWhiteSpace(m.CertificateLevel.Code))
+                .Select(m => m.CertificateLevel.Code.Trim().ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(LevelSortRank)
+                .ThenBy(code => code, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
-        private static VocabularyCardResponse MapVocabulary(Vocabulary e) => new()
+        private static string GetLevelNames(IEnumerable<ContentLevelMapping>? mappings)
         {
-            Id = e.Id,
-            Word = e.Word,
-            Reading = e.Reading,
-            Meaning = e.Meaning,
-            ExampleSentence = e.ExampleSentence,
-            AudioUrl = e.AudioUrl,
-            JlptLevelName = GetLevelNames(e.ContentLevelMappings)
-        };
+            var levelCodes = GetSortedLevelCodes(mappings);
+            return levelCodes.Count == 0 ? string.Empty : string.Join(", ", levelCodes);
+        }
 
-        private static KanjiCardResponse MapKanji(Kanji k) => new()
+        private static VocabularyCardResponse MapVocabulary(Vocabulary e)
         {
-            Id = k.Id,
-            Character = k.Character,
-            OnYomi = k.OnYomi,
-            KunYomi = k.KunYomi,
-            SinoVietnamese = k.SinoVietnamese,
-            Meaning = k.Meaning,
-            StrokeCount = k.StrokeCount,
-            StrokeOrderUrl = k.StrokeOrderImageUrl,
-            AudioUrl = k.AudioUrl,
-            JlptLevelName = GetLevelNames(k.ContentLevelMappings)
-        };
+            var levels = GetSortedLevelCodes(e.ContentLevelMappings);
+            return new()
+            {
+                Id = e.Id,
+                Word = e.Word,
+                Reading = e.Reading,
+                Meaning = e.Meaning,
+                ExampleSentence = e.ExampleSentence ?? string.Empty,
+                AudioUrl = e.AudioUrl,
+                JlptLevelName = string.Join(", ", levels),
+                JlptLevels = levels,
+            };
+        }
+
+        private static KanjiCardResponse MapKanji(Kanji k)
+        {
+            var levels = GetSortedLevelCodes(k.ContentLevelMappings);
+            return new()
+            {
+                Id = k.Id,
+                Character = k.Character,
+                OnYomi = k.OnYomi ?? string.Empty,
+                KunYomi = k.KunYomi,
+                SinoVietnamese = k.SinoVietnamese,
+                Meaning = k.Meaning,
+                StrokeCount = k.StrokeCount,
+                StrokeOrderUrl = k.StrokeOrderImageUrl,
+                AudioUrl = k.AudioUrl,
+                JlptLevelName = string.Join(", ", levels),
+                JlptLevels = levels,
+            };
+        }
 
         private static GrammarCardResponse MapGrammar(GrammarPattern g) => new()
         {
