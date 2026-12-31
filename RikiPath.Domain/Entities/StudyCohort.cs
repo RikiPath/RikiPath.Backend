@@ -3,9 +3,13 @@ namespace RikiPath.Domain.Entities;
 public static class CohortSkillFocuses
 {
     public const string Jlpt = "JLPT";
+    // Giữ nguyên giá trị lưu trong ràng buộc DB CK_StudyCohort_SkillFocus ('JLPT', 'Speaking', 'Writing', 'SpeakingWriting')
+    // để không cần migration phá vỡ DB hiện tại, đồng thời hỗ trợ chuẩn hóa Kanken <-> Writing và JSST <-> Speaking.
     public const string Speaking = "Speaking";
     public const string Writing = "Writing";
     public const string SpeakingWriting = "SpeakingWriting";
+    public const string Jsst = Speaking;
+    public const string Kanken = Writing;
 
     public static string? Normalize(string? value)
     {
@@ -13,10 +17,24 @@ public static class CohortSkillFocuses
         return value.Trim().ToUpperInvariant() switch
         {
             "JLPT" or "GENERAL" => Jlpt,
-            "SPEAKING" => Speaking,
-            "WRITING" => Writing,
-            "SPEAKINGWRITING" or "SPEAKING_WRITING" or "SPEAKING&WRITING" => SpeakingWriting,
+            "JSST" or "SPEAKING" => Speaking,
+            "KANKEN" or "WRITING" => Writing,
+            "KANKENJSST" or "KANKEN_JSST" or "KANKEN&JSST" or "JSST_KANKEN"
+                or "SPEAKINGWRITING" or "SPEAKING_WRITING" or "SPEAKING&WRITING" => SpeakingWriting,
             _ => null,
+        };
+    }
+
+    public static IReadOnlyList<string> MatchAliases(string? value)
+    {
+        var normalized = Normalize(value);
+        return normalized switch
+        {
+            Writing => ["writing", "kanken"],
+            Speaking => ["speaking", "jsst"],
+            SpeakingWriting => ["speakingwriting", "kankenjsst", "kanken_jsst", "speaking_writing"],
+            Jlpt => ["jlpt", "general"],
+            _ => string.IsNullOrWhiteSpace(value) ? [] : [value.Trim().ToLowerInvariant()],
         };
     }
 }

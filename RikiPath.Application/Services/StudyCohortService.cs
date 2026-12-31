@@ -594,8 +594,9 @@ public sealed partial class StudyCourseService
         if (!string.IsNullOrWhiteSpace(f.SkillFocus))
         {
             var normalizedFocus = CohortSkillFocuses.Normalize(f.SkillFocus);
+            var cohortFocus = CohortSkillFocuses.Normalize(x.SkillFocus);
             if (normalizedFocus is not null
-                && !string.Equals(x.SkillFocus, normalizedFocus, StringComparison.OrdinalIgnoreCase))
+                && !string.Equals(cohortFocus, normalizedFocus, StringComparison.OrdinalIgnoreCase))
                 return false;
         }
         if (f.SessionsPerWeek.HasValue && SchedulePatternOf(x).Select(s => s.Weekday).Distinct().Count() != f.SessionsPerWeek.Value) return false;

@@ -395,6 +395,34 @@ namespace RikiPath.Application.Services
             return await SignObjectAsync(bucket, objectPath, cancellationToken);
         }
 
+        public async Task<Stream?> OpenPreparationPackObjectAsync(string objectPath,
+            CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(objectPath)) return null;
+            var normalized = objectPath.Trim().Replace('\\', '/');
+            if (normalized.Contains("..", StringComparison.Ordinal) || normalized.StartsWith('/'))
+                throw new ArgumentException("Đường dẫn tệp ZIP không hợp lệ.", nameof(objectPath));
+            if (!normalized.StartsWith("preparation-library/", StringComparison.OrdinalIgnoreCase)
+                && !normalized.StartsWith("level-preparation/", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Đường dẫn bộ tài liệu ZIP không được hỗ trợ.", nameof(objectPath));
+
+            EnsureConfigured();
+            var bucket = await RequirePrivateVerificationBucketAsync(cancellationToken);
+            using var response = await httpClient.GetAsync(
+                $"/storage/v1/object/authenticated/{Uri.EscapeDataString(bucket)}/{EscapeObjectPath(normalized)}",
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                return null;
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException($"Không thể đọc tệp ZIP từ Supabase (HTTP {(int)response.StatusCode}).");
+            var memory = new MemoryStream();
+            await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
+            await body.CopyToAsync(memory, cancellationToken);
+            memory.Position = 0;
+            return memory;
+        }
+
         private async Task<string> UploadPrivatePreparationZipAsync(string objectPath, Stream contentStream,
             CancellationToken cancellationToken)
         {
