@@ -46,7 +46,8 @@ public sealed partial class StudyCourseService
     private static bool MatchesCreationRequest(StudyCohortMentorInvitation existing, CreateAdminCohortRequest request, string name)
     {
         if (existing.AssignmentReason is not null || existing.MentorId != request.MentorId
-            || existing.Cohort.Level != (request.Level?.Trim().ToUpperInvariant() ?? "") || existing.Cohort.Name != name
+            || !string.Equals(existing.Cohort.Level, request.Level?.Trim() ?? "", StringComparison.OrdinalIgnoreCase)
+            || existing.Cohort.Name != name
             || !string.Equals(existing.Cohort.SkillFocus, CohortSkillFocuses.Normalize(request.SkillFocus) ?? CohortSkillFocuses.Jlpt, StringComparison.OrdinalIgnoreCase)
             || existing.Cohort.Capacity != request.Capacity || existing.Cohort.TotalTuitionSnapshot != request.Price
             || existing.Cohort.CourseDurationWeeks != request.CourseDurationWeeks
@@ -67,10 +68,17 @@ public sealed partial class StudyCourseService
     {
         Rule(sessions is { Count: > 0 and <= 500 }, "COHORT_SESSIONS_REQUIRED",
             "Nhập từ 1 đến 500 buổi học.");
-        var level = requestedLevel?.Trim().ToUpperInvariant() ?? "";
-        Rule(!string.IsNullOrWhiteSpace(level) && await uow.CertificateLevels.Query().AnyAsync(x => x.Code.ToUpper() == level
-                && !x.IsDeleted && !x.CertificateType.IsDeleted && x.CertificateType.IsActive, ct),
+        var requestedUpper = requestedLevel?.Trim().ToUpperInvariant() ?? "";
+        var matchedLevelCode = string.IsNullOrWhiteSpace(requestedUpper)
+            ? null
+            : await uow.CertificateLevels.Query().AsNoTracking()
+                .Where(x => x.Code.ToUpper() == requestedUpper
+                    && !x.IsDeleted && !x.CertificateType.IsDeleted && x.CertificateType.IsActive)
+                .Select(x => x.Code)
+                .FirstOrDefaultAsync(ct);
+        Rule(!string.IsNullOrWhiteSpace(matchedLevelCode),
             "COHORT_LEVEL_INVALID", "Chọn cấp độ lớp đang hoạt động.");
+        var level = matchedLevelCode!;
         if (durationWeeks > 0)
         {
             Rule(durationWeeks <= 52, "COHORT_DURATION_INVALID", "Thời gian lớp phải từ 1 đến 52 tuần.");
@@ -142,7 +150,7 @@ public sealed partial class StudyCourseService
             // Khi GV đã được Admin quản lý qua MentorTeachingQualifications thì chỉ xét quyền đang active,
             // không cho MentorProfile.JlptLevel ghi đè ngược lại quyết định thu hồi của Admin.
             var highestActiveRank = activeCodes
-                .Select(MentorSlotPolicy.GetJlptRank)
+                .Select(MentorSlotPolicy.GetEquivalentTeachingJlptRank)
                 .DefaultIfEmpty(0)
                 .Max();
             return MentorSlotPolicy.CanMentorTeachLevel(highestActiveRank, targetLevel);
@@ -287,16 +295,19 @@ public sealed partial class StudyCourseService
                 }
                 else
                 {
+                    var focusAliases = CohortSkillFocuses.MatchAliases(skillFocus);
+                    var levelUpper = level.ToUpperInvariant();
                     resolvedPackId = await uow.PreparationMaterialPacks.Query().AsNoTracking()
-                        .Where(p => p.Level == level && p.SkillFocus.ToLower() == skillFocus!.ToLower())
+                        .Where(p => p.Level.ToUpper() == levelUpper && focusAliases.Contains(p.SkillFocus.ToLower()))
                         .OrderByDescending(p => p.IsDefaultForTrack)
                         .ThenByDescending(p => p.Id)
                         .Select(p => (int?)p.Id)
                         .FirstOrDefaultAsync(token);
                     if (!resolvedPackId.HasValue && !string.Equals(skillFocus, CohortSkillFocuses.Jlpt, StringComparison.OrdinalIgnoreCase))
                     {
+                        var jlptAliases = CohortSkillFocuses.MatchAliases(CohortSkillFocuses.Jlpt);
                         resolvedPackId = await uow.PreparationMaterialPacks.Query().AsNoTracking()
-                            .Where(p => p.Level == level && p.SkillFocus.ToLower() == CohortSkillFocuses.Jlpt.ToLower())
+                            .Where(p => p.Level.ToUpper() == levelUpper && jlptAliases.Contains(p.SkillFocus.ToLower()))
                             .OrderByDescending(p => p.IsDefaultForTrack)
                             .ThenByDescending(p => p.Id)
                             .Select(p => (int?)p.Id)

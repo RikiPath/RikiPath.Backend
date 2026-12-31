@@ -605,8 +605,9 @@ public sealed partial class StudyCourseService(IUnitOfWork uow, IClaimService cl
             var now = DateTime.UtcNow;
             const string closedMessage = "Lớp học đã đóng tuyển sinh hoặc đã được hủy.";
             Rule(cohort is not null && cohort.Status == "Published", "COHORT_ENROLLMENT_CLOSED", closedMessage, HttpStatusCode.Conflict);
+            var cohortLevelUpper = cohort!.Level.Trim().ToUpperInvariant();
             var level = await uow.CertificateLevels.Query().AsNoTracking()
-                .Where(x => x.Code == cohort!.Level && !x.IsDeleted && !x.CertificateType.IsDeleted && x.CertificateType.IsActive)
+                .Where(x => x.Code.ToUpper() == cohortLevelUpper && !x.IsDeleted && !x.CertificateType.IsDeleted && x.CertificateType.IsActive)
                 .Select(x => new { x.Id }).FirstOrDefaultAsync(token);
             Rule(level is not null, "COHORT_LEVEL_INVALID", "Cấp độ lớp không còn mở đăng ký.", HttpStatusCode.Conflict);
             int? cohortPolicyId = null;

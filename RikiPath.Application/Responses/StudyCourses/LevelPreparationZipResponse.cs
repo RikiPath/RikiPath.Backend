@@ -22,3 +22,15 @@ public sealed record PreparationMaterialPackDownloadResponse(
     string FileName,
     string DownloadUrl,
     DateTime ExpiresAtUtc);
+
+public sealed record PreparationMaterialPackEntryResponse(
+    string Path,
+    string Name,
+    long SizeBytes,
+    long CompressedBytes);
+
+public sealed record PreparationMaterialPackEntriesResponse(
+    int PackId,
+    string FileName,
+    long SizeBytes,
+    IReadOnlyList<PreparationMaterialPackEntryResponse> Entries);

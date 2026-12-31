@@ -62,16 +62,35 @@ public sealed class MentorSlotPolicy
         _ => null,
     };
 
-    /// <summary>Phạm vi mở lớp nhóm của hệ thống là N5–N2 (rank 1..4).</summary>
+    /// <summary>Phạm vi mở lớp nhóm JLPT chuẩn là N5–N2 (rank 1..4).</summary>
     public static bool IsSupportedClassLevel(string? code) => GetJlptRank(code) is >= 1 and <= 4;
 
     /// <summary>
-    /// Giáo viên chỉ được đăng ký giảng dạy cấp độ N5–N2 có bậc bằng hoặc thấp hơn trình độ chuyên môn đã xác minh.
-    /// N1/N2 -> N5..N2; N3 -> N5..N3; N4 -> N5..N4; N5 -> N5; chưa xác minh (0) -> không được mở lớp.
+    /// Quy đổi cấp độ lớp (JLPT, Kanken, JSST) về bậc JLPT tối thiểu tương đương để kiểm tra điều kiện giảng dạy của Giáo viên.
+    /// JLPT N5..N1 -> 1..5; Kanken 10/9-kyu -> 1, 8/7-kyu -> 2, 6/5-kyu -> 3, 4-kyu trở lên -> 4;
+    /// JSST LV1-3 -> 1, LV4-6 -> 2, LV7-8 -> 3, LV9-10 -> 4.
+    /// </summary>
+    public static int GetEquivalentTeachingJlptRank(string? code)
+    {
+        var jlpt = GetJlptRank(code);
+        if (jlpt > 0) return jlpt;
+        return (code?.Trim().ToUpperInvariant()) switch
+        {
+            "10-KYU" or "9-KYU" or "LV1-3" => 1,
+            "8-KYU" or "7-KYU" or "LV4-6" => 2,
+            "6-KYU" or "5-KYU" or "LV7-8" => 3,
+            "4-KYU" or "3-KYU" or "PRE-2-KYU" or "2-KYU" or "PRE-1-KYU" or "1-KYU" or "LV9-10" => 4,
+            _ => 0,
+        };
+    }
+
+    /// <summary>
+    /// Giáo viên chỉ được đăng ký giảng dạy cấp độ có bậc tương đương bằng hoặc thấp hơn trình độ chuyên môn đã xác minh.
+    /// N1/N2 -> mọi cấp độ N5..N2, Kanken, JSST; N3 -> đến N3 / Kanken 5-kyu / JSST LV7-8; N4 -> đến N4 / Kanken 7-kyu / JSST LV4-6; N5 -> N5 / Kanken 9-kyu / JSST LV1-3.
     /// </summary>
     public static bool CanMentorTeachLevel(int verifiedMentorRank, string? targetLevelCode)
     {
-        var targetRank = GetJlptRank(targetLevelCode);
+        var targetRank = GetEquivalentTeachingJlptRank(targetLevelCode);
         return verifiedMentorRank > 0 && targetRank is >= 1 and <= 4 && targetRank <= verifiedMentorRank;
     }
 

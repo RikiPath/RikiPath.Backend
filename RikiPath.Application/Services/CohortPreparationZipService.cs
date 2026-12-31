@@ -100,17 +100,27 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
             normalized, fileName, downloadUrl, DateTime.UtcNow.AddSeconds(60), normalizedFocus));
     }
 
-    private Task<bool> LevelExistsAsync(string level, CancellationToken ct)
-        => !string.IsNullOrWhiteSpace(level)
-            ? uow.CertificateLevels.Query().AnyAsync(x => x.Code.ToUpper() == level && !x.IsDeleted
-                && !x.CertificateType.IsDeleted && x.CertificateType.IsActive, ct)
-            : Task.FromResult(false);
+    private async Task<bool> LevelExistsAsync(string? level, CancellationToken ct)
+        => !string.IsNullOrWhiteSpace(await ResolveActiveLevelCodeAsync(level, ct));
+
+    private Task<string?> ResolveActiveLevelCodeAsync(string? level, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(level))
+            return Task.FromResult<string?>(null);
+        var upper = level.Trim().ToUpperInvariant();
+        if (upper is "ALL" or "TATCA")
+            return Task.FromResult<string?>(null);
+        return uow.CertificateLevels.Query().AsNoTracking()
+            .Where(x => x.Code.ToUpper() == upper && !x.IsDeleted
+                && !x.CertificateType.IsDeleted && x.CertificateType.IsActive)
+            .Select(x => (string?)x.Code)
+            .FirstOrDefaultAsync(ct);
+    }
 
     private static string NormalizePackLevel(string? level)
     {
-        if (string.IsNullOrWhiteSpace(level)) return "ALL";
-        var normalized = level.Trim().ToUpperInvariant();
-        return normalized is "ALL" or "TATCA" ? "ALL" : normalized;
+        if (string.IsNullOrWhiteSpace(level)) return string.Empty;
+        return level.Trim().ToUpperInvariant();
     }
 
     private static string NormalizePackSkillFocus(string? skillFocus)
@@ -146,12 +156,12 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
         if (!string.IsNullOrWhiteSpace(level) && !string.Equals(level.Trim(), "ANY", StringComparison.OrdinalIgnoreCase))
         {
             var normalizedLevel = NormalizePackLevel(level);
-            query = query.Where(x => x.Level == normalizedLevel);
+            query = query.Where(x => x.Level.ToUpper() == normalizedLevel);
         }
         if (!string.IsNullOrWhiteSpace(skillFocus) && !string.Equals(skillFocus.Trim(), "ALL", StringComparison.OrdinalIgnoreCase))
         {
-            var normalizedFocus = NormalizePackSkillFocus(skillFocus);
-            query = query.Where(x => x.SkillFocus.ToLower() == normalizedFocus.ToLower());
+            var aliases = CohortSkillFocuses.MatchAliases(skillFocus);
+            query = query.Where(x => aliases.Contains(x.SkillFocus.ToLower()));
         }
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -190,10 +200,19 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
             return ApiResponse<PreparationMaterialPackResponse>.Fail(
                 "Mô tả bộ tài liệu tối đa 1000 ký tự.", HttpStatusCode.BadRequest);
 
-        var normalizedLevel = NormalizePackLevel(level);
-        if (normalizedLevel != "ALL" && !await LevelExistsAsync(normalizedLevel, ct))
+        var resolvedLevel = await ResolveActiveLevelCodeAsync(level, ct);
+        if (string.IsNullOrWhiteSpace(resolvedLevel))
             return ApiResponse<PreparationMaterialPackResponse>.Fail(
-                "Cấp độ lớp không hợp lệ.", HttpStatusCode.BadRequest);
+                "Vui lòng chọn chứng chỉ và cấp độ lớp hợp lệ.", HttpStatusCode.BadRequest);
+        var normalizedLevel = resolvedLevel;
+
+        var levelUpper = normalizedLevel.ToUpperInvariant();
+        var duplicateExists = await uow.PreparationMaterialPacks.Query().AsNoTracking()
+            .AnyAsync(x => x.Level.ToUpper() == levelUpper, ct);
+        if (duplicateExists)
+            return ApiResponse<PreparationMaterialPackResponse>.Fail(
+                $"Cấp độ {normalizedLevel} đã có bộ tài liệu ZIP. Vui lòng chỉnh sửa bộ tài liệu hiện có thay vì tạo mới.",
+                HttpStatusCode.Conflict);
 
         var normalizedFocus = NormalizePackSkillFocus(skillFocus);
         if (normalizedFocus.Length is < 1 or > 64)
@@ -244,9 +263,61 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
         }
     }
 
+    public async Task<ApiResponse<PreparationMaterialPackEntriesResponse>> ListPackEntriesAsync(
+        int packId, CancellationToken ct = default)
+    {
+        if (claims.GetUserClaim().Role != Role.Admin)
+            return ApiResponse<PreparationMaterialPackEntriesResponse>.Forbidden();
+
+        var pack = await uow.PreparationMaterialPacks.Query().AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == packId, ct);
+        if (pack is null)
+            return ApiResponse<PreparationMaterialPackEntriesResponse>.NotFound("Không tìm thấy bộ tài liệu ZIP.");
+
+        try
+        {
+            var supabase = RequireSupabaseLevelStorage();
+            await using var zipStream = await supabase.OpenPreparationPackObjectAsync(pack.ObjectPath, ct);
+            if (zipStream is null)
+                return ApiResponse<PreparationMaterialPackEntriesResponse>.NotFound("Không tìm thấy tệp ZIP trên kho lưu trữ.");
+
+            var entries = new List<PreparationMaterialPackEntryResponse>();
+            using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+            foreach (var entry in archive.Entries)
+            {
+                var fullPath = entry.FullName.Replace('\\', '/');
+                if (string.IsNullOrWhiteSpace(fullPath) || fullPath.EndsWith('/')) continue;
+                if (fullPath.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase)) continue;
+                entries.Add(new PreparationMaterialPackEntryResponse(
+                    fullPath,
+                    Path.GetFileName(fullPath),
+                    entry.Length,
+                    entry.CompressedLength));
+            }
+
+            entries.Sort((a, b) => string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase));
+            var sizeBytes = pack.SizeBytes > 0 ? pack.SizeBytes : zipStream.Length;
+            return ApiResponse<PreparationMaterialPackEntriesResponse>.Success(
+                new PreparationMaterialPackEntriesResponse(pack.Id, pack.FileName, sizeBytes, entries));
+        }
+        catch (InvalidDataException)
+        {
+            return ApiResponse<PreparationMaterialPackEntriesResponse>.Fail(
+                "Tệp ZIP hiện tại bị lỗi định dạng hoặc không đọc được nội dung.", HttpStatusCode.BadRequest);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+        {
+            return ApiResponse<PreparationMaterialPackEntriesResponse>.Fail(
+                "Không thể đọc nội dung tệp ZIP từ Supabase lúc này.", HttpStatusCode.BadGateway);
+        }
+    }
+
     public async Task<ApiResponse<PreparationMaterialPackResponse>> UpdatePackAsync(
         int packId, string title, string? description, string? level, string? skillFocus, bool isDefaultForTrack,
-        string? fileName, Stream? content, CancellationToken ct = default)
+        string? fileName, Stream? content,
+        IReadOnlyCollection<string>? removeEntryPaths = null,
+        IReadOnlyList<PreparationPackAddedFile>? addFiles = null,
+        CancellationToken ct = default)
     {
         var actor = claims.GetUserClaim();
         if (actor.Role != Role.Admin)
@@ -267,15 +338,31 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
             return ApiResponse<PreparationMaterialPackResponse>.Fail(
                 "Mô tả bộ tài liệu tối đa 1000 ký tự.", HttpStatusCode.BadRequest);
 
-        var normalizedLevel = NormalizePackLevel(level);
-        if (normalizedLevel != "ALL" && !await LevelExistsAsync(normalizedLevel, ct))
+        var resolvedLevel = await ResolveActiveLevelCodeAsync(level, ct);
+        if (string.IsNullOrWhiteSpace(resolvedLevel))
             return ApiResponse<PreparationMaterialPackResponse>.Fail(
-                "Cấp độ lớp không hợp lệ.", HttpStatusCode.BadRequest);
+                "Vui lòng chọn chứng chỉ và cấp độ lớp hợp lệ.", HttpStatusCode.BadRequest);
+        var normalizedLevel = resolvedLevel;
+
+        var levelUpper = normalizedLevel.ToUpperInvariant();
+        var duplicateExists = await uow.PreparationMaterialPacks.Query().AsNoTracking()
+            .AnyAsync(x => x.Id != packId && x.Level.ToUpper() == levelUpper, ct);
+        if (duplicateExists)
+            return ApiResponse<PreparationMaterialPackResponse>.Fail(
+                $"Cấp độ {normalizedLevel} đã có bộ tài liệu ZIP khác. Mỗi cấp độ chỉ có 1 bộ tài liệu ZIP.",
+                HttpStatusCode.Conflict);
 
         var normalizedFocus = NormalizePackSkillFocus(skillFocus);
         if (normalizedFocus.Length is < 1 or > 64)
             return ApiResponse<PreparationMaterialPackResponse>.Fail(
                 "Trọng tâm kỹ năng phải từ 1 đến 64 ký tự.", HttpStatusCode.BadRequest);
+
+        var removeSet = (removeEntryPaths ?? [])
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim().Replace('\\', '/'))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hasAddedFiles = addFiles is { Count: > 0 };
+        var hasEntryMutations = content is null && (removeSet.Count > 0 || hasAddedFiles);
 
         try
         {
@@ -302,6 +389,85 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
                     var safeName = Path.GetFileName(fileName.Trim());
                     pack.FileName = safeName.Length > 255 ? safeName[..255] : safeName;
                 }
+
+                if (!string.IsNullOrWhiteSpace(oldPath)
+                    && oldPath.StartsWith("preparation-library/", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { await supabase.DeletePrivateObjectAsync(oldPath, ct); }
+                    catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException) { }
+                }
+            }
+            else if (hasEntryMutations)
+            {
+                var supabase = RequireSupabaseLevelStorage();
+                await using var repacked = new MemoryStream();
+                var existingAddedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var safeAdditions = new List<(string EntryName, Stream Content)>();
+                if (hasAddedFiles)
+                {
+                    foreach (var added in addFiles!)
+                    {
+                        var safeEntryName = Path.GetFileName((added.FileName ?? string.Empty).Trim().Replace('\\', '/'));
+                        if (string.IsNullOrWhiteSpace(safeEntryName) || safeEntryName.Contains("..", StringComparison.Ordinal))
+                            continue;
+                        if (existingAddedNames.Add(safeEntryName))
+                            safeAdditions.Add((safeEntryName, added.Content));
+                    }
+                }
+
+                var entryCount = 0;
+                await using (var oldZipStream = await supabase.OpenPreparationPackObjectAsync(pack.ObjectPath, ct))
+                {
+                    using var newArchive = new ZipArchive(repacked, ZipArchiveMode.Create, leaveOpen: true);
+                    if (oldZipStream is not null)
+                    {
+                        using var oldArchive = new ZipArchive(oldZipStream, ZipArchiveMode.Read, leaveOpen: true);
+                        foreach (var oldEntry in oldArchive.Entries)
+                        {
+                            var normalizedEntryPath = oldEntry.FullName.Replace('\\', '/');
+                            if (string.IsNullOrWhiteSpace(normalizedEntryPath) || normalizedEntryPath.EndsWith('/')) continue;
+                            if (removeSet.Contains(normalizedEntryPath)) continue;
+                            if (existingAddedNames.Contains(normalizedEntryPath)) continue;
+
+                            var destEntry = newArchive.CreateEntry(normalizedEntryPath, CompressionLevel.Optimal);
+                            await using var src = oldEntry.Open();
+                            await using var dst = destEntry.Open();
+                            await src.CopyToAsync(dst, ct);
+                            entryCount++;
+                        }
+                    }
+
+                    foreach (var (entryName, addedStream) in safeAdditions)
+                    {
+                        if (addedStream.CanSeek) addedStream.Position = 0;
+                        var destEntry = newArchive.CreateEntry(entryName, CompressionLevel.Optimal);
+                        await using var dst = destEntry.Open();
+                        await addedStream.CopyToAsync(dst, ct);
+                        entryCount++;
+                    }
+                }
+
+                if (entryCount == 0)
+                    return ApiResponse<PreparationMaterialPackResponse>.Fail(
+                        "Bộ tài liệu ZIP phải còn ít nhất 1 tệp bên trong. Vui lòng thêm nội dung mới hoặc giữ lại tệp cũ.",
+                        HttpStatusCode.BadRequest);
+
+                repacked.Position = 0;
+                if (!ValidZip(repacked))
+                    return ApiResponse<PreparationMaterialPackResponse>.Fail(
+                        "Bộ ZIP sau khi cập nhật vượt quá giới hạn 25 MB / 500 tệp / 250 MB sau giải nén.",
+                        HttpStatusCode.BadRequest);
+
+                var oldPath = pack.ObjectPath;
+                var newKey = Guid.NewGuid();
+                var newPath = SupabaseFileStorageService.PreparationLibraryPath(newKey);
+                repacked.Position = 0;
+                var sizeBytes = repacked.Length;
+                await supabase.UploadPreparationLibraryZipAsync(newKey, repacked, ct);
+
+                pack.FileKey = newKey;
+                pack.ObjectPath = newPath;
+                pack.SizeBytes = sizeBytes;
 
                 if (!string.IsNullOrWhiteSpace(oldPath)
                     && oldPath.StartsWith("preparation-library/", StringComparison.OrdinalIgnoreCase))
@@ -391,9 +557,11 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
 
     private async Task ClearDefaultForTrackAsync(string level, string skillFocus, int? excludePackId, CancellationToken ct)
     {
+        var levelUpper = level.Trim().ToUpperInvariant();
+        var aliases = CohortSkillFocuses.MatchAliases(skillFocus);
         var existingDefaults = await uow.PreparationMaterialPacks.Query()
-            .Where(x => x.Level == level
-                && x.SkillFocus.ToLower() == skillFocus.ToLower()
+            .Where(x => x.Level.ToUpper() == levelUpper
+                && aliases.Contains(x.SkillFocus.ToLower())
                 && x.IsDefaultForTrack
                 && (!excludePackId.HasValue || x.Id != excludePackId.Value))
             .ToListAsync(ct);
@@ -529,16 +697,18 @@ public sealed class CohortPreparationZipService(IUnitOfWork uow, IClaimService c
                 {
                     var normalizedLevel = level!.Trim().ToUpperInvariant();
                     var normalizedFocus = CohortSkillFocuses.Normalize(skillFocus) ?? CohortSkillFocuses.Jlpt;
+                    var focusAliases = CohortSkillFocuses.MatchAliases(normalizedFocus);
 
                     libraryPack = await uow.PreparationMaterialPacks.Query().AsNoTracking()
-                        .Where(x => x.Level == normalizedLevel && x.SkillFocus.ToLower() == normalizedFocus.ToLower())
+                        .Where(x => x.Level.ToUpper() == normalizedLevel && focusAliases.Contains(x.SkillFocus.ToLower()))
                         .OrderByDescending(x => x.IsDefaultForTrack)
                         .ThenByDescending(x => x.Id)
                         .FirstOrDefaultAsync(ct);
                     if (libraryPack is null && !string.Equals(normalizedFocus, CohortSkillFocuses.Jlpt, StringComparison.OrdinalIgnoreCase))
                     {
+                        var jlptAliases = CohortSkillFocuses.MatchAliases(CohortSkillFocuses.Jlpt);
                         libraryPack = await uow.PreparationMaterialPacks.Query().AsNoTracking()
-                            .Where(x => x.Level == normalizedLevel && x.SkillFocus.ToLower() == CohortSkillFocuses.Jlpt.ToLower())
+                            .Where(x => x.Level.ToUpper() == normalizedLevel && jlptAliases.Contains(x.SkillFocus.ToLower()))
                             .OrderByDescending(x => x.IsDefaultForTrack)
                             .ThenByDescending(x => x.Id)
                             .FirstOrDefaultAsync(ct);
