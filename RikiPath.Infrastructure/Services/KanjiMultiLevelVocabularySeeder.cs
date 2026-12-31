@@ -7,10 +7,11 @@ namespace RikiPath.Infrastructure.Services;
 
 /// <summary>
 /// Idempotent seeder (Development startup) that:
-/// 1. Repairs published Kanji records missing any JLPT ContentLevelMapping.
-/// 2. Seeds multi-level Japanese vocabularies (N5–N2) so each Kanji illustrates how its words span multiple levels
-///    (e.g. 人: 人/N5, 日本人/N5, 人口/N4, 人間/N3, 人生/N3, 人物/N2).
-/// 3. Synchronizes Kanji ContentLevelMappings from all published vocabularies containing that Kanji character.
+/// 1. Repairs published Kanji records missing any ContentLevelMapping.
+/// 2. Seeds multi-level Japanese vocabularies across JLPT (N5–N2), Kanken (10-kyu–5-kyu), and JSST (LV1-3–LV9-10)
+///    so each Kanji illustrates how its words span multiple levels for every certificate.
+/// 3. Synchronizes Kanji ContentLevelMappings across all active certificates (JLPT, Kanken, JSST)
+///    from all published vocabularies containing that Kanji character.
 /// Uses existing Kanji, Vocabulary, and ContentLevelMapping entities — no new tables or migrations required.
 /// </summary>
 public sealed class KanjiMultiLevelVocabularySeeder(
@@ -30,6 +31,62 @@ public sealed class KanjiMultiLevelVocabularySeeder(
         string LevelCode,
         string? ExampleSentence = null,
         string? ExampleMeaning = null);
+
+    // Authentic Kanken 10-kyu (Grade 1 Kyōiku Kanji, 80 foundational characters)
+    private static readonly HashSet<string> Kanken10KyuChars = new(StringComparer.Ordinal)
+    {
+        "一", "右", "雨", "円", "王", "音", "下", "火", "花", "貝",
+        "学", "気", "九", "休", "玉", "金", "空", "月", "犬", "見",
+        "五", "口", "校", "左", "三", "山", "子", "四", "糸", "字",
+        "耳", "七", "車", "手", "十", "出", "女", "小", "上", "森",
+        "人", "水", "正", "生", "青", "夕", "石", "赤", "千", "川",
+        "先", "早", "草", "足", "村", "大", "男", "竹", "中", "虫",
+        "町", "天", "田", "土", "二", "日", "入", "年", "白", "八",
+        "百", "文", "木", "本", "名", "目", "立", "力", "林", "六",
+    };
+
+    // Authentic Kanken 9-kyu (Grade 2 Kyōiku Kanji) subset present in our library
+    private static readonly HashSet<string> Kanken9KyuChars = new(StringComparer.Ordinal)
+    {
+        "交", "会", "体", "何", "作", "内", "冬", "切", "前", "友",
+        "古", "合", "地", "場", "夏", "家", "新", "明", "春", "時",
+        "曜", "書", "朝", "毎", "池", "海", "母", "父", "用", "社",
+        "秋", "行", "親", "記", "話", "読", "買", "走", "近", "週",
+        "長", "間", "電", "食", "馬", "魚", "鳴", "今", "後", "止",
+        "歩", "園", "図", "室", "組", "線", "自", "野", "茶", "答",
+    };
+
+    // Maps a JLPT level code to equivalent Kanken & JSST level codes (per CertificateLevelConfig descriptions).
+    private static IEnumerable<string> GetEquivalentCertificateLevelCodes(string jlptCode, string? singleKanjiChar = null)
+    {
+        switch (jlptCode.Trim().ToUpperInvariant())
+        {
+            case "N5":
+                yield return "LV1-3";
+                if (!string.IsNullOrEmpty(singleKanjiChar) && Kanken10KyuChars.Contains(singleKanjiChar))
+                    yield return "10-kyu";
+                else if (!string.IsNullOrEmpty(singleKanjiChar) && Kanken9KyuChars.Contains(singleKanjiChar))
+                    yield return "9-kyu";
+                else
+                    yield return "10-kyu";
+                break;
+            case "N4":
+                yield return "LV4-6";
+                yield return "9-kyu";
+                yield return "8-kyu";
+                break;
+            case "N3":
+                yield return "LV7-8";
+                yield return "7-kyu";
+                yield return "6-kyu";
+                break;
+            case "N2":
+            case "N1":
+                yield return "LV9-10";
+                yield return "5-kyu";
+                break;
+        }
+    }
 
     // Primary JLPT levels for the 35 published Kanjis that currently have no ContentLevelMapping.
     private static readonly IReadOnlyDictionary<string, string[]> FallbackKanjiLevels =
@@ -391,32 +448,33 @@ public sealed class KanjiMultiLevelVocabularySeeder(
                 return new SeedResult(false, 0, 0, 0);
             }
 
-            // Prefer JLPT CertificateLevels (N5, N4, N3, N2, N1)
-            var jlptLevels = await db.CertificateLevels
+            // Load all active CertificateLevels across JLPT, Kanken, JSST (and any admin-configured certificates)
+            var allCertificateLevels = await db.CertificateLevels
                 .Include(l => l.CertificateType)
                 .Where(l => !l.IsDeleted && l.CertificateType != null && !l.CertificateType.IsDeleted)
                 .ToListAsync(ct);
 
-            var levelByCode = jlptLevels
-                .Where(l => string.Equals(l.CertificateType?.Name, "JLPT", StringComparison.OrdinalIgnoreCase)
-                    || l.Code is "N5" or "N4" or "N3" or "N2" or "N1")
+            var levelByCode = allCertificateLevels
+                .Where(l => !string.IsNullOrWhiteSpace(l.Code))
                 .GroupBy(l => l.Code.Trim().ToUpperInvariant())
                 .ToDictionary(
                     g => g.Key,
-                    g => g.OrderByDescending(x => string.Equals(x.CertificateType?.Name, "JLPT", StringComparison.OrdinalIgnoreCase))
-                          .ThenBy(x => x.Id)
-                          .First(),
+                    g => g.OrderBy(x => x.CertificateType?.SortOrder ?? 99).ThenBy(x => x.Id).First(),
                     StringComparer.OrdinalIgnoreCase);
+
+            var levelCodeById = allCertificateLevels
+                .Where(l => !string.IsNullOrWhiteSpace(l.Code))
+                .ToDictionary(l => l.Id, l => l.Code.Trim());
 
             if (levelByCode.Count == 0)
             {
-                logger.LogWarning("No JLPT CertificateLevels found for KanjiMultiLevelVocabularySeeder; skipping.");
+                logger.LogWarning("No CertificateLevels found for KanjiMultiLevelVocabularySeeder; skipping.");
                 return new SeedResult(true, 0, 0, 0);
             }
 
-            var jlptLevelIds = levelByCode.Values.Select(l => l.Id).ToHashSet();
+            var validLevelIds = allCertificateLevels.Select(l => l.Id).ToHashSet();
 
-            // 1. Seed missing multi-level vocabularies & their ContentLevelMappings
+            // 1. Seed missing multi-level vocabularies & their ContentLevelMappings (JLPT + Kanken + JSST)
             var existingVocabs = await db.Vocabularies
                 .Where(v => !v.IsDeleted)
                 .Include(v => v.ContentLevelMappings!.Where(m => !m.IsDeleted))
@@ -432,7 +490,7 @@ public sealed class KanjiMultiLevelVocabularySeeder(
 
             foreach (var seed in MultiLevelVocabularies)
             {
-                if (!levelByCode.TryGetValue(seed.LevelCode, out var level))
+                if (!levelByCode.TryGetValue(seed.LevelCode, out var jlptLevel))
                     continue;
 
                 if (!vocabByWord.TryGetValue(seed.Word, out var vocab))
@@ -455,17 +513,63 @@ public sealed class KanjiMultiLevelVocabularySeeder(
                     vocabsAdded++;
                 }
 
-                var hasMapping = vocab.ContentLevelMappings?.Any(m => !m.IsDeleted && m.CertificateLevelId == level.Id) == true;
-                if (!hasMapping)
+                vocab.ContentLevelMappings ??= [];
+                var existingVocabLevelIds = vocab.ContentLevelMappings
+                    .Where(m => !m.IsDeleted)
+                    .Select(m => m.CertificateLevelId)
+                    .ToHashSet();
+
+                // Map JLPT + equivalent Kanken & JSST levels for this vocabulary word
+                var singleKanji = seed.Word.Length == 1 ? seed.Word : null;
+                var targetCodes = new List<string> { seed.LevelCode };
+                targetCodes.AddRange(GetEquivalentCertificateLevelCodes(seed.LevelCode, singleKanji));
+
+                foreach (var targetCode in targetCodes)
                 {
-                    vocab.ContentLevelMappings ??= [];
+                    if (!levelByCode.TryGetValue(targetCode, out var targetLevel)) continue;
+                    if (existingVocabLevelIds.Contains(targetLevel.Id)) continue;
                     vocab.ContentLevelMappings.Add(new ContentLevelMapping
                     {
-                        CertificateLevelId = level.Id,
+                        CertificateLevelId = targetLevel.Id,
                         Vocabulary = vocab,
                         CreatedDate = now,
                     });
+                    existingVocabLevelIds.Add(targetLevel.Id);
                     vocabMappingsAdded++;
+                }
+            }
+
+            // Also ensure all pre-existing published vocabularies with JLPT levels get equivalent Kanken & JSST mappings
+            foreach (var vocab in existingVocabs.Where(v => v.Status == ContentStatus.Published))
+            {
+                vocab.ContentLevelMappings ??= [];
+                var existingIds = vocab.ContentLevelMappings
+                    .Where(m => !m.IsDeleted)
+                    .Select(m => m.CertificateLevelId)
+                    .ToHashSet();
+                var existingJlptCodes = existingIds
+                    .Where(id => levelCodeById.TryGetValue(id, out var code) && code.Length == 2 && code[0] is 'N' or 'n')
+                    .Select(id => levelCodeById[id].ToUpperInvariant())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var singleKanji = vocab.Word?.Length == 1 ? vocab.Word : null;
+                foreach (var jlptCode in existingJlptCodes)
+                {
+                    foreach (var equivCode in GetEquivalentCertificateLevelCodes(jlptCode, singleKanji))
+                    {
+                        if (!levelByCode.TryGetValue(equivCode, out var equivLevel)) continue;
+                        if (existingIds.Contains(equivLevel.Id)) continue;
+                        vocab.ContentLevelMappings.Add(new ContentLevelMapping
+                        {
+                            CertificateLevelId = equivLevel.Id,
+                            VocabularyId = vocab.Id > 0 ? vocab.Id : null,
+                            Vocabulary = vocab.Id > 0 ? null : vocab,
+                            CreatedDate = now,
+                        });
+                        existingIds.Add(equivLevel.Id);
+                        vocabMappingsAdded++;
+                    }
                 }
             }
 
@@ -480,7 +584,7 @@ public sealed class KanjiMultiLevelVocabularySeeder(
                 .Include(k => k.ContentLevelMappings!.Where(m => !m.IsDeleted))
                 .ToListAsync(ct);
 
-            // Build lookup: Kanji character -> all JLPT CertificateLevelIds from published Vocabularies containing that char
+            // Build lookup: Kanji character -> all CertificateLevelIds (JLPT, Kanken, JSST) from published Vocabularies containing that char
             var publishedVocabLevels = await db.Vocabularies
                 .AsNoTracking()
                 .Where(v => !v.IsDeleted && v.Status == ContentStatus.Published)
@@ -488,7 +592,7 @@ public sealed class KanjiMultiLevelVocabularySeeder(
                 {
                     v.Word,
                     LevelIds = v.ContentLevelMappings!
-                        .Where(m => !m.IsDeleted && jlptLevelIds.Contains(m.CertificateLevelId))
+                        .Where(m => !m.IsDeleted && validLevelIds.Contains(m.CertificateLevelId))
                         .Select(m => m.CertificateLevelId)
                         .ToList(),
                 })
@@ -538,12 +642,34 @@ public sealed class KanjiMultiLevelVocabularySeeder(
                     }
                 }
 
-                // Add every JLPT level represented by published Vocabularies containing this Kanji
+                // Add authentic Kanken Grade 1 / Grade 2 base levels directly
+                if (Kanken10KyuChars.Contains(ch) && levelByCode.TryGetValue("10-kyu", out var k10))
+                    desiredLevelIds.Add(k10.Id);
+                if (Kanken9KyuChars.Contains(ch) && levelByCode.TryGetValue("9-kyu", out var k9))
+                    desiredLevelIds.Add(k9.Id);
+
+                // Add every CertificateLevel (JLPT, Kanken, JSST) represented by published Vocabularies containing this Kanji
                 if (levelIdsByKanjiChar.TryGetValue(ch, out var vocabLevelSet))
                 {
                     foreach (var levelId in vocabLevelSet)
                     {
                         desiredLevelIds.Add(levelId);
+                    }
+                }
+
+                // Derive equivalent Kanken & JSST levels from every JLPT level on this Kanji (existing or newly added)
+                var allJlptCodesForKanji = existingLevelIds.Concat(desiredLevelIds)
+                    .Where(id => levelCodeById.TryGetValue(id, out var code) && code.Length == 2 && code[0] is 'N' or 'n')
+                    .Select(id => levelCodeById[id].ToUpperInvariant())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                foreach (var jlptCode in allJlptCodesForKanji)
+                {
+                    foreach (var equivCode in GetEquivalentCertificateLevelCodes(jlptCode, ch))
+                    {
+                        if (levelByCode.TryGetValue(equivCode, out var equivLevel))
+                            desiredLevelIds.Add(equivLevel.Id);
                     }
                 }
 

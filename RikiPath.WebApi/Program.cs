@@ -216,6 +216,8 @@ internal class Program
         builder.Services.AddScoped<SpeakingWritingCurriculumSeeder>();
         builder.Services.AddScoped<FullMockExamSeeder>();
         builder.Services.AddScoped<KanjiMultiLevelVocabularySeeder>();
+        builder.Services.AddScoped<KankenJsstPlacementSeeder>();
+        builder.Services.AddScoped<KankenJsstCurriculumSeeder>();
         builder.Services.AddMemoryCache();
 
         // 3b. Firebase Admin SDK — dùng để verify idToken do React (Firebase Phone Auth) gửi lên.
@@ -689,6 +691,8 @@ internal class Program
         await SeedSpeakingWritingCurriculumOnStartupAsync(app);
         await SeedFullMockExamsOnStartupAsync(app);
         await SeedKanjiMultiLevelVocabulariesOnStartupAsync(app);
+        await SeedKankenJsstPlacementOnStartupAsync(app);
+        await SeedKankenJsstCurriculumOnStartupAsync(app);
 
         await app.RunAsync();
     }
@@ -753,6 +757,48 @@ internal class Program
         catch (Exception ex)
         {
             app.Logger.LogError(ex, "Không thể tự động đồng bộ dữ liệu Kanji đa cấp độ và từ vựng theo cấp độ khi khởi động server.");
+        }
+    }
+
+    private static async Task SeedKankenJsstPlacementOnStartupAsync(WebApplication app)
+    {
+        if (!app.Environment.IsDevelopment())
+            return;
+
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var seeder = scope.ServiceProvider.GetRequiredService<KankenJsstPlacementSeeder>();
+            await seeder.SeedAsync(app.Lifetime.ApplicationStopping);
+        }
+        catch (OperationCanceledException)
+        {
+            // Server đang dừng trong quá trình khởi động.
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogError(ex, "Không thể tự động seed dữ liệu đánh giá năng lực Kanken & JSST khi khởi động server.");
+        }
+    }
+
+    private static async Task SeedKankenJsstCurriculumOnStartupAsync(WebApplication app)
+    {
+        if (!app.Environment.IsDevelopment())
+            return;
+
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var seeder = scope.ServiceProvider.GetRequiredService<KankenJsstCurriculumSeeder>();
+            await seeder.SeedAsync(app.Lifetime.ApplicationStopping);
+        }
+        catch (OperationCanceledException)
+        {
+            // Server đang dừng trong quá trình khởi động.
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogError(ex, "Không thể tự động seed bộ bài học lộ trình Kanken & JSST khi khởi động server.");
         }
     }
 

@@ -184,7 +184,7 @@ public sealed class AiRuntimeConfigurationService(
             var seededDefaults = await BuildFilteredDefaultCriteriaAsync(ct);
             var toAdd = seededDefaults
                 .Where(c => !existingKeys.Contains($"{c.StartingLevelCode}:{c.GoalLevelCode}"))
-                .Take(Math.Max(0, 16 - existingList.Count))
+                .Take(Math.Max(0, 40 - existingList.Count))
                 .ToList();
 
             if (toAdd.Count == 0)
@@ -241,8 +241,7 @@ public sealed class AiRuntimeConfigurationService(
             .Where(section => !section.IsDeleted
                 && !section.CertificateLevel.IsDeleted
                 && !section.CertificateLevel.CertificateType.IsDeleted
-                && section.CertificateLevel.CertificateType.IsActive
-                && section.CertificateLevel.CertificateType.Name == "JLPT")
+                && section.CertificateLevel.CertificateType.IsActive)
             .Select(section => new
             {
                 GoalLevelCode = section.CertificateLevel.Code.ToUpper(),
@@ -548,16 +547,27 @@ public sealed class AiRuntimeConfigurationService(
 
     private static string? ValidateLearningPathCriteria(IReadOnlyList<LearningPathCriteriaSet>? criteriaSets)
     {
-        if (criteriaSets is null || criteriaSets.Count > 16)
-            return "Danh sách tiêu chí lộ trình phải có từ 0 đến 16 cặp cấp độ–mục tiêu.";
+        if (criteriaSets is null || criteriaSets.Count > 40)
+            return "Danh sách tiêu chí lộ trình phải có từ 0 đến 40 cặp cấp độ–mục tiêu.";
 
-        static int Rank(string code) => code switch
+        static (string Family, int Rank) LevelInfo(string code) => code switch
         {
-            "N5" => 1,
-            "N4" => 2,
-            "N3" => 3,
-            "N2" => 4,
-            _ => 0,
+            "PRE_N5" => ("JLPT", 0),
+            "N5" => ("JLPT", 1),
+            "N4" => ("JLPT", 2),
+            "N3" => ("JLPT", 3),
+            "N2" => ("JLPT", 4),
+            "10-KYU" => ("KANKEN", 1),
+            "9-KYU" => ("KANKEN", 2),
+            "8-KYU" => ("KANKEN", 3),
+            "7-KYU" => ("KANKEN", 4),
+            "6-KYU" => ("KANKEN", 5),
+            "5-KYU" => ("KANKEN", 6),
+            "LV1-3" => ("JSST", 1),
+            "LV4-6" => ("JSST", 2),
+            "LV7-8" => ("JSST", 3),
+            "LV9-10" => ("JSST", 4),
+            _ => ("", -1),
         };
 
         static bool ValidText(string? value, int maxLength, bool allowLineBreaks = false)
@@ -617,18 +627,21 @@ public sealed class AiRuntimeConfigurationService(
             if (criteria is null) return "Mỗi tiêu chí cần có cấp độ bắt đầu và cấp độ mục tiêu.";
             var starting = criteria.StartingLevelCode?.Trim().ToUpperInvariant() ?? string.Empty;
             var goal = criteria.GoalLevelCode?.Trim().ToUpperInvariant() ?? string.Empty;
-            var startingRank = Rank(starting);
-            var goalRank = Rank(goal);
+            var startInfo = LevelInfo(starting);
+            var goalInfo = LevelInfo(goal);
             var isFoundationStart = starting == "PRE_N5";
-            if ((!isFoundationStart && startingRank == 0) || goalRank == 0
+            if (string.IsNullOrEmpty(startInfo.Family) || string.IsNullOrEmpty(goalInfo.Family)
+                || startInfo.Family != goalInfo.Family
+                || goalInfo.Rank <= 0
                 || (isFoundationStart && goal != "N5")
-                || (!isFoundationStart && startingRank > goalRank))
-                return "Cấp độ bắt đầu phải là PRE_N5 hoặc JLPT N5–N2; mục tiêu phải là JLPT N5–N2 và không thấp hơn cấp độ bắt đầu.";
+                || (!isFoundationStart && startInfo.Rank > goalInfo.Rank))
+                return "Cấp độ bắt đầu và mục tiêu phải thuộc cùng chứng chỉ (JLPT N5–N2 / PRE_N5, Kanken 10-kyu–5-kyu hoặc JSST LV1-3–LV9-10) và mục tiêu không thấp hơn cấp độ bắt đầu.";
             if (!pairs.Add($"{starting}:{goal}"))
                 return $"Cặp {starting} → {goal} chỉ được cấu hình một bộ tiêu chí.";
 
             var totalSkillWeight = (long)criteria.VocabularyWeightPercent + criteria.KanjiWeightPercent + criteria.GrammarWeightPercent
-                + criteria.ReadingWeightPercent + criteria.ListeningWeightPercent;
+                + criteria.ReadingWeightPercent + criteria.ListeningWeightPercent
+                + criteria.WritingWeightPercent + criteria.SpeakingWeightPercent;
             if (criteria.AdminSkillWeightInfluencePercent is < 0 or > 50)
                 return $"Mức ảnh hưởng tỷ trọng Admin của cặp {starting} → {goal} phải nằm trong 0–50%.";
             if (!ValidGoalCriteria(criteria.GoalCriteria))
@@ -640,8 +653,10 @@ public sealed class AiRuntimeConfigurationService(
                 || criteria.GrammarWeightPercent is < 0 or > 100
                 || criteria.ReadingWeightPercent is < 0 or > 100
                 || criteria.ListeningWeightPercent is < 0 or > 100
+                || criteria.WritingWeightPercent is < 0 or > 100
+                || criteria.SpeakingWeightPercent is < 0 or > 100
                 || totalSkillWeight != 100)
-                return $"Tỷ trọng 5 kỹ năng của cặp {starting} → {goal} phải nằm trong 0–100% và tổng bằng 100%.";
+                return $"Tỷ trọng kỹ năng của cặp {starting} → {goal} phải nằm trong 0–100% và tổng bằng 100%.";
             if (!ValidText(criteria.GoalDescription, 500)
                 || !ValidText(criteria.AdditionalInstructions, 1500, allowLineBreaks: true)
                 || !ValidTerms(criteria.FocusTopics)
@@ -675,8 +690,7 @@ public sealed class AiRuntimeConfigurationService(
                 && !section.CertificateLevel.IsDeleted
                 && goalLevelCodes.Contains(section.CertificateLevel.Code.ToUpper())
                 && !section.CertificateLevel.CertificateType.IsDeleted
-                && section.CertificateLevel.CertificateType.IsActive
-                && section.CertificateLevel.CertificateType.Name == "JLPT")
+                && section.CertificateLevel.CertificateType.IsActive)
             .Select(section => new
             {
                 GoalLevelCode = section.CertificateLevel.Code.ToUpper(),
@@ -694,7 +708,7 @@ public sealed class AiRuntimeConfigurationService(
         foreach (var rule in rules)
         {
             if (!sectionKeys.Contains($"{rule.GoalLevelCode}:{rule.SectionCode}"))
-                return $"Mã phần thi {rule.SectionCode} không tồn tại/đang lưu trữ hoặc không thuộc cấp JLPT {rule.GoalLevelCode}.";
+                return $"Mã phần thi {rule.SectionCode} không tồn tại/đang lưu trữ hoặc không thuộc cấp độ {rule.GoalLevelCode}.";
             if (!skills.Contains(rule.SkillCode))
                 return $"Mã kỹ năng {rule.SkillCode} không tồn tại hoặc đang lưu trữ.";
         }

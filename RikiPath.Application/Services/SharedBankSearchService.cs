@@ -255,13 +255,29 @@ namespace RikiPath.Application.Services
             if (filter.PageSize > MaxPageSize) filter.PageSize = MaxPageSize;
         }
 
-        private static int LevelSortRank(string code) => code.ToUpperInvariant() switch
+        private static int LevelSortRank(string code) => code.Trim().ToUpperInvariant() switch
         {
-            "N5" => 0,
-            "N4" => 1,
-            "N3" => 2,
-            "N2" => 3,
-            "N1" => 4,
+            "N5" => 10,
+            "N4" => 11,
+            "N3" => 12,
+            "N2" => 13,
+            "N1" => 14,
+            "10-KYU" => 20,
+            "9-KYU" => 21,
+            "8-KYU" => 22,
+            "7-KYU" => 23,
+            "6-KYU" => 24,
+            "5-KYU" => 25,
+            "4-KYU" => 26,
+            "3-KYU" => 27,
+            "PRE-2-KYU" => 28,
+            "2-KYU" => 29,
+            "PRE-1-KYU" => 30,
+            "1-KYU" => 31,
+            "LV1-3" => 40,
+            "LV4-6" => 41,
+            "LV7-8" => 42,
+            "LV9-10" => 43,
             _ => 99,
         };
 
@@ -271,7 +287,7 @@ namespace RikiPath.Application.Services
 
             return mappings
                 .Where(m => !m.IsDeleted && m.CertificateLevel != null && !string.IsNullOrWhiteSpace(m.CertificateLevel.Code))
-                .Select(m => m.CertificateLevel.Code.Trim().ToUpperInvariant())
+                .Select(m => m.CertificateLevel.Code.Trim())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(LevelSortRank)
                 .ThenBy(code => code, StringComparer.OrdinalIgnoreCase)

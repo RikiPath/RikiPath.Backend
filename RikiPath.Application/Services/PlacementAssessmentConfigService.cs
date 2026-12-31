@@ -744,15 +744,25 @@ namespace RikiPath.Application.Services
         internal static string ResolveDisplayLabel(LanguageSkill skill)
         {
             var classified = JlptSkillAssessmentPolicy.Classify(skill.Name, skill.Code);
-            return classified switch
+            if (classified.HasValue)
             {
-                JlptStudySkill.Vocabulary => "Từ vựng",
-                JlptStudySkill.Kanji => "Kanji (Hán tự)",
-                JlptStudySkill.Grammar => "Ngữ pháp",
-                JlptStudySkill.Reading => "Đọc hiểu",
-                JlptStudySkill.Listening => "Nghe hiểu",
-                _ => skill.Name,
-            };
+                return classified.Value switch
+                {
+                    JlptStudySkill.Vocabulary => "Từ vựng",
+                    JlptStudySkill.Kanji => "Kanji (Hán tự)",
+                    JlptStudySkill.Grammar => "Ngữ pháp",
+                    JlptStudySkill.Reading => "Đọc hiểu",
+                    JlptStudySkill.Listening => "Nghe hiểu",
+                    _ => skill.Name,
+                };
+            }
+
+            var code = (skill.Code ?? skill.Name ?? string.Empty).Trim().ToUpperInvariant();
+            if (code.Contains("WRITING", StringComparison.Ordinal) || code.Contains("VIẾT", StringComparison.Ordinal))
+                return "Luyện viết (Kanji)";
+            if (code.Contains("SPEAKING", StringComparison.Ordinal) || code.Contains("NÓI", StringComparison.Ordinal))
+                return "Nói (Speaking)";
+            return skill.Name;
         }
 
         private static bool IsReadingSkill(LanguageSkill skill)

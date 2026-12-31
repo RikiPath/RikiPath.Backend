@@ -49,7 +49,8 @@ public sealed class AdaptiveSkillProfileService(
         CancellationToken cancellationToken)
     {
         var utcNow = DateTime.UtcNow;
-        var buckets = CanonicalSkills.ToDictionary(code => code, _ => new SkillAccumulator());
+        var activeSkills = JlptCurriculum.CanonicalSkillsForLevel(targetLevelCode);
+        var buckets = activeSkills.ToDictionary(code => code, _ => new SkillAccumulator(), StringComparer.OrdinalIgnoreCase);
         var failedLessonIds = new HashSet<int>();
         var weakTopicIds = new HashSet<int>();
         var assessmentConfig = placementConfigService is null
@@ -75,12 +76,23 @@ public sealed class AdaptiveSkillProfileService(
         if (fallbackAttempt is not null && fallbackResult is not null)
         {
             var audioEvidence = PracticeTestService.TryGetSkillEvidenceFromSnapshot(fallbackAttempt.QuestionSnapshotJson);
-            placementAssessments = JlptSkillAssessmentPolicy.Assess(
-                fallbackResult,
-                targetLevelCode,
-                audioEvidence,
-                minimumSamplesBySkill,
-                minimumScorePercentBySkill: minimumScorePercentBySkill);
+            if (JlptCurriculum.Rank(targetLevelCode) > 0)
+            {
+                placementAssessments = JlptSkillAssessmentPolicy.Assess(
+                    fallbackResult,
+                    targetLevelCode,
+                    audioEvidence,
+                    minimumSamplesBySkill,
+                    minimumScorePercentBySkill: minimumScorePercentBySkill);
+            }
+            else if (assessmentConfig is not null)
+            {
+                placementAssessments = PracticeTestService.AssessNonJlptCertificateSkills(
+                    fallbackResult,
+                    targetLevelCode,
+                    assessmentConfig,
+                    audioEvidence);
+            }
 
             var assessedAt = BusinessDateHelper.EnsureUtc(fallbackAttempt.SubmittedAt ?? fallbackAttempt.StartedAt);
             var decay = DecayFactor(utcNow, assessedAt, 90d);
@@ -88,7 +100,7 @@ public sealed class AdaptiveSkillProfileService(
             {
                 if (sec.TotalCount <= 0 || sec.CorrectCount < 0 || sec.CorrectCount > sec.TotalCount)
                     continue;
-                var skillCode = JlptCurriculum.ResolveSkillCode(null, null,
+                var skillCode = JlptCurriculum.ResolveSkillCode(null, sec.LanguageSkillCode,
                     string.IsNullOrWhiteSpace(sec.LanguageSkillName) ? sec.SectionTitle : sec.LanguageSkillName);
                 if (skillCode == "listening" && sec.HasAudioEvidence != true)
                     continue;
@@ -253,9 +265,9 @@ public sealed class AdaptiveSkillProfileService(
             })
             .ToListAsync(cancellationToken);
 
-        if (kanjiPracticeCards.Count > 0)
+        if (kanjiPracticeCards.Count > 0 && buckets.TryGetValue("kanji", out var kanjiAcc))
         {
-            var acc = buckets["kanji"];
+            var acc = kanjiAcc;
             double kanjiRawWeightedSum = 0d;
             double kanjiRawWeight = 0d;
             var kanjiEvidenceCount = 0;
@@ -365,7 +377,7 @@ public sealed class AdaptiveSkillProfileService(
             : Math.Max(0, (int)(utcNow.Date - latestActivity.Date).TotalDays);
 
         // 6. Finalize immutable per-skill DTOs
-        var skillItems = CanonicalSkills.Select(code =>
+        var skillItems = activeSkills.Select(code =>
         {
             var acc = buckets[code];
             var hasSufficient = acc.PrimaryWeightedQuestions >= MinimumWeightedSample && acc.TotalWeight > 0;

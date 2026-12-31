@@ -69,6 +69,8 @@ namespace RikiPath.Application.Services
         IPlacementAssessmentConfigService? placementConfigService = null) : IPracticeTestService
     {
         public const string AttemptTypePlacement = "placement";
+        public const string QuestionTypeKanjiHandwriting = "KanjiHandwriting";
+        public const string QuestionTypeSpeakingPrompt = "SpeakingPrompt";
         // Published option IDs are positive. This choice is only emitted for Placement.
         private const int NotStudiedOptionId = 0;
         private const string NotStudiedResponseJson = "{\"kind\":\"not_studied\"}";
@@ -140,11 +142,11 @@ namespace RikiPath.Application.Services
 
                 if (assessmentLevelId is int requestedLevelId)
                 {
-                    var requestedLevel = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(
+                    var requestedLevel = await unitOfWork.CertificateLevels.GetByIdAsync(
                         requestedLevelId, cancellationToken);
-                    if (requestedLevel is null || !JlptCurriculum.IsSupportedStudyLevel(requestedLevel.Code))
+                    if (requestedLevel is null || requestedLevel.IsDeleted || !IsSupportedAssessmentLevelCode(requestedLevel.Code))
                         return ApiResponse<PlacementTestStatusResponse>.Fail(
-                            "Cấp độ đánh giá không hợp lệ. Hệ thống hiện hỗ trợ từ N5 đến N2.",
+                            "Cấp độ đánh giá không hợp lệ. Hệ thống hiện hỗ trợ JLPT (N5–N2), Kanken (10-kyu–5-kyu) và JSST (LV1-3–LV9-10).",
                             HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_UNSUPPORTED");
                     scopeLevelId = requestedLevel.Id;
                     scopeLevelCode = NormalizeLevelCode(requestedLevel.Code);
@@ -242,7 +244,7 @@ namespace RikiPath.Application.Services
                     TargetJlptLevelId = hasConfirmedGoal ? user.TargetCertificateLevelId : null,
                     TargetJlptLevelName = hasConfirmedGoal ? goalLevelName : null,
                     // Report the selected assessment level, which can differ from the learning goal.
-                    PlannedAssessmentLevelCodes = hasConfirmedGoal && JlptCurriculum.IsSupportedStudyLevel(scopeLevelCode)
+                    PlannedAssessmentLevelCodes = hasConfirmedGoal && IsSupportedAssessmentLevelCode(scopeLevelCode)
                         ? [scopeLevelCode!]
                         : [],
                     PlannedSkillCodes = hasConfirmedGoal
@@ -500,7 +502,7 @@ namespace RikiPath.Application.Services
                             BuildSnapshotResponse(resumable.Value.Attempt, resumable.Value.Snapshot, serverNow, isResumed: true),
                             HttpStatusCode.OK);
                     return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                        "Vui lòng đặt mục tiêu JLPT trước khi làm bài đánh giá năng lực.",
+                        "Vui lòng đặt mục tiêu chứng chỉ trước khi làm bài đánh giá năng lực.",
                         HttpStatusCode.BadRequest, errorCode: "LEARNING_GOAL_REQUIRED");
                 }
                 var allLevelsRaw = (await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken))
@@ -516,10 +518,10 @@ namespace RikiPath.Application.Services
                 if (request?.AssessmentLevelId is int requestedAssessmentLevelId)
                 {
                     explicitLevel = allLevelsRaw.FirstOrDefault(l =>
-                        l.Id == requestedAssessmentLevelId && JlptCurriculum.IsSupportedStudyLevel(NormalizeLevelCode(l.Code)));
+                        l.Id == requestedAssessmentLevelId && IsSupportedAssessmentLevelCode(NormalizeLevelCode(l.Code)));
                     if (explicitLevel is null)
                         return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                            "Cấp độ đánh giá không hợp lệ. Hệ thống hiện hỗ trợ từ N5 đến N2.",
+                            "Cấp độ đánh giá không hợp lệ. Hệ thống hiện hỗ trợ JLPT (N5–N2), Kanken (10-kyu–5-kyu) và JSST (LV1-3–LV9-10).",
                             HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_UNSUPPORTED");
                     scopeLevelId = explicitLevel.Id;
                     scopeCode = NormalizeLevelCode(explicitLevel.Code);
@@ -533,7 +535,7 @@ namespace RikiPath.Application.Services
                     if (selectedTest is null)
                         return ApiResponse<PlacementAttemptSnapshotResponse>.NotFound("Không tìm thấy bài đánh giá đã chọn.");
                     explicitLevel = allLevelsRaw.FirstOrDefault(l =>
-                        l.Id == selectedTest.CertificateLevelId && JlptCurriculum.IsSupportedStudyLevel(NormalizeLevelCode(l.Code)));
+                        l.Id == selectedTest.CertificateLevelId && IsSupportedAssessmentLevelCode(NormalizeLevelCode(l.Code)));
                     if (explicitLevel is null)
                         return ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
                             "Cấp độ của đề đánh giá này chưa được hỗ trợ.", HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_UNSUPPORTED");
@@ -736,7 +738,7 @@ namespace RikiPath.Application.Services
 
             var supportedCatalogLevels = allLevels
                 .Select(l => (LevelId: l.Id, LevelCode: NormalizeLevelCode(l.Code), Rank: GetLevelRank(l.Code)))
-                .Where(l => JlptCurriculum.Rank(l.LevelCode) > 0)
+                .Where(l => IsSupportedLevel(l.LevelCode))
                 .GroupBy(l => l.LevelCode)
                 .Select(g => g.OrderBy(x => x.LevelId).First())
                 .OrderBy(l => l.Rank)
@@ -744,7 +746,7 @@ namespace RikiPath.Application.Services
 
             var levelById = allLevels
                 .Select(l => (LevelId: l.Id, LevelCode: NormalizeLevelCode(l.Code), Rank: GetLevelRank(l.Code)))
-                .Where(l => JlptCurriculum.Rank(l.LevelCode) > 0)
+                .Where(l => IsSupportedLevel(l.LevelCode))
                 .ToDictionary(l => l.LevelId);
             var eligibleCandidates = new List<(
                 MockTest Test,
@@ -791,7 +793,7 @@ namespace RikiPath.Application.Services
                     resolvedLevelId = catLevel.LevelId;
                 }
 
-                if (resolvedCode is null || JlptCurriculum.Rank(resolvedCode) == 0 || resolvedLevelId <= 0 ||
+                if (resolvedCode is null || !IsSupportedLevel(resolvedCode) || resolvedLevelId <= 0 ||
                     (scopeLevelId.HasValue && resolvedLevelId != scopeLevelId.Value))
                 {
                     continue;
@@ -825,7 +827,8 @@ namespace RikiPath.Application.Services
                             continue;
                         }
                         if (classifiedSkill == JlptStudySkill.Listening &&
-                            string.IsNullOrWhiteSpace(ResolveQuestionAudioUrl(question)))
+                            string.IsNullOrWhiteSpace(ResolveQuestionAudioUrl(question)) &&
+                            !HasTtsAudioScript(question.InteractionDataJson))
                             continue;
                         if (matchedRule.IsPassageBased &&
                             (question.PassageId is not > 0 || question.Passage is null || question.Passage.IsDeleted ||
@@ -838,6 +841,16 @@ namespace RikiPath.Application.Services
                                 SentenceOrdering.TryRead(question.InteractionDataJson, question.AnswerKeyJson, out var tokens, out var answerKey))
                             {
                                 eligibleCandidates.Add((test, section, question, [], null, tokens, answerKey,
+                                    resolvedLevelId, resolvedCode, levelRank));
+                            }
+                            continue;
+                        }
+
+                        if (IsInteractivePlacementQuestionType(question.QuestionType))
+                        {
+                            if (HasValidInteractiveData(question.QuestionType, question.InteractionDataJson, question.AnswerKeyJson))
+                            {
+                                eligibleCandidates.Add((test, section, question, [], null, null, null,
                                     resolvedLevelId, resolvedCode, levelRank));
                             }
                             continue;
@@ -885,7 +898,7 @@ namespace RikiPath.Application.Services
 
             if (scopeCode is null)
                 return (null, [], ApiResponse<PlacementAttemptSnapshotResponse>.Fail(
-                    "Vui lòng đặt mục tiêu JLPT trước khi làm bài đánh giá năng lực.",
+                    "Vui lòng đặt mục tiêu chứng chỉ trước khi làm bài đánh giá năng lực.",
                     HttpStatusCode.BadRequest, errorCode: "LEARNING_GOAL_REQUIRED"));
 
             var activeAssessmentRules = includedSkillRules;
@@ -1055,6 +1068,9 @@ namespace RikiPath.Application.Services
                     PassageImageUrl = JlptSkillAssessmentPolicy.Classify(item.Section.LanguageSkill?.Name) == JlptStudySkill.Reading
                         ? item.Question.Passage?.ImageUrl : null,
                     CorrectOptionId = item.CorrectOptionId,
+                    QuestionType = string.IsNullOrWhiteSpace(item.Question.QuestionType) ? "SingleChoice" : item.Question.QuestionType,
+                    InteractionDataJson = item.Question.InteractionDataJson,
+                    AnswerKeyJson = item.Question.AnswerKeyJson,
                     OrderingTokens = item.OrderingTokens,
                     OrderingAnswerKey = item.OrderingAnswerKey,
                     SelectedOptionId = null,
@@ -1362,7 +1378,9 @@ namespace RikiPath.Application.Services
             foreach (var question in snapshotDoc.Questions)
                 question.IsCorrect = question.OrderingAnswerKey is { } answerKey
                     ? question.OrderingResponse is { } sequence && sequence.SequenceEqual(answerKey)
-                    : question.CorrectOptionId.HasValue && question.SelectedOptionId == question.CorrectOptionId;
+                    : IsInteractivePlacementQuestionType(question.QuestionType)
+                        ? GradeInteractiveQuestion(question)
+                        : question.CorrectOptionId.HasValue && question.SelectedOptionId == question.CorrectOptionId;
 
             var existingAnswerRows = await LoadAttemptAnswerRowsAsync(
                 attempt.Id,
@@ -1578,8 +1596,10 @@ namespace RikiPath.Application.Services
             if (result.AssessmentTargetLevelId == targetLevelId.Value)
                 return true;
 
-            var targetRank = JlptCurriculum.Rank(NormalizeLevelCode(targetLevelCode));
-            if (targetRank <= 0)
+            var normalizedTarget = NormalizeLevelCode(targetLevelCode);
+            var targetFamily = GetCertificateFamily(normalizedTarget);
+            var targetRank = GetLevelRank(normalizedTarget);
+            if (targetRank <= 0 || targetRank >= 99)
                 return false;
 
             if (result.AssessmentTargetLevelId.HasValue && !result.IsComprehensiveAssessment)
@@ -1587,13 +1607,22 @@ namespace RikiPath.Application.Services
                 var scopeCode = result.LevelBreakdowns
                     .FirstOrDefault(b => b.JlptLevelId == result.AssessmentTargetLevelId.Value)?.JlptLevelName
                     ?? result.ScreeningLevelName;
-                var scopeRank = JlptCurriculum.Rank(NormalizeLevelCode(scopeCode));
+                var normalizedScope = NormalizeLevelCode(scopeCode);
+                if (!string.Equals(GetCertificateFamily(normalizedScope), targetFamily, StringComparison.Ordinal))
+                    return false;
+                // Only JLPT allows higher-level placement to satisfy a lower-level goal; Kanken & JSST require exact scope.
+                if (!string.Equals(targetFamily, "JLPT", StringComparison.Ordinal))
+                    return string.Equals(normalizedScope, normalizedTarget, StringComparison.Ordinal);
+                var scopeRank = GetLevelRank(normalizedScope);
                 return scopeRank >= targetRank;
             }
 
+            if (!string.Equals(targetFamily, "JLPT", StringComparison.Ordinal))
+                return false;
+
             var maxTestedRank = result.LevelBreakdowns
-                .Where(b => b.TotalCount > 0)
-                .Select(b => JlptCurriculum.Rank(NormalizeLevelCode(b.JlptLevelName)))
+                .Where(b => b.TotalCount > 0 && string.Equals(GetCertificateFamily(b.JlptLevelName), targetFamily, StringComparison.Ordinal))
+                .Select(b => GetLevelRank(NormalizeLevelCode(b.JlptLevelName)))
                 .DefaultIfEmpty(0)
                 .Max();
             return maxTestedRank >= targetRank;
@@ -1655,7 +1684,8 @@ namespace RikiPath.Application.Services
             }
 
             var coveredName = ResolveMaxCoveredLevelName(latest.Recovered!) ?? "N5";
-            var reason = $"Kết quả đánh giá gần nhất mới kiểm tra đến phạm vi {coveredName}, chưa đủ dữ liệu năng lực cho mục tiêu JLPT {normalizedTarget}. Hãy làm bài đánh giá bổ sung cho {normalizedTarget} hoặc chọn Lộ trình tiêu chuẩn.";
+            var targetFamilyLabel = GetCertificateFamily(normalizedTarget);
+            var reason = $"Kết quả đánh giá gần nhất mới kiểm tra đến phạm vi {coveredName}, chưa đủ dữ liệu năng lực cho mục tiêu {targetFamilyLabel} {normalizedTarget}. Hãy làm bài đánh giá cho {normalizedTarget}.";
             return new PlacementCompatibilitySummary(
                 "INSUFFICIENT_FOR_TARGET",
                 reason,
@@ -1679,8 +1709,8 @@ namespace RikiPath.Application.Services
             }
 
             return result.LevelBreakdowns
-                .Where(b => b.TotalCount > 0 && JlptCurriculum.Rank(NormalizeLevelCode(b.JlptLevelName)) > 0)
-                .OrderByDescending(b => JlptCurriculum.Rank(NormalizeLevelCode(b.JlptLevelName)))
+                .Where(b => b.TotalCount > 0 && IsSupportedLevel(b.JlptLevelName))
+                .OrderByDescending(b => GetLevelRank(b.JlptLevelName))
                 .Select(b => NormalizeLevelCode(b.JlptLevelName))
                 .FirstOrDefault();
         }
@@ -1700,7 +1730,7 @@ namespace RikiPath.Application.Services
         }
 
         private static int? GetAdaptiveGoalId(UserAccount? user)
-            => NormalizeLevelCode(user?.TargetCertificateLevel?.Code) is "N2" or "N3" or "N4" or "N5"
+            => IsSupportedAssessmentLevelCode(user?.TargetCertificateLevel?.Code)
                 ? user?.TargetCertificateLevelId
                 : null;
 
@@ -1948,8 +1978,10 @@ namespace RikiPath.Application.Services
 
         private static bool HasAudioOrRecordedResponse(PlacementSnapshotQuestionItem question)
             => !string.IsNullOrWhiteSpace(question.AudioUrl) ||
+               HasTtsAudioScript(question.InteractionDataJson) ||
                question.SelectedOptionId is > 0 ||
-               question.OrderingResponse is { Length: > 0 };
+               question.OrderingResponse is { Length: > 0 } ||
+               !string.IsNullOrWhiteSpace(question.StructuredResponseJson);
 
         private static bool IsValidCompletedResultSnapshot(PlacementTestResultResponse result)
             => result.TotalQuestions > 0 &&
@@ -1975,6 +2007,11 @@ namespace RikiPath.Application.Services
         private static bool IsValidPlacementSelection(PlacementSnapshotQuestionItem question, AnswerSubmissionItem answer)
         {
             if (answer.SelectedOptionId == NotStudiedOptionId) return answer.Response is null;
+            if (IsInteractivePlacementQuestionType(question.QuestionType))
+            {
+                return answer.SelectedOptionId is null && (answer.Response is null ||
+                    answer.Response.Value.ValueKind == JsonValueKind.Object);
+            }
             if (question.OrderingTokens is not { } tokens)
                 return answer.Response is null && (answer.SelectedOptionId is null ||
                     question.Options.Any(option => option.OptionId == answer.SelectedOptionId.Value));
@@ -1986,6 +2023,17 @@ namespace RikiPath.Application.Services
         private static void ApplyPlacementSelection(PlacementSnapshotQuestionItem question, AnswerSubmissionItem answer)
         {
             question.SelectedOptionId = answer.SelectedOptionId;
+            if (IsInteractivePlacementQuestionType(question.QuestionType))
+            {
+                question.OrderingResponse = null;
+                question.StructuredResponseJson = answer.SelectedOptionId == NotStudiedOptionId
+                    ? null
+                    : answer.Response is { ValueKind: JsonValueKind.Object } obj
+                        ? obj.GetRawText()
+                        : null;
+                return;
+            }
+            question.StructuredResponseJson = null;
             question.OrderingResponse = answer.Response is not null &&
                 SentenceOrdering.TryReadSequence(answer.Response, out var sequence) && sequence.Length > 0
                 ? sequence : null;
@@ -1996,7 +2044,9 @@ namespace RikiPath.Application.Services
             var notStudied = question.SelectedOptionId == NotStudiedOptionId;
             row.SelectedOptionId = notStudied ? null : question.SelectedOptionId;
             row.ResponseJson = notStudied ? NotStudiedResponseJson :
-                question.OrderingResponse is { } sequence ? JsonSerializer.Serialize(sequence) : null;
+                question.OrderingResponse is { } sequence ? JsonSerializer.Serialize(sequence) :
+                !string.IsNullOrWhiteSpace(question.StructuredResponseJson) ? question.StructuredResponseJson :
+                null;
         }
 
         private static PlacementAttemptSnapshotResponse BuildSnapshotResponse(
@@ -2044,10 +2094,17 @@ namespace RikiPath.Application.Services
                         PassageInstructions = q.PassageInstructions,
                         PassageImageUrl = q.PassageImageUrl,
                         SelectedOptionId = q.SelectedOptionId,
-                        QuestionType = q.OrderingTokens is null ? "SingleChoice" : SentenceOrdering.QuestionType,
+                        QuestionType = q.OrderingTokens is not null
+                            ? SentenceOrdering.QuestionType
+                            : IsInteractivePlacementQuestionType(q.QuestionType)
+                                ? q.QuestionType!
+                                : "SingleChoice",
                         InteractionData = q.OrderingTokens is { } tokens
-                            ? JsonSerializer.SerializeToElement(new { tokens }) : null,
-                        Response = q.OrderingResponse is { } sequence ? JsonSerializer.SerializeToElement(sequence) : null,
+                            ? JsonSerializer.SerializeToElement(new { tokens })
+                            : TryParseJsonElement(q.InteractionDataJson),
+                        Response = q.OrderingResponse is { } sequence
+                            ? JsonSerializer.SerializeToElement(sequence)
+                            : TryParseJsonElement(q.StructuredResponseJson),
                         Options = q.Options
                             .OrderBy(o => o.Order)
                             .ThenBy(o => o.OptionId)
@@ -2206,10 +2263,14 @@ namespace RikiPath.Application.Services
             List<PlacementLevelBreakdownItem> breakdowns,
             List<PlacementSnapshotLevelCatalogItem>? catalogLevels)
         {
+            var isJlptFamily = breakdowns.Any(b => string.Equals(GetCertificateFamily(b.JlptLevelName), "JLPT", StringComparison.Ordinal))
+                || (breakdowns.Count == 0 && (catalogLevels ?? []).Any(l => string.Equals(GetCertificateFamily(l.JlptLevelName), "JLPT", StringComparison.Ordinal)));
+            var maxEligibleRank = isJlptFamily ? 4 : 10;
+
             var knownLevels = (catalogLevels ?? [])
                 .Select(l => (LevelId: l.JlptLevelId, LevelCode: NormalizeLevelCode(l.JlptLevelName), Rank: GetLevelRank(l.JlptLevelName)))
                 .Concat(breakdowns.Select(b => (LevelId: b.JlptLevelId, LevelCode: NormalizeLevelCode(b.JlptLevelName), Rank: GetLevelRank(b.JlptLevelName))))
-                .Where(x => x.Rank >= 1 && x.Rank <= 4)
+                .Where(x => x.Rank >= 1 && x.Rank <= maxEligibleRank)
                 .GroupBy(x => x.LevelCode)
                 .Select(g => g.First())
                 .OrderBy(x => x.Rank)
@@ -2272,7 +2333,7 @@ namespace RikiPath.Application.Services
             if (assessedBreakdown?.MeetsMinimumSkillThresholds == true)
             {
                 var nextLevel = knownLevels
-                    .Where(l => l.Rank > assessed.Rank && l.Rank <= 4)
+                    .Where(l => l.Rank > assessed.Rank && l.Rank <= maxEligibleRank)
                     .OrderBy(l => l.Rank)
                     .FirstOrDefault();
                 if (nextLevel.LevelCode is not null)
@@ -2766,7 +2827,27 @@ namespace RikiPath.Application.Services
         private static bool IsSupportedLevel(string? levelCode)
         {
             var normalized = NormalizeLevelCode(levelCode);
-            return normalized is "N5" or "N4" or "N3" or "N2" or "N1";
+            return normalized is "N5" or "N4" or "N3" or "N2" or "N1"
+                or "10-KYU" or "9-KYU" or "8-KYU" or "7-KYU" or "6-KYU" or "5-KYU"
+                or "LV1-3" or "LV4-6" or "LV7-8" or "LV9-10";
+        }
+
+        private static bool IsSupportedAssessmentLevelCode(string? levelCode)
+        {
+            var normalized = NormalizeLevelCode(levelCode);
+            return normalized is "N5" or "N4" or "N3" or "N2"
+                or "10-KYU" or "9-KYU" or "8-KYU" or "7-KYU" or "6-KYU" or "5-KYU"
+                or "LV1-3" or "LV4-6" or "LV7-8" or "LV9-10";
+        }
+
+        private static string GetCertificateFamily(string? levelCode)
+        {
+            var normalized = NormalizeLevelCode(levelCode);
+            if (normalized is "10-KYU" or "9-KYU" or "8-KYU" or "7-KYU" or "6-KYU" or "5-KYU")
+                return "KANKEN";
+            if (normalized is "LV1-3" or "LV4-6" or "LV7-8" or "LV9-10")
+                return "JSST";
+            return "JLPT";
         }
 
         private async Task PopulatePlacementResultDetailsAsync(
@@ -2809,12 +2890,24 @@ namespace RikiPath.Application.Services
             var assessmentReferenceCode = NormalizeLevelCode(resultTargetCode ?? targetCode ?? result.AssessedJlptLevelName);
             if (!string.IsNullOrWhiteSpace(assessmentReferenceCode))
             {
-                result.SkillAssessments = JlptSkillAssessmentPolicy.Assess(result,
-                    assessmentReferenceCode,
-                    TryGetSkillEvidenceFromSnapshot(snapshotJson)
-                        ?? (result.Sections is { Count: > 0 } ? result.Sections : null),
-                    minSamplesBySkill,
-                    minimumScorePercentBySkill: minimumScorePercentBySkill);
+                var skillEvidence = TryGetSkillEvidenceFromSnapshot(snapshotJson)
+                    ?? (result.Sections is { Count: > 0 } ? result.Sections : null);
+                if (JlptCurriculum.Rank(assessmentReferenceCode) > 0)
+                {
+                    result.SkillAssessments = JlptSkillAssessmentPolicy.Assess(result,
+                        assessmentReferenceCode,
+                        skillEvidence,
+                        minSamplesBySkill,
+                        minimumScorePercentBySkill: minimumScorePercentBySkill);
+                }
+                else
+                {
+                    result.SkillAssessments = AssessNonJlptCertificateSkills(
+                        result,
+                        assessmentReferenceCode,
+                        effectiveConfig,
+                        skillEvidence);
+                }
             }
 
             if (result.IsMiniAssessment)
@@ -2954,7 +3047,7 @@ namespace RikiPath.Application.Services
         private async Task<List<int>> GetAvailableAssessmentLevelIdsAsync(CancellationToken cancellationToken)
         {
             var levels = (await unitOfWork.CertificateLevels.GetAllAsync(cancellationToken))
-                .Where(l => !l.IsDeleted && JlptCurriculum.IsSupportedStudyLevel(NormalizeLevelCode(l.Code)))
+                .Where(l => !l.IsDeleted && IsSupportedAssessmentLevelCode(NormalizeLevelCode(l.Code)))
                 .ToList();
 
             // Status only needs question counts per section. Project scalar fields so EF does not
@@ -2976,6 +3069,8 @@ namespace RikiPath.Application.Services
                     SkillCode = q.MockTestSection.LanguageSkill.Code,
                     q.QuestionType,
                     q.QuestionText,
+                    q.InteractionDataJson,
+                    q.AnswerKeyJson,
                     q.ImageUrl,
                     q.AudioUrl,
                     PassageAudioUrl = q.Passage == null ? null : q.Passage.AudioUrl,
@@ -2988,13 +3083,17 @@ namespace RikiPath.Application.Services
             {
                 var first = section.First();
                 var code = NormalizeLevelCode(levels.FirstOrDefault(l => l.Id == first.LevelId)?.Code);
-                if (JlptCurriculum.Rank(code) == 0) continue;
+                if (!IsSupportedLevel(code)) continue;
                 var validCount = section.Count(q =>
                     (!string.IsNullOrWhiteSpace(q.QuestionText) ||
                      !string.IsNullOrWhiteSpace(q.ImageUrl) ||
                      !string.IsNullOrWhiteSpace(q.AudioUrl) ||
                      !string.IsNullOrWhiteSpace(q.PassageAudioUrl)) &&
-                    (SentenceOrdering.IsType(q.QuestionType) || q.OptionCount >= 2));
+                    (SentenceOrdering.IsType(q.QuestionType) ||
+                     (IsInteractivePlacementQuestionType(q.QuestionType) &&
+                      !string.IsNullOrWhiteSpace(q.InteractionDataJson) &&
+                      !string.IsNullOrWhiteSpace(q.AnswerKeyJson)) ||
+                     q.OptionCount >= 2));
                 if (validCount <= 0) continue;
                 if (!validCountsByLevel.TryGetValue(first.LevelId, out var list))
                 {
@@ -3005,7 +3104,9 @@ namespace RikiPath.Application.Services
             }
 
             var availableIds = new List<int>();
-            foreach (var level in levels.OrderBy(l => JlptCurriculum.Rank(NormalizeLevelCode(l.Code))))
+            foreach (var level in levels
+                .OrderBy(l => l.CertificateTypeId)
+                .ThenBy(l => GetLevelRank(NormalizeLevelCode(l.Code))))
             {
                 if (!validCountsByLevel.TryGetValue(level.Id, out var sectionCounts) || sectionCounts.Count == 0)
                     continue;
@@ -3115,6 +3216,11 @@ namespace RikiPath.Application.Services
         private static string NormalizeLevelCode(string? rawCode)
         {
             var trimmed = (rawCode ?? string.Empty).Trim().ToUpperInvariant();
+            if (trimmed.StartsWith("KANKEN ", StringComparison.Ordinal))
+                trimmed = trimmed["KANKEN ".Length..].Trim();
+            if (trimmed.StartsWith("JSST ", StringComparison.Ordinal))
+                trimmed = trimmed["JSST ".Length..].Trim();
+
             return trimmed switch
             {
                 "N5" or "JLPT N5" => "N5",
@@ -3122,6 +3228,16 @@ namespace RikiPath.Application.Services
                 "N3" or "JLPT N3" => "N3",
                 "N2" or "JLPT N2" => "N2",
                 "N1" or "JLPT N1" => "N1",
+                "10-KYU" or "10KYU" or "10級" => "10-KYU",
+                "9-KYU" or "9KYU" or "9級" => "9-KYU",
+                "8-KYU" or "8KYU" or "8級" => "8-KYU",
+                "7-KYU" or "7KYU" or "7級" => "7-KYU",
+                "6-KYU" or "6KYU" or "6級" => "6-KYU",
+                "5-KYU" or "5KYU" or "5級" => "5-KYU",
+                "LV1-3" or "LEVEL 1-3" => "LV1-3",
+                "LV4-6" or "LEVEL 4-6" => "LV4-6",
+                "LV7-8" or "LEVEL 7-8" => "LV7-8",
+                "LV9-10" or "LEVEL 9-10" => "LV9-10",
                 _ => trimmed,
             };
         }
@@ -3133,8 +3249,250 @@ namespace RikiPath.Application.Services
             "N3" => 3,
             "N2" => 4,
             "N1" => 5,
+            "10-KYU" => 1,
+            "9-KYU" => 2,
+            "8-KYU" => 3,
+            "7-KYU" => 4,
+            "6-KYU" => 5,
+            "5-KYU" => 6,
+            "LV1-3" => 1,
+            "LV4-6" => 2,
+            "LV7-8" => 3,
+            "LV9-10" => 4,
             _ => 99,
         };
+
+        private static bool IsInteractivePlacementQuestionType(string? questionType)
+            => string.Equals(questionType, QuestionTypeKanjiHandwriting, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(questionType, QuestionTypeSpeakingPrompt, StringComparison.OrdinalIgnoreCase);
+
+        private static bool HasTtsAudioScript(string? interactionDataJson)
+        {
+            var element = TryParseJsonElement(interactionDataJson);
+            if (element is not { ValueKind: JsonValueKind.Object } obj) return false;
+            return obj.TryGetProperty("audioScript", out var scriptProp)
+                   && scriptProp.ValueKind == JsonValueKind.String
+                   && !string.IsNullOrWhiteSpace(scriptProp.GetString());
+        }
+
+        private static bool HasValidInteractiveData(string? questionType, string? interactionDataJson, string? answerKeyJson)
+        {
+            if (!IsInteractivePlacementQuestionType(questionType)) return false;
+            var interaction = TryParseJsonElement(interactionDataJson);
+            var answerKey = TryParseJsonElement(answerKeyJson);
+            return interaction is { ValueKind: JsonValueKind.Object }
+                && answerKey is { ValueKind: JsonValueKind.Object };
+        }
+
+        private static JsonElement? TryParseJsonElement(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                return doc.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        private static bool GradeInteractiveQuestion(PlacementSnapshotQuestionItem question)
+        {
+            if (question.SelectedOptionId == NotStudiedOptionId) return false;
+            var response = TryParseJsonElement(question.StructuredResponseJson);
+            var answerKey = TryParseJsonElement(question.AnswerKeyJson);
+            if (response is not { ValueKind: JsonValueKind.Object } respObj ||
+                answerKey is not { ValueKind: JsonValueKind.Object } keyObj)
+            {
+                return false;
+            }
+
+            if (string.Equals(question.QuestionType, QuestionTypeKanjiHandwriting, StringComparison.OrdinalIgnoreCase))
+            {
+                var recognized = respObj.TryGetProperty("recognizedChar", out var charProp) && charProp.ValueKind == JsonValueKind.String
+                    ? (charProp.GetString() ?? string.Empty).Trim()
+                    : string.Empty;
+                if (string.IsNullOrWhiteSpace(recognized)) return false;
+
+                var accepted = new HashSet<string>(StringComparer.Ordinal);
+                if (keyObj.TryGetProperty("targetChar", out var targetProp) && targetProp.ValueKind == JsonValueKind.String)
+                {
+                    var target = (targetProp.GetString() ?? string.Empty).Trim();
+                    if (!string.IsNullOrWhiteSpace(target)) accepted.Add(target);
+                }
+                if (keyObj.TryGetProperty("acceptedChars", out var acceptedProp) && acceptedProp.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in acceptedProp.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            var val = (item.GetString() ?? string.Empty).Trim();
+                            if (!string.IsNullOrWhiteSpace(val)) accepted.Add(val);
+                        }
+                    }
+                }
+                return accepted.Contains(recognized);
+            }
+
+            if (string.Equals(question.QuestionType, QuestionTypeSpeakingPrompt, StringComparison.OrdinalIgnoreCase))
+            {
+                var transcript = respObj.TryGetProperty("transcript", out var trProp) && trProp.ValueKind == JsonValueKind.String
+                    ? trProp.GetString() ?? string.Empty
+                    : string.Empty;
+                var normalized = NormalizeJapaneseSpeechText(transcript);
+                if (string.IsNullOrEmpty(normalized) || !ContainsJapaneseCharacter(normalized))
+                    return false;
+
+                var minLength = keyObj.TryGetProperty("minCharLength", out var minLenProp) && minLenProp.TryGetInt32(out var ml)
+                    ? Math.Max(2, ml)
+                    : 4;
+                if (normalized.Length < minLength) return false;
+
+                var expectedKeywords = new List<string>();
+                if (keyObj.TryGetProperty("expectedKeywords", out var kwProp) && kwProp.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in kwProp.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            var normKw = NormalizeJapaneseSpeechText(item.GetString() ?? string.Empty);
+                            if (!string.IsNullOrEmpty(normKw)) expectedKeywords.Add(normKw);
+                        }
+                    }
+                }
+
+                if (expectedKeywords.Count == 0) return true;
+
+                var minKeywordMatches = keyObj.TryGetProperty("minKeywordMatches", out var minKwProp) && minKwProp.TryGetInt32(out var mkm)
+                    ? Math.Max(1, mkm)
+                    : 1;
+                var matched = expectedKeywords.Count(kw => normalized.Contains(kw, StringComparison.Ordinal));
+                return matched >= minKeywordMatches || normalized.Length >= Math.Max(minLength + 6, 12);
+            }
+
+            return false;
+        }
+
+        private static string NormalizeJapaneseSpeechText(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            var chars = new List<char>(raw.Length);
+            foreach (var ch in raw.Trim())
+            {
+                if (char.IsWhiteSpace(ch) || ch is '。' or '、' or '？' or '！' or '「' or '」' or '・' or ',' or '.' or '?' or '!' or '…' or 'ー' or '-')
+                    continue;
+                // Convert Katakana (ァ..ヶ) to Hiragana (ぁ..ゖ) for reading-resilient comparison
+                if (ch is >= '\u30A1' and <= '\u30F6')
+                    chars.Add((char)(ch - 0x60));
+                else
+                    chars.Add(char.ToLowerInvariant(ch));
+            }
+            return new string(chars.ToArray());
+        }
+
+        private static bool ContainsJapaneseCharacter(string text)
+        {
+            foreach (var ch in text)
+            {
+                if ((ch is >= '\u3040' and <= '\u309F') || // Hiragana
+                    (ch is >= '\u30A0' and <= '\u30FF') || // Katakana
+                    (ch is >= '\u4E00' and <= '\u9FFF'))   // CJK Kanji
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal static List<RikiPath.Application.Responses.LearningPaths.LearningPathSectionAssessmentResponse> AssessNonJlptCertificateSkills(
+            PlacementTestResultResponse placement,
+            string targetCode,
+            EffectivePlacementAssessmentConfig effectiveConfig,
+            IReadOnlyList<SectionResultItem>? skillEvidence)
+        {
+            var sectionsPool = skillEvidence ?? placement.Sections ?? [];
+            var skillRules = effectiveConfig.Skills
+                .Where(s => s.IncludeInAssessment)
+                .OrderBy(s => s.AssessmentOrder)
+                .ThenBy(s => s.LanguageSkillId)
+                .ToList();
+
+            var results = new List<RikiPath.Application.Responses.LearningPaths.LearningPathSectionAssessmentResponse>();
+            foreach (var rule in skillRules)
+            {
+                var skillCode = rule.NormalizedSkillCode;
+                var label = string.IsNullOrWhiteSpace(rule.DisplayLabel) ? rule.LanguageSkillName : rule.DisplayLabel;
+                var minSample = Math.Max(1, rule.MinimumQuestionsRequired);
+                var passThreshold = Math.Clamp(rule.MinimumScorePercent, 0d, 100d);
+
+                var matchingSections = sectionsPool
+                    .Where(s =>
+                        string.Equals(NormalizePlacementSkillCode(s.LanguageSkillCode, s.LanguageSkillName), skillCode, StringComparison.OrdinalIgnoreCase) &&
+                        s.TotalCount > 0 && s.CorrectCount >= 0 && s.CorrectCount <= s.TotalCount)
+                    .ToList();
+
+                var total = matchingSections.Sum(s => s.TotalCount);
+                var correct = matchingSections.Sum(s => s.CorrectCount);
+                var scorePercent = total > 0 ? Math.Round(correct * 100d / total, 2) : (double?)null;
+                var sufficient = total >= minSample;
+                var passed = sufficient && scorePercent >= passThreshold;
+
+                var levelBreakdowns = total > 0
+                    ? new List<RikiPath.Application.Responses.LearningPaths.LearningPathSkillLevelEvidence>
+                    {
+                        new()
+                        {
+                            LevelCode = targetCode,
+                            CorrectCount = correct,
+                            TotalCount = total,
+                            ScorePercent = scorePercent ?? 0d,
+                            MinimumScorePercent = passThreshold,
+                            MeetsPlanningThreshold = passed,
+                        }
+                    }
+                    : [];
+
+                var comment = (sufficient, passed) switch
+                {
+                    (false, _) => $"{label}: chưa đủ câu hỏi hợp lệ ở {targetCode} để ước lượng năng lực.",
+                    (true, false) => $"{label}: đạt {scorePercent:0.#}% (chưa đạt ngưỡng {passThreshold:0.#}%) ở {targetCode}. Nên luyện tập thêm kỹ năng này.",
+                    _ => $"{label}: đạt {scorePercent:0.#}%, đáp ứng tốt mục tiêu {targetCode}.",
+                };
+
+                var recommendation = skillCode switch
+                {
+                    "kanji" => "Luyện nhận diện mặt chữ Hán, âm On/Kun, bộ thủ và từ ghép thường gặp theo cấp độ Kanken.",
+                    "writing" => "Luyện viết tay Kanji đúng thứ tự nét, cấu trúc cân đối và ôn viết theo cặp từ vựng trong Thư viện Kanji.",
+                    "listening" => "Luyện nghe hội thoại thực tế, nắm từ khóa trọng tâm và phản hồi tự nhiên theo tình huống JSST.",
+                    "speaking" => "Luyện nói phản xạ tiếng Nhật hằng ngày/công việc, ghi âm kiểm tra phát âm và câu hoàn chỉnh.",
+                    _ => $"Tiếp tục luyện tập chuyên sâu kỹ năng {label} theo chuẩn {targetCode}.",
+                };
+
+                results.Add(new RikiPath.Application.Responses.LearningPaths.LearningPathSectionAssessmentResponse
+                {
+                    SkillCode = skillCode,
+                    Skill = label,
+                    SectionTitle = label,
+                    TargetLevelCode = targetCode,
+                    HasData = total > 0,
+                    HasSufficientEvidence = sufficient,
+                    EstimatedLevelCode = passed ? targetCode : null,
+                    HighestTestedLevelCode = total > 0 ? targetCode : null,
+                    RecommendedStudyLevelCode = sufficient ? targetCode : null,
+                    CorrectCount = correct,
+                    TotalCount = total,
+                    ScorePercent = scorePercent,
+                    LevelBreakdowns = levelBreakdowns,
+                    Priority = !sufficient ? "needs_assessment" : !passed ? "high" : "maintenance",
+                    Comment = comment,
+                    Recommendation = recommendation,
+                });
+            }
+
+            return results;
+        }
 
         private static DateTime EnsureUtc(DateTime value)
             => BusinessDateHelper.EnsureUtc(value);
@@ -3360,6 +3718,10 @@ namespace RikiPath.Application.Services
             public string? PassageInstructions { get; set; }
             public string? PassageImageUrl { get; set; }
             public int? CorrectOptionId { get; set; }
+            public string? QuestionType { get; set; }
+            public string? InteractionDataJson { get; set; }
+            public string? AnswerKeyJson { get; set; }
+            public string? StructuredResponseJson { get; set; }
             /// <summary>Answer explanation (class quiz review only; never sent while the attempt is running).</summary>
             public string? Explanation { get; set; }
             /// <summary>Optional topic/difficulty labels copied from the bank (class quiz only).</summary>

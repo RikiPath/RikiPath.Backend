@@ -377,6 +377,182 @@ public static class DefaultLearningPathCriteriaSeed
                 "Ôn lan man kiến thức N1 khi N2 chưa đạt độ ổn định",
             ],
             additionalInstructions: "Ưu tiên lấp đầy kỹ năng có điểm Placement thấp nhất, duy trì luyện Đọc và Nghe cường độ cao."),
+
+        // =====================================================================
+        // KANKEN (10-kyu – 5-kyu): Kanji + Writing
+        // =====================================================================
+        CreateKankenSet(
+            levelCode: "10-KYU",
+            displayName: "Kanken 10-kyu (10級)",
+            description: "Nắm chắc 80 chữ Hán nền tảng lớp 1 (thiên nhiên, con số, sinh hoạt) — đọc chuẩn và viết đúng thứ tự nét.",
+            kanjiWeight: 50, writingWeight: 50,
+            kanjiTarget: 70, writingTarget: 65,
+            goalCriteria:
+            [
+                "Đọc chính xác âm Kun/On thông dụng của toàn bộ 80 chữ Hán cơ bản chuẩn Kanken 10-kyu.",
+                "Viết tay đúng thứ tự nét, đủ nét và cân đối khung chữ các chữ Hán nền tảng 10-kyu.",
+                "Điền đúng chữ Hán tương ứng với cách đọc Hiragana trong câu ngắn đời sống hằng ngày.",
+                "Đạt ổn định từ 70% trở lên phần Đọc và 65% trở lên phần Viết tay Kanken 10-kyu.",
+            ],
+            focusTopics: ["80 chữ Hán nền tảng Kanken 10-kyu", "Quy tắc thứ tự nét cơ bản", "Đọc âm Kun/On và từ ghép sơ cấp"],
+            avoidTopics: ["Chữ Hán nhiều nét cấp 7-kyu trở lên"],
+            additionalInstructions: "Ưu tiên luyện nhận diện mặt chữ đi kèm luyện viết tay chuẩn bút thuận ngay từ những ngày đầu."),
+
+        CreateKankenSet(
+            levelCode: "9-KYU",
+            displayName: "Kanken 9-kyu (9級)",
+            description: "Mở rộng 160 chữ Hán đời sống, mùa vụ và trường học chuẩn Kanken 9-kyu; viết đúng chữ trong từ ghép 2 chữ.",
+            kanjiWeight: 50, writingWeight: 50,
+            kanjiTarget: 70, writingTarget: 65,
+            goalCriteria:
+            [
+                "Đọc trôi chảy âm On/Kun và nghĩa của nhóm 160 chữ Hán trọng tâm cấp Kanken 9-kyu.",
+                "Viết tay chính xác chữ Hán không nhìn mẫu khi cho gợi ý Hiragana và ngữ cảnh câu.",
+                "Phân biệt các cặp chữ dễ nhầm về bộ thủ và cách đọc trong nhóm Kanken 10-kyu – 9-kyu.",
+                "Đạt ổn định từ 70% phần Đọc Hán tự và 65% phần Viết tay ở cấp 9-kyu.",
+            ],
+            focusTopics: ["160 chữ Hán đời sống & mùa vụ 9-kyu", "Từ ghép 2 chữ Hán phổ biến", "Luyện viết tay theo câu ngữ cảnh"],
+            avoidTopics: ["Từ ghép Hán Nhật chuyên ngành cấp cao"],
+            additionalInstructions: "Tăng cường luyện viết tay theo cặp từ vựng nếu điểm Writing Placement thấp hơn 65%."),
+
+        CreateKankenSet(
+            levelCode: "8-KYU",
+            displayName: "Kanken 8-kyu (8級)",
+            description: "Chinh phục 200 chữ Hán học tập, di chuyển và xã hội cơ bản chuẩn Kanken 8-kyu; nâng độ chính xác phần viết.",
+            kanjiWeight: 45, writingWeight: 55,
+            kanjiTarget: 70, writingTarget: 70,
+            goalCriteria:
+            [
+                "Đọc chính xác từ ghép 2–3 chữ Hán và cụm từ cố định trọng tâm của Kanken 8-kyu.",
+                "Viết tay đúng nét móc, nét phẩy và bộ thủ cho nhóm 200 chữ Hán cấp 8-kyu.",
+                "Nhận biết bộ thủ để phân biệt các chữ có phần biểu âm giống nhau.",
+                "Duy trì tỷ lệ đúng từ 70% trở lên ở cả Đọc Hán tự và Viết tay Kanken 8-kyu.",
+            ],
+            focusTopics: ["200 chữ Hán học tập & di chuyển 8-kyu", "Bộ thủ và cấu trúc trái–phải / trên–dưới", "Chuyển đổi Hiragana sang Kanji trong câu"],
+            avoidTopics: ["Học thuộc rời rạc không gắn ngữ cảnh"],
+            additionalInstructions: "Dành 55% thời lượng cho kỹ năng viết tay và phân tích bộ thủ để tránh lỗi sai nét nhỏ."),
+
+        CreateKankenSet(
+            levelCode: "7-KYU",
+            displayName: "Kanken 7-kyu (7級)",
+            description: "Làm chủ 202 chữ Hán học thuật và hành động xã hội cấp Kanken 7-kyu; tránh bẫy chữ đồng âm dị nghĩa.",
+            kanjiWeight: 45, writingWeight: 55,
+            kanjiTarget: 75, writingTarget: 70,
+            goalCriteria:
+            [
+                "Đọc hiểu chính xác từ vựng Hán tự học thuật, hành động xã hội chuẩn Kanken 7-kyu.",
+                "Viết tay đúng chữ Hán đồng âm khác nghĩa dựa trên ngữ cảnh câu thực tế.",
+                "Phân tích đúng nghĩa Hán Việt và bộ thủ để mở rộng vốn từ ghép 7-kyu.",
+                "Đạt từ 75% phần Đọc Hán tự và 70% phần Viết tay ở bài kiểm tra cấp 7-kyu.",
+            ],
+            focusTopics: ["202 chữ Hán học thuật & xã hội 7-kyu", "Phân biệt chữ đồng âm dị nghĩa (同音異字)", "Luyện viết từ ghép nâng cao"],
+            avoidTopics: ["Bỏ qua phần kiểm tra lại nét chấm/móc khi viết tay"],
+            additionalInstructions: "Ưu tiên bài học phân biệt chữ đồng âm và tăng số lượt luyện viết nếu điểm Writing chưa đạt 70%."),
+
+        CreateKankenSet(
+            levelCode: "6-KYU",
+            displayName: "Kanken 6-kyu (6級)",
+            description: "Thành thạo 193 chữ Hán công việc, môi trường và kinh tế cấp Kanken 6-kyu; chuẩn hóa tốc độ đọc – viết.",
+            kanjiWeight: 45, writingWeight: 55,
+            kanjiTarget: 75, writingTarget: 70,
+            goalCriteria:
+            [
+                "Đọc chính xác thuật ngữ công việc, kinh tế và môi trường thuộc nhóm 193 chữ Kanken 6-kyu.",
+                "Viết tay trọn vẹn từ ghép Hán tự nhiều nét với cấu trúc cân đối, không thiếu nét phụ.",
+                "Phân biệt nhanh các chữ có hình dạng gần giống nhau và các âm đọc ngoại lệ.",
+                "Đạt ngưỡng từ 75% phần Đọc và 70% phần Viết tay cấp Kanken 6-kyu.",
+            ],
+            focusTopics: ["193 chữ Hán công việc, kinh tế & môi trường 6-kyu", "Chữ nhiều nét & cấu trúc phức hợp", "Ôn từ ghép và viết tay không nhìn mẫu"],
+            avoidTopics: ["Viết nhanh ẩu dẫn đến sai nét cơ bản"],
+            additionalInstructions: "Phân bổ xen kẽ bài đọc từ ghép với bài thực hành viết tay theo ngữ cảnh công việc."),
+
+        CreateKankenSet(
+            levelCode: "5-KYU",
+            displayName: "Kanken 5-kyu (5級)",
+            description: "Hoàn thiện trọn bộ 1.026 chữ Kyōiku Kanji với 191 chữ nghị luận, cải tiến và văn bản chính thức chuẩn Kanken 5-kyu.",
+            kanjiWeight: 45, writingWeight: 55,
+            kanjiTarget: 75, writingTarget: 75,
+            goalCriteria:
+            [
+                "Đọc chính xác toàn bộ nhóm chữ nghị luận, hành chính và cải tiến chuẩn Kanken 5-kyu.",
+                "Viết tay thành thạo các chữ Hán nhiều nét trong văn bản chính thức và từ ghép bốn chữ cơ bản.",
+                "Kiểm soát tốt lỗi nhầm chữ đồng âm, đồng nghĩa và lỗi nét móc/phẩy trong bài thi 5-kyu.",
+                "Đạt ổn định từ 75% trở lên ở cả hai phần Đọc Hán tự và Viết tay Kanken 5-kyu.",
+            ],
+            focusTopics: ["191 chữ Hán nghị luận & văn bản chính thức 5-kyu", "Tổng ôn hệ thống chữ đồng âm & gần nét", "Chiến lược phân bổ thời gian đọc – viết Kanken 5-kyu"],
+            avoidTopics: ["Ôn dàn trải không tập trung nhóm chữ hay sai"],
+            additionalInstructions: "Ưu tiên tăng cường luyện viết tay Kanji ở phần yếu nhất và tổng ôn trọn bộ 5-kyu cuối chặng."),
+
+        // =====================================================================
+        // JSST (LV1-3 – LV9-10): Listening + Speaking
+        // =====================================================================
+        CreateJsstSet(
+            levelCode: "LV1-3",
+            displayName: "JSST LV1-3 (Sơ cấp)",
+            description: "Xây phản xạ nghe – nói sinh tồn hằng ngày (chào hỏi, gọi món, hỏi đường, giới thiệu bản thân) đạt chuẩn JSST LV1-3.",
+            listeningWeight: 40, speakingWeight: 60,
+            listeningTarget: 70, speakingTarget: 65,
+            goalCriteria:
+            [
+                "Nghe hiểu câu hỏi ngắn, tốc độ chậm và nắm đúng từ khóa trong hội thoại đời sống cơ bản.",
+                "Phản xạ trả lời được câu tiếng Nhật hoàn chỉnh bằng thể lịch sự です/ます trong 15 giây.",
+                "Thực hiện tốt các tình huống sinh tồn: tự giới thiệu, gọi món, mua sắm, hẹn lịch và hỏi đường.",
+                "Phát âm rõ ràng nguyên âm, trường âm cơ bản và đạt từ 65% trở lên phần Nói phản xạ LV1-3.",
+            ],
+            focusTopics: ["Tự giới thiệu & chào hỏi tự nhiên", "Gọi món, mua sắm & hỏi đường hằng ngày", "Phản xạ câu ngắn thể です/ます"],
+            avoidTopics: ["Kính ngữ doanh nghiệp quá phức tạp"],
+            additionalInstructions: "Ưu tiên 60% bài luyện nói phản xạ câu ngắn trọn vẹn kết hợp 40% nghe bắt từ khóa."),
+
+        CreateJsstSet(
+            levelCode: "LV4-6",
+            displayName: "JSST LV4-6 (Sơ trung cấp)",
+            description: "Phát triển hội thoại mạch lạc 2–4 câu: kể trải nghiệm, giải thích lý do và xử lý tình huống quen thuộc chuẩn JSST LV4-6.",
+            listeningWeight: 40, speakingWeight: 60,
+            listeningTarget: 70, speakingTarget: 70,
+            goalCriteria:
+            [
+                "Nghe hiểu chi tiết thay đổi lịch hẹn, trải nghiệm cá nhân và yêu cầu thông thường ở tốc độ tự nhiên.",
+                "Trình bày được đoạn trả lời 2–4 câu có liên kết nguyên nhân – kết quả và cảm nhận cá nhân.",
+                "Mở lời lịch sự khi nhờ vả, xin phép, thay đổi lịch hẹn hoặc đưa gợi ý trong đời sống.",
+                "Đạt ổn định từ 70% trở lên ở cả hai kỹ năng Nghe hiểu và Nói phản xạ JSST LV4-6.",
+            ],
+            focusTopics: ["Kể trải nghiệm quá khứ & nêu cảm nhận", "Xin phép, đổi lịch & giải thích lý do lịch sự", "Nghe hiểu từ nối chuyển ý trong hội thoại"],
+            avoidTopics: ["Trả lời cụt lủn 1 cụm từ thiếu động từ"],
+            additionalInstructions: "Tăng cường luyện nói theo cấu trúc 3 bước (xác nhận → trả lời chính → mở rộng lý do)."),
+
+        CreateJsstSet(
+            levelCode: "LV7-8",
+            displayName: "JSST LV7-8 (Trung cấp)",
+            description: "Làm chủ giao tiếp công sở, báo cáo tiến độ (報連相), xử lý sự cố khách hàng và nêu quan điểm mạch lạc chuẩn JSST LV7-8.",
+            listeningWeight: 35, speakingWeight: 65,
+            listeningTarget: 75, speakingTarget: 70,
+            goalCriteria:
+            [
+                "Nghe hiểu chính xác yêu cầu công việc, góp ý khách hàng và ý chính thảo luận trong cuộc họp.",
+                "Sử dụng đúng kính ngữ thực chiến khi báo cáo tiến độ, xin lỗi khách hàng và đề xuất giải pháp.",
+                "Trình bày quan điểm cá nhân rõ ràng kèm ít nhất 1–2 lý do thuyết phục bằng tiếng Nhật tự nhiên.",
+                "Đạt từ 75% phần Nghe hiểu tình huống và 70% phần Nói phản xạ trung cấp JSST LV7-8.",
+            ],
+            focusTopics: ["Giao tiếp công sở & báo cáo 報連相", "Kính ngữ xử lý sự cố khách hàng", "Trình bày quan điểm & đề xuất cải tiến"],
+            avoidTopics: ["Lẫn lộn thể suồng sã khi đóng vai với cấp trên/khách hàng"],
+            additionalInstructions: "Dành 65% thời lượng rèn phản xạ nói công việc và kính ngữ; ưu tiên kỹ năng thấp điểm hơn sau Placement."),
+
+        CreateJsstSet(
+            levelCode: "LV9-10",
+            displayName: "JSST LV9-10 (Cao cấp)",
+            description: "Hoàn thiện năng lực thuyết trình chiến lược, đàm phán đối tác và tranh luận đa chiều bằng kính ngữ cao cấp chuẩn JSST LV9-10.",
+            listeningWeight: 35, speakingWeight: 65,
+            listeningTarget: 80, speakingTarget: 75,
+            goalCriteria:
+            [
+                "Nghe hiểu trọn vẹn bài phát biểu chiến lược, đàm phán điều khoản và tọa đàm chuyên môn tốc độ bản xứ.",
+                "Lập luận chặt chẽ hai chiều (ưu điểm – thách thức – kết luận) về các chủ đề xã hội và doanh nghiệp.",
+                "Vận dụng linh hoạt kính ngữ cao cấp để từ chối mềm mỏng, thương lượng và thuyết phục đối tác.",
+                "Duy trì độ trôi chảy, ngữ điệu tự nhiên và đạt từ 75%–80% ở bài đánh giá JSST LV9-10.",
+            ],
+            focusTopics: ["Thuyết trình đề xuất chiến lược (Business Pitch)", "Đàm phán điều khoản & từ chối bằng kính ngữ cao cấp", "Tranh luận đa chiều & giao tiếp liên văn hóa"],
+            avoidTopics: ["Diễn đạt vòng vo thiếu luận điểm rõ ràng"],
+            additionalInstructions: "Tập trung sâu vào cấu trúc lập luận logic, tốc độ phản xạ cao và mô phỏng phỏng vấn trọn vẹn JSST LV9-10."),
     ];
 
     private static LearningPathCriteriaSet CreateSet(
@@ -405,6 +581,102 @@ public static class DefaultLearningPathCriteriaSeed
         GrammarWeightPercent = grammarWeight,
         ReadingWeightPercent = readingWeight,
         ListeningWeightPercent = listeningWeight,
+        WritingWeightPercent = 0,
+        SpeakingWeightPercent = 0,
+        FocusTopics = focusTopics,
+        AvoidTopics = avoidTopics,
+        AdditionalInstructions = additionalInstructions,
+    };
+
+    private static LearningPathCriteriaSet CreateKankenSet(
+        string levelCode,
+        string displayName,
+        string description,
+        int kanjiWeight,
+        int writingWeight,
+        int kanjiTarget,
+        int writingTarget,
+        List<string> goalCriteria,
+        List<string> focusTopics,
+        List<string> avoidTopics,
+        string additionalInstructions) => new()
+    {
+        StartingLevelCode = levelCode,
+        GoalLevelCode = levelCode,
+        GoalDescription = description,
+        GoalCriteria = goalCriteria,
+        SectionSkillCriteria =
+        [
+            new()
+            {
+                CertificateSectionCode = $"KANKEN_{levelCode.Replace("-", "_")}_KANJI",
+                LanguageSkillCode = "KANJI",
+                TargetPlacementScorePercent = kanjiTarget,
+                GoalCriteria = [$"Đọc chính xác âm On/Kun, nghĩa và từ ghép trọng tâm của {displayName}."],
+            },
+            new()
+            {
+                CertificateSectionCode = $"KANKEN_{levelCode.Replace("-", "_")}_WRITING",
+                LanguageSkillCode = "WRITING",
+                TargetPlacementScorePercent = writingTarget,
+                GoalCriteria = [$"Viết tay chuẩn thứ tự nét và đúng mặt chữ theo ngữ cảnh {displayName}."],
+            },
+        ],
+        AdminSkillWeightInfluencePercent = 30,
+        VocabularyWeightPercent = 0,
+        KanjiWeightPercent = kanjiWeight,
+        GrammarWeightPercent = 0,
+        ReadingWeightPercent = 0,
+        ListeningWeightPercent = 0,
+        WritingWeightPercent = writingWeight,
+        SpeakingWeightPercent = 0,
+        FocusTopics = focusTopics,
+        AvoidTopics = avoidTopics,
+        AdditionalInstructions = additionalInstructions,
+    };
+
+    private static LearningPathCriteriaSet CreateJsstSet(
+        string levelCode,
+        string displayName,
+        string description,
+        int listeningWeight,
+        int speakingWeight,
+        int listeningTarget,
+        int speakingTarget,
+        List<string> goalCriteria,
+        List<string> focusTopics,
+        List<string> avoidTopics,
+        string additionalInstructions) => new()
+    {
+        StartingLevelCode = levelCode,
+        GoalLevelCode = levelCode,
+        GoalDescription = description,
+        GoalCriteria = goalCriteria,
+        SectionSkillCriteria =
+        [
+            new()
+            {
+                CertificateSectionCode = $"JSST_{levelCode.Replace("-", "_")}_LISTENING",
+                LanguageSkillCode = "LISTENING",
+                TargetPlacementScorePercent = listeningTarget,
+                GoalCriteria = [$"Nghe hiểu chính xác câu hỏi và bối cảnh hội thoại chuẩn {displayName}."],
+            },
+            new()
+            {
+                CertificateSectionCode = $"JSST_{levelCode.Replace("-", "_")}_SPEAKING",
+                LanguageSkillCode = "SPEAKING",
+                TargetPlacementScorePercent = speakingTarget,
+                GoalCriteria = [$"Phản xạ nói tiếng Nhật rõ ràng, đủ ý và đúng mức lịch sự chuẩn {displayName}."],
+            },
+        ],
+        AdminSkillWeightInfluencePercent = 30,
+        VocabularyWeightPercent = 0,
+        KanjiWeightPercent = 0,
+        GrammarWeightPercent = 0,
+        ReadingWeightPercent = 0,
+        ListeningWeightPercent = listeningWeight,
+        WritingWeightPercent = 0,
+        SpeakingWeightPercent = speakingWeight,
         FocusTopics = focusTopics,
         AvoidTopics = avoidTopics,
         AdditionalInstructions = additionalInstructions,
