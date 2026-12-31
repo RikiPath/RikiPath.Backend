@@ -33,7 +33,7 @@ public sealed class StandardRoadmapService(
 
         if (!state.HasConfirmedGoal)
             return ApiResponse<StandardRoadmapResponse>.Fail(
-                "Vui lòng chọn chứng chỉ và mục tiêu JLPT (N5–N2) trước khi xem lộ trình học.",
+                "Vui lòng chọn chứng chỉ và mục tiêu học tập trước khi xem lộ trình học.",
                 HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_REQUIRED");
 
         if (!state.StandardRoadmapEligible)
@@ -80,11 +80,13 @@ public sealed class StandardRoadmapService(
                     "Hãy chọn cấp độ đang học trước khi xem lộ trình tiêu chuẩn.",
                     HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_REQUIRED");
 
-            var level = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(
-                levelId.Value, cancellationToken);
-            if (level is null || !JlptCurriculum.IsSupportedStudyLevel(level.Code))
+            var level = await unitOfWork.CertificateLevels.Query()
+                .AsNoTracking()
+                .Include(l => l.CertificateType)
+                .FirstOrDefaultAsync(l => l.Id == levelId.Value && !l.IsDeleted && l.CertificateType != null && !l.CertificateType.IsDeleted && l.CertificateType.IsActive, cancellationToken);
+            if (level is null || !JlptCurriculum.IsSupportedRoadmapLevel(level.Code))
                 return ApiResponse<StandardRoadmapResponse>.Fail(
-                    "Cấp độ học không khả dụng; lộ trình hiện hỗ trợ N5–N2.",
+                    "Cấp độ học không khả dụng; lộ trình hiện hỗ trợ JLPT (N5–N2), Kanken (10-kyu–5-kyu) và JSST (LV1-3–LV9-10).",
                     HttpStatusCode.BadRequest, errorCode: "STUDY_LEVEL_UNSUPPORTED");
 
             var lessons = await unitOfWork.Lessons.GetByCertificateLevelAsync(level.Id, cancellationToken);
@@ -157,12 +159,17 @@ public sealed class StandardRoadmapService(
 
             var targetId = user.TargetCertificateLevelId ?? user.StartingCertificateLevelId;
             var target = targetId is int resolvedTargetId
-                ? await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(resolvedTargetId, cancellationToken)
+                ? await unitOfWork.CertificateLevels.Query()
+                    .AsNoTracking()
+                    .Include(l => l.CertificateType)
+                    .FirstOrDefaultAsync(l => l.Id == resolvedTargetId && !l.IsDeleted && l.CertificateType != null && !l.CertificateType.IsDeleted && l.CertificateType.IsActive, cancellationToken)
                 : null;
-            if (target is null || !JlptCurriculum.IsSupportedStudyLevel(target.Code))
-                return ApiResponse<StandardRoadmapResponse>.Fail("Hãy chọn mục tiêu JLPT từ N5 đến N2.",
+            if (target is null || !JlptCurriculum.IsSupportedRoadmapLevel(target.Code))
+                return ApiResponse<StandardRoadmapResponse>.Fail(
+                    "Hãy chọn mục tiêu học tập hợp lệ (JLPT N5–N2, Kanken 10-kyu–5-kyu hoặc JSST LV1-3–LV9-10).",
                     HttpStatusCode.BadRequest, "STUDY_LEVEL_REQUIRED");
 
+            var certDisplayName = target.CertificateType?.Name?.Trim() ?? JlptCurriculum.CertificateFamily(target.Code);
             var targetCode = target.Code.Trim().ToUpperInvariant();
             var profileSvc = skillProfileService ?? new AdaptiveSkillProfileService(unitOfWork, placementConfigService);
             var profileResult = await profileSvc.BuildProfileAsync(
@@ -390,7 +397,7 @@ public sealed class StandardRoadmapService(
             var grouped = lessonDtos
                 .GroupBy(x => new { x.Dto.LevelCode, x.Raw.TopicId, x.IsBridge })
                 .OrderBy(g => g.Key.IsBridge ? 0 : 1)
-                .ThenBy(g => JlptCurriculum.Rank(g.Key.LevelCode))
+                .ThenBy(g => JlptCurriculum.CertificateRank(g.Key.LevelCode))
                 .ThenBy(g => g.Min(x => x.Raw.SortOrder))
                 .ThenBy(g => g.Key.TopicId ?? int.MaxValue)
                 .ToList();
@@ -450,8 +457,8 @@ public sealed class StandardRoadmapService(
                         : "NotStarted";
 
                 var defaultStageTitle = group.Key.IsBridge
-                    ? $"Củng cố nền tảng JLPT {group.Key.LevelCode}"
-                    : $"Chặng học JLPT {group.Key.LevelCode}";
+                    ? $"Củng cố nền tảng {certDisplayName} {group.Key.LevelCode}"
+                    : $"Chặng học {certDisplayName} {group.Key.LevelCode}";
 
                 stages.Add(new StandardRoadmapStageResponse
                 {
@@ -459,7 +466,7 @@ public sealed class StandardRoadmapService(
                     StageCode = firstRaw.TopicStageCode,
                     Title = firstRaw.TopicTitle ?? defaultStageTitle,
                     Description = group.Key.IsBridge
-                        ? $"Hệ thống bổ trợ kiến thức nền JLPT {group.Key.LevelCode} giúp bạn sẵn sàng cho mục tiêu {targetCode}."
+                        ? $"Hệ thống bổ trợ kiến thức nền {certDisplayName} {group.Key.LevelCode} giúp bạn sẵn sàng cho mục tiêu {targetCode}."
                         : null,
                     LearningObjectives = firstRaw.TopicObjectives,
                     LevelCode = group.Key.LevelCode ?? targetCode,
@@ -555,8 +562,8 @@ public sealed class StandardRoadmapService(
                 : $"Nhịp học đề xuất ~{dailyMinutes} phút/ngày" + (profileResult.SrsDueTodayCount > 0 ? $" · {profileResult.SrsDueTodayCount} thẻ SRS đến hạn hôm nay." : ".");
 
             var adaptiveNotice = !hasPlacementEvidence
-                ? "Lộ trình đang khởi tạo theo mục tiêu JLPT của bạn. Làm bài đánh giá năng lực hoặc các Quick Check để hệ thống đo chính xác từng kỹ năng."
-                : $"Lộ trình đã tối ưu theo hồ sơ kỹ năng thực tế cho mục tiêu JLPT {targetCode}.";
+                ? $"Lộ trình đang khởi tạo theo mục tiêu {certDisplayName} của bạn. Làm bài đánh giá năng lực hoặc các Quick Check để hệ thống đo chính xác từng kỹ năng."
+                : $"Lộ trình đã tối ưu theo hồ sơ kỹ năng thực tế cho mục tiêu {certDisplayName} {targetCode}.";
 
             return ApiResponse<StandardRoadmapResponse>.Success(new StandardRoadmapResponse
             {
@@ -678,7 +685,7 @@ public sealed class StandardRoadmapService(
             var recorded = await JourneyEventRecorder.RecordAsync(
                 unitOfWork, userId, JourneyEventRecorder.StandardRoadmapReady, user.LearningGoalVersion,
                 "Lộ trình học của bạn đã sẵn sàng!",
-                "Lộ trình tiêu chuẩn theo mục tiêu JLPT của bạn đã được mở.",
+                "Lộ trình tiêu chuẩn theo mục tiêu chứng chỉ của bạn đã được mở.",
                 "/roadmap/", cancellationToken);
 
             if (changed || recorded)

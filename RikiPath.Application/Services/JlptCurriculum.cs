@@ -18,8 +18,77 @@ internal static class JlptCurriculum
     /// <summary>Adaptive and standard study roadmap levels (N5-N2).</summary>
     public static bool IsSupportedStudyLevel(string? code) => Rank(code) is >= 1 and <= 4;
 
+    public static string CertificateFamily(string? code)
+    {
+        var normalized = (code ?? string.Empty).Trim().ToUpperInvariant();
+        if (normalized.StartsWith("KANKEN ", StringComparison.Ordinal))
+            normalized = normalized["KANKEN ".Length..].Trim();
+        if (normalized.StartsWith("JSST ", StringComparison.Ordinal))
+            normalized = normalized["JSST ".Length..].Trim();
+
+        if (normalized is "10-KYU" or "9-KYU" or "8-KYU" or "7-KYU" or "6-KYU" or "5-KYU")
+            return "KANKEN";
+        if (normalized is "LV1-3" or "LV4-6" or "LV7-8" or "LV9-10")
+            return "JSST";
+        return "JLPT";
+    }
+
+    public static int CertificateRank(string? code)
+    {
+        var normalized = (code ?? string.Empty).Trim().ToUpperInvariant();
+        if (normalized.StartsWith("KANKEN ", StringComparison.Ordinal))
+            normalized = normalized["KANKEN ".Length..].Trim();
+        if (normalized.StartsWith("JSST ", StringComparison.Ordinal))
+            normalized = normalized["JSST ".Length..].Trim();
+
+        return normalized switch
+        {
+            "N5" => 1,
+            "N4" => 2,
+            "N3" => 3,
+            "N2" => 4,
+            "N1" => 5,
+            "10-KYU" => 1,
+            "9-KYU" => 2,
+            "8-KYU" => 3,
+            "7-KYU" => 4,
+            "6-KYU" => 5,
+            "5-KYU" => 6,
+            "LV1-3" => 1,
+            "LV4-6" => 2,
+            "LV7-8" => 3,
+            "LV9-10" => 4,
+            _ => 0,
+        };
+    }
+
+    /// <summary>Supported study roadmap levels across JLPT (N5–N2), Kanken (10-kyu–5-kyu), and JSST (LV1-3–LV9-10).</summary>
+    public static bool IsSupportedRoadmapLevel(string? code)
+    {
+        var family = CertificateFamily(code);
+        var rank = CertificateRank(code);
+        return family switch
+        {
+            "KANKEN" => rank is >= 1 and <= 6,
+            "JSST" => rank is >= 1 and <= 4,
+            _ => rank is >= 1 and <= 4,
+        };
+    }
+
     public static bool IsValidSpan(CertificateLevel starting, CertificateLevel target)
         => Rank(starting.Code) > 0 && Rank(target.Code) >= Rank(starting.Code);
+
+    public static bool IsValidRoadmapSpan(CertificateLevel starting, CertificateLevel target)
+        => string.Equals(CertificateFamily(starting.Code), CertificateFamily(target.Code), StringComparison.Ordinal)
+           && CertificateRank(starting.Code) > 0
+           && CertificateRank(target.Code) >= CertificateRank(starting.Code);
+
+    public static IReadOnlyList<string> CanonicalSkillsForLevel(string? code) => CertificateFamily(code) switch
+    {
+        "KANKEN" => ["kanji", "writing"],
+        "JSST" => ["listening", "speaking"],
+        _ => ["vocabulary", "kanji", "grammar", "reading", "listening"],
+    };
 
     public static string ResolveSkillCode(int? skillId, string? skillCode, string? skillName)
     {
@@ -33,6 +102,8 @@ internal static class JlptCurriculum
                 "GRAMMAR" => "grammar",
                 "LISTENING" => "listening",
                 "READING" => "reading",
+                "WRITING" => "writing",
+                "SPEAKING" => "speaking",
                 _ => normalizedCode.ToLowerInvariant(),
             };
         }
@@ -58,6 +129,18 @@ internal static class JlptCurriculum
         {
             return "kanji";
         }
+        if (trimmedName.Contains("writing", StringComparison.OrdinalIgnoreCase)
+            || trimmedName.Contains("luyện viết", StringComparison.OrdinalIgnoreCase)
+            || trimmedName.Contains("viết", StringComparison.OrdinalIgnoreCase))
+        {
+            return "writing";
+        }
+        if (trimmedName.Contains("speaking", StringComparison.OrdinalIgnoreCase)
+            || trimmedName.Contains("luyện nói", StringComparison.OrdinalIgnoreCase)
+            || trimmedName.Contains("nói", StringComparison.OrdinalIgnoreCase))
+        {
+            return "speaking";
+        }
 
         return JlptSkillAssessmentPolicy.Classify(skillName)?.ToString().ToLowerInvariant()
             ?? (skillId.HasValue ? $"skill-{skillId.Value}" : "vocabulary");
@@ -76,13 +159,15 @@ internal static class JlptCurriculum
         };
     }
 
-    public static string SkillLabel(string skillCode) => skillCode switch
+    public static string SkillLabel(string skillCode) => skillCode?.Trim().ToLowerInvariant() switch
     {
         "vocabulary" => "Từ vựng",
         "kanji" => "Hán tự (Kanji)",
         "grammar" => "Ngữ pháp",
         "reading" => "Đọc hiểu",
         "listening" => "Nghe hiểu",
-        _ => skillCode,
+        "writing" => "Luyện viết (Kanji)",
+        "speaking" => "Luyện nói (Speaking)",
+        _ => skillCode ?? string.Empty,
     };
 }

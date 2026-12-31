@@ -160,8 +160,7 @@ namespace RikiPath.Infrastructure.Repositories
                 && (lesson.CertificateLevelId == null ||
                     (!lesson.CertificateLevel!.IsDeleted
                      && !lesson.CertificateLevel.CertificateType.IsDeleted
-                     && lesson.CertificateLevel.CertificateType.IsActive
-                     && lesson.CertificateLevel.CertificateType.Name == "JLPT"))
+                     && lesson.CertificateLevel.CertificateType.IsActive))
                 && (lesson.LanguageSkillId == null || !lesson.LanguageSkill!.IsDeleted));
 
         public async Task<(int Total, int Completed)> GetCompletionStatsAsync(int userId)
@@ -183,7 +182,6 @@ namespace RikiPath.Infrastructure.Repositories
                      && !lesson.CertificateLevel.IsDeleted
                      && !lesson.CertificateLevel.CertificateType.IsDeleted
                      && lesson.CertificateLevel.CertificateType.IsActive
-                     && lesson.CertificateLevel.CertificateType.Name == "JLPT"
                      && (lesson.LanguageSkillId == null || !lesson.LanguageSkill!.IsDeleted))
                  .Include(x => x.Topic)
                  .Include(x => x.LessonKanjis!.Where(link =>
@@ -210,7 +208,6 @@ namespace RikiPath.Infrastructure.Repositories
                 && !lesson.CertificateLevel.IsDeleted
                 && !lesson.CertificateLevel.CertificateType.IsDeleted
                 && lesson.CertificateLevel.CertificateType.IsActive
-                && lesson.CertificateLevel.CertificateType.Name == "JLPT"
                 && (lesson.LanguageSkillId == null || !lesson.LanguageSkill!.IsDeleted));
 
             var total = await visible.CountAsync(cancellationToken);

@@ -132,12 +132,11 @@ namespace RikiPath.Application.Services
                     item => item.Id == certificateLevelId
                         && !item.IsDeleted
                         && !item.CertificateType.IsDeleted
-                        && item.CertificateType.IsActive
-                        && item.CertificateType.Name == "JLPT",
+                        && item.CertificateType.IsActive,
                     cancellationToken);
                 if (level is null)
                     return ApiResponse<List<PracticeExerciseSummaryResponse>>.NotFound(
-                        $"Không tìm thấy cấp độ JLPT Id = {certificateLevelId}.");
+                        $"Không tìm thấy cấp độ Id = {certificateLevelId}.");
 
                 var skills = await unitOfWork.LanguageSkills.FindAsync(
                     skill => skill.Id == languageSkillId && !skill.IsDeleted,

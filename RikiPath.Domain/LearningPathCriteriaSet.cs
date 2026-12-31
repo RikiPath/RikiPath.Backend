@@ -18,6 +18,10 @@ public sealed class LearningPathCriteriaSet
     public int GrammarWeightPercent { get; set; } = 25;
     public int ReadingWeightPercent { get; set; } = 25;
     public int ListeningWeightPercent { get; set; } = 25;
+    /// <summary>Weight for Writing (Kanji handwriting / composition), primarily used by Kanken.</summary>
+    public int WritingWeightPercent { get; set; }
+    /// <summary>Weight for Speaking (oral response / conversation), primarily used by JSST.</summary>
+    public int SpeakingWeightPercent { get; set; }
     public List<string> FocusTopics { get; set; } = [];
     public List<string> AvoidTopics { get; set; } = [];
     public string? AdditionalInstructions { get; set; }

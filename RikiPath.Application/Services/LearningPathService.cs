@@ -217,23 +217,38 @@ namespace RikiPath.Application.Services
                     HttpStatusCode.BadRequest));
             }
 
-            var visibleLevels = await unitOfWork.CertificateLevels.GetLearnerVisibleJlptLevelsAsync(cancellationToken);
-            var starting = startLevelId.HasValue ? visibleLevels.FirstOrDefault(level => level.Id == startLevelId.Value) : null;
-            var target = targetLevelId.HasValue ? visibleLevels.FirstOrDefault(level => level.Id == targetLevelId.Value) : null;
-            if (starting is not null && target is not null && !JlptCurriculum.IsValidSpan(starting, target) && preview?.StartingJlptLevelId is null)
+            var allActiveLevels = await unitOfWork.CertificateLevels.Query()
+                .AsNoTracking()
+                .Include(l => l.CertificateType)
+                .Where(l => !l.IsDeleted && l.CertificateType != null && !l.CertificateType.IsDeleted && l.CertificateType.IsActive)
+                .ToListAsync(cancellationToken);
+            var target = targetLevelId.HasValue ? allActiveLevels.FirstOrDefault(level => level.Id == targetLevelId.Value) : null;
+            var familyLevels = target is not null
+                ? allActiveLevels.Where(level => level.CertificateTypeId == target.CertificateTypeId).ToList()
+                : allActiveLevels;
+            var starting = startLevelId.HasValue ? familyLevels.FirstOrDefault(level => level.Id == startLevelId.Value) : null;
+            var targetIsJlpt = target is null || string.Equals(JlptCurriculum.CertificateFamily(target.Code), "JLPT", StringComparison.Ordinal);
+
+            if (starting is not null && target is not null && !JlptCurriculum.IsValidRoadmapSpan(starting, target) && preview?.StartingJlptLevelId is null)
+                starting = target;
+            if (starting is null && target is not null && preview?.StartingJlptLevelId is null)
                 starting = target;
 
+            var visibleLevels = targetIsJlpt
+                ? await unitOfWork.CertificateLevels.GetLearnerVisibleJlptLevelsAsync(cancellationToken)
+                : familyLevels;
+
             if (startLevelId.HasValue && targetLevelId.HasValue &&
-                (starting is null || target is null || !JlptCurriculum.IsValidSpan(starting, target)))
+                (starting is null || target is null || !JlptCurriculum.IsValidRoadmapSpan(starting, target)))
             {
                 missingInputs.Add((
-                    "cặp cấp độ bắt đầu và mục tiêu JLPT được hệ thống hỗ trợ",
+                    "cặp cấp độ bắt đầu và mục tiêu được hệ thống hỗ trợ",
                     "LEARNING_PATH_LEVEL_UNSUPPORTED",
                     HttpStatusCode.BadRequest));
             }
 
             if (target is not null && options.CertificateTypeId.HasValue && options.CertificateTypeId.Value != target.CertificateTypeId)
-                return ApiResponse<LearningPathResponse>.Fail("Cấp độ không thuộc loại chứng chỉ đã chọn; hiện hỗ trợ JLPT.", HttpStatusCode.BadRequest);
+                return ApiResponse<LearningPathResponse>.Fail("Cấp độ không thuộc loại chứng chỉ đã chọn.", HttpStatusCode.BadRequest);
 
             var examDate = options.TargetExamDate ?? user.TargetExamDate;
             var utcNow = BusinessDateHelper.EnsureUtc(UtcNowProvider());
@@ -246,7 +261,7 @@ namespace RikiPath.Application.Services
                     "LEARNING_PATH_MISSING_INPUTS",
                     HttpStatusCode.BadRequest));
             }
-            else if (examDate is { } requestedDate && !BusinessDateHelper.IsJlptExamMonth(requestedDate))
+            else if (targetIsJlpt && examDate is { } requestedDate && !BusinessDateHelper.IsJlptExamMonth(requestedDate))
             {
                 examDateValid = false;
                 missingInputs.Add((
@@ -316,10 +331,10 @@ namespace RikiPath.Application.Services
                     HttpStatusCode.BadRequest));
             }
 
-            // Nếu đã thiếu mục tiêu/cấp độ/Placement/ngày thi/thời lượng thì kiểm tra nốt cấu hình tiêu chí (nếu xác định được cặp cấp độ) rồi dừng trước khi gọi AI.
+            // Nếu đã thiếu mục tiêu/cấp độ/Placement/ngày thi/thời lượng thì kiểm tra nốt cấu hình tiêu chí (nếu xác định được cặp cấp độ JLPT) rồi dừng trước khi gọi AI.
             if (starting is null || target is null || placementForPlan is null)
             {
-                if (starting is not null && target is not null)
+                if (targetIsJlpt && starting is not null && target is not null)
                 {
                     var preflightCriteria = learningPathCriteriaProvider?.GetFor(starting.Code, target.Code);
                     if (preflightCriteria?.GoalCriteria is not { Count: > 0 })
@@ -331,6 +346,29 @@ namespace RikiPath.Application.Services
                     }
                 }
                 return BuildMissingInputsFailure(missingInputs);
+            }
+
+            if (!targetIsJlpt)
+            {
+                if (!hasValidDailyMinutes || missingInputs.Count > 0)
+                    return BuildMissingInputsFailure(missingInputs);
+
+                return await GenerateNonJlptLearningPathAsync(
+                    userId,
+                    user,
+                    starting,
+                    target,
+                    familyLevels,
+                    placementForPlan,
+                    originalStartLevelId,
+                    originalTargetLevelId,
+                    dailyStudyMinutes,
+                    dailyStudyMinutesMax,
+                    today,
+                    normalizedExamDate,
+                    daysUntilExam,
+                    isPreview,
+                    cancellationToken);
             }
 
             var certName = $"JLPT {target.Code}";
@@ -986,7 +1024,9 @@ namespace RikiPath.Application.Services
                     }
 
                     var confirmedOptions = await RestoreStoredPathAsync(draft, ct);
-                    if (confirmedOptions.TargetExamDate is { } examDate && !BusinessDateHelper.IsJlptExamMonth(examDate))
+                    var draftIsJlpt = string.IsNullOrWhiteSpace(confirmedOptions.CertificateTypeName)
+                        || string.Equals(confirmedOptions.CertificateTypeName.Trim(), "JLPT", StringComparison.OrdinalIgnoreCase);
+                    if (draftIsJlpt && confirmedOptions.TargetExamDate is { } examDate && !BusinessDateHelper.IsJlptExamMonth(examDate))
                     {
                         outcome = ApiResponse<LearningPathResponse>.Fail(BusinessDateHelper.InvalidJlptExamMonthMessage,
                             HttpStatusCode.BadRequest, errorCode: BusinessDateHelper.InvalidJlptExamMonthCode);
@@ -1133,6 +1173,8 @@ namespace RikiPath.Application.Services
                 ["grammar"] = 0,
                 ["reading"] = 0,
                 ["listening"] = 0,
+                ["writing"] = 0,
+                ["speaking"] = 0,
             };
 
             var totalLessons = 0;
@@ -1278,10 +1320,12 @@ namespace RikiPath.Application.Services
         private static string InferSkillKeyFromTitle(string title)
         {
             var s = (title ?? string.Empty).ToLowerInvariant();
+            if (s.Contains("viết") || s.Contains("writing") || s.Contains("thứ tự nét")) return "writing";
+            if (s.Contains("nói") || s.Contains("speaking") || s.Contains("hội thoại") || s.Contains("phản xạ") || s.Contains("ngữ điệu")) return "speaking";
             if (s.Contains("kanji") || s.Contains("hán tự")) return "kanji";
             if (s.Contains("ngữ pháp") || s.Contains("grammar")) return "grammar";
             if (s.Contains("đọc hiểu") || s.Contains("reading")) return "reading";
-            if (s.Contains("nghe hiểu") || s.Contains("listening")) return "listening";
+            if (s.Contains("nghe hiểu") || s.Contains("nghe ") || s.Contains("listening")) return "listening";
             return "vocabulary";
         }
 
@@ -1291,12 +1335,16 @@ namespace RikiPath.Application.Services
             "grammar" => "Ngữ pháp",
             "reading" => "Đọc hiểu",
             "listening" => "Nghe hiểu",
+            "writing" => "Luyện viết",
+            "speaking" => "Luyện nói",
             _ => "Từ vựng",
         };
 
         private static string NormalizeComparisonSkillKey(string? rawSkill)
         {
             var s = (rawSkill ?? string.Empty).Trim().ToLowerInvariant();
+            if (s.Contains("writ") || s.Contains("viết")) return "writing";
+            if (s.Contains("speak") || s.Contains("nói")) return "speaking";
             if (s.Contains("kanji") || s.Contains("hán")) return "kanji";
             if (s.Contains("grammar") || s.Contains("ngữ pháp")) return "grammar";
             if (s.Contains("read") || s.Contains("đọc")) return "reading";
@@ -1508,7 +1556,8 @@ namespace RikiPath.Application.Services
         private async Task<PlacementTestResultResponse?> LoadLatestPlacementResultAsync(
             int userId, int targetId, CancellationToken cancellationToken)
         {
-            var targetLevel = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(targetId, cancellationToken);
+            var targetLevel = await unitOfWork.CertificateLevels.GetByIdAsync(targetId, cancellationToken);
+            if (targetLevel is { IsDeleted: true }) targetLevel = null;
             var targetCode = targetLevel?.Code;
 
             var attempts = await unitOfWork.MockTestAttempts.GetPlacementByUserAsync(userId, cancellationToken) ?? [];

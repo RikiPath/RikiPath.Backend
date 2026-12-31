@@ -48,7 +48,8 @@ public sealed class LearnerSetupStateService(
         int targetLevelId,
         CancellationToken cancellationToken = default)
     {
-        var targetLevel = await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(targetLevelId, cancellationToken);
+        var targetLevel = await unitOfWork.CertificateLevels.GetByIdAsync(targetLevelId, cancellationToken);
+        if (targetLevel is { IsDeleted: true }) targetLevel = null;
         var targetCode = targetLevel?.Code;
         var attempts = await LoadPlacementAttemptsAsync(userId, cancellationToken);
         var compatibility = PracticeTestService.EvaluatePlacementCompatibility(attempts, targetLevelId, targetCode);
@@ -108,7 +109,8 @@ public sealed class LearnerSetupStateService(
         {
             assessedLevel = user.AssessedCertificateLevel is { IsDeleted: false } loadedAssessed && loadedAssessed.Id == assessedId
                 ? loadedAssessed
-                : await unitOfWork.CertificateLevels.GetActiveJlptLevelByIdAsync(assessedId, cancellationToken);
+                : await unitOfWork.CertificateLevels.GetByIdAsync(assessedId, cancellationToken);
+            if (assessedLevel is { IsDeleted: true }) assessedLevel = null;
         }
 
         var hasValidMinutes = user.DailyStudyMinutes > 0 && user.DailyStudyMinutes <= 1440;
